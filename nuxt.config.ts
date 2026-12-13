@@ -7,6 +7,7 @@ export default defineNuxtConfig({
       piVersion: runtimePackage.dependencies["@earendil-works/pi-coding-agent"],
       nuxtVersion: dependencies.nuxt,
       nodeVersion: "",
+      brandEmber: process.env.FORGIA_BRAND_EMBER || "#e64819",
     },
   },
   compatibilityDate: "2026-11-24",

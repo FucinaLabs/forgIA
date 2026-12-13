@@ -433,27 +433,22 @@ summary:focus-visible {
   position: absolute;
   inset: 0;
   z-index: var(--ds-auth-background-z-index);
-  background-color: var(--forgia-bg);
   background-image:
-    radial-gradient(
-      ellipse at left center,
-      color-mix(
-        in srgb,
-        var(--forgia-primary) var(--ds-auth-glow-opacity),
-        transparent
-      ),
-      transparent
-    ),
-    radial-gradient(
-      ellipse at right center,
-      color-mix(
-        in srgb,
-        var(--forgia-selected) var(--ds-auth-secondary-glow-opacity),
-        transparent
-      ),
-      transparent
-    );
+    radial-gradient(ellipse at 20% 20%, var(--forgia-primary), transparent 62%),
+    radial-gradient(ellipse at 80% 80%, var(--forgia-primary), transparent 62%),
+    url("/brand/auth-background.jpg?v=2");
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: cover;
+  background-blend-mode: color, color, normal;
+  opacity: var(--ds-auth-background-opacity);
   pointer-events: none;
+}
+:root:not(.dark)
+  .ds-shell:not(.dark):not([data-ds-mode="dark"])
+  .ds-auth-background {
+  filter: invert(1) hue-rotate(180deg) contrast(1.15) brightness(1.06);
+  mix-blend-mode: multiply;
 }
 .ds-preview {
   min-width: 0;
@@ -554,12 +549,12 @@ summary:focus-visible {
 
 .ds-brand-mark {
   background-image: linear-gradient(
-    110deg,
-    var(--forgia-primary),
-    var(--forgia-selected)
+    155deg,
+    var(--ds-brand-ember) 0%,
+    var(--forgia-primary) 62%
   );
-  filter: saturate(2) contrast(1.5);
-  mask: url("/brand/mark.svg") center / contain no-repeat;
+  filter: saturate(1.25) contrast(1.1);
+  mask: url("/brand/mark.svg?v=2") center / contain no-repeat;
 }
 a[aria-label^="ForgIA — Vai alla panoramica"] > span:last-child {
   transform: translateY(2px);

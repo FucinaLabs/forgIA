@@ -2,6 +2,19 @@
 import { it, en } from "@nuxt/ui/locale";
 const { locale, tx } = useAppLocale();
 const { palette, style, density } = useAppearance();
+const {
+  public: { brandEmber },
+} = useRuntimeConfig();
+const rootStyle = computed(() =>
+  [
+    /^#[0-9a-fA-F]{6}$/.test(brandEmber)
+      ? `--ds-brand-ember:${brandEmber}`
+      : "",
+    style.value,
+  ]
+    .filter(Boolean)
+    .join(";"),
+);
 const notifications = useAppNotification();
 const identity = useState<import("#shared/types/identity").Identity | null>(
   "identity",
@@ -15,7 +28,7 @@ useHead(() => ({
     lang: locale.value,
     "data-palette": palette.value,
     "data-density": density.value,
-    style: style.value,
+    style: rootStyle.value,
   },
   meta: [
     {

@@ -138,8 +138,8 @@
   --ds-page-title-font-weight: 600;
   --ds-page-title-letter-spacing: -0.02em;
   --ds-auth-background-z-index: -1;
-  --ds-auth-glow-opacity: 22%;
-  --ds-auth-secondary-glow-opacity: 18%;
+  --ds-auth-background-opacity: 0.45;
+  --ds-brand-ember: #e64819;
   --ds-swatch-width: 1rem;
   --ds-swatch-height: 1rem;
   --ds-image-background: white;

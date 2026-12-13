@@ -2,12 +2,15 @@
 const { collapsed } = useSidebar();
 const { tx } = useAppLocale();
 const { identity } = useIdentity();
+const { palette } = useAppearance();
 const authenticated = computed(() => identity.value?.state === "authenticated");
 </script>
 
 <template>
   <div
     class="ds-shell relative isolate flex min-h-svh flex-col ds-bg-canvas"
+    :class="{ dark: !authenticated && palette !== 'custom' }"
+    :data-ds-mode="!authenticated && palette !== 'custom' ? 'dark' : undefined"
     :data-collapsed="collapsed"
   >
     <AppAuthBackground v-if="!authenticated" />

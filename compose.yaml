@@ -26,6 +26,7 @@ services:
       FORGIA_URL: ${FORGIA_URL:-http://localhost:3000}
       FORGIA_GIT_CA_FILE: ${FORGIA_GIT_CA_FILE:-}
       FORGIA_TRUST_PROXY: ${FORGIA_TRUST_PROXY:-false}
+      NUXT_PUBLIC_BRAND_EMBER: ${FORGIA_BRAND_EMBER:-#e64819}
       FORGIA_JIRA_CLIENT_ID: ${FORGIA_JIRA_CLIENT_ID:-}
       FORGIA_JIRA_CLIENT_SECRET: ${FORGIA_JIRA_CLIENT_SECRET:-}
       DATABASE_URL: postgresql://forgia:${FORGIA_DB_PASSWORD:?Impostare il segreto nel file .env}@database:5432/forgia

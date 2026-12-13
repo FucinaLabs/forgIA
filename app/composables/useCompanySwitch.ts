@@ -1,5 +1,5 @@
 export function useCompanySwitch() {
-  const { identity, clearIdentity } = useIdentity();
+  const { identity } = useIdentity();
   const { $queryClient } = useNuxtApp();
   const selected = useCookie<string | null>("forgia-company", {
     sameSite: "lax",
@@ -16,7 +16,7 @@ export function useCompanySwitch() {
     await $queryClient.cancelQueries();
     selected.value = id;
     await nextTick();
-    clearIdentity();
+    // Keep the authenticated shell mounted until the full reload completes.
     window.location.assign(path);
   }
   return { change, busy };

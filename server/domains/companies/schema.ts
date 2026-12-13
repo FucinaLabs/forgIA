@@ -41,6 +41,7 @@ export function configureCompanyMigrations(
     "034_jira_oauth.sql",
     "035_interview_attachments.sql",
     "036_project_knowledge.sql",
+    "038_user_favorites.sql",
   ]);
   expectedBusinessMigrations = companyNames.size;
   const installationNames = new Set([

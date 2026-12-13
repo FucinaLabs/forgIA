@@ -28,11 +28,11 @@ const authenticated = computed(() => identity.value?.state === "authenticated");
       }"
     >
       <header
-        class="ds-header flex flex-wrap items-center justify-between ds-gap-related ds-px-group sm:ds-gap-field sm:ds-px-wide"
+        class="ds-header flex flex-wrap items-center justify-between ds-gap-related sm:ds-gap-field"
         :class="
           authenticated
-            ? 'sticky top-0 ds-layer-header ds-divider-bottom ds-border ds-bg-canvas ds-py-compact'
-            : 'ds-py-group lg:ds-px-spacious'
+            ? 'sticky top-0 ds-layer-header ds-divider-bottom ds-border ds-bg-canvas ds-px-compact ds-py-compact'
+            : 'ds-px-group ds-py-group sm:ds-px-wide lg:ds-px-spacious'
         "
       >
         <NavigationHeader v-if="authenticated" />

@@ -314,13 +314,12 @@ useHead({
             :icon="
               data.state === 'trash' ? 'i-lucide-trash-2' : 'i-lucide-archive'
             "
+            class="ds-mb-field"
             >{{
               data.state === "trash" ? tx("Nel cestino") : tx("Archiviato")
             }}</AppStatusBadge
           >
-          <div
-            class="flex items-center ds-gap-compact ds-mt-field ds-mb-field min-w-0"
-          >
+          <div class="flex items-center ds-gap-compact ds-mb-field min-w-0">
             <AppResourceLogo
               kind="projects"
               :id="data.id"
@@ -332,6 +331,13 @@ useHead({
             <h2 class="ds-type-section ds-font-semibold break-words min-w-0">
               {{ data.name }}
             </h2>
+            <AppFavoriteButton
+              v-if="data.state !== 'trash'"
+              type="project"
+              :id="data.id"
+              :name="data.name"
+              class="shrink-0"
+            />
           </div>
           <h2 class="ds-font-semibold">{{ tx("Descrizione") }}</h2>
           <p

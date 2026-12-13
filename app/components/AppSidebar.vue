@@ -2,6 +2,7 @@
 const { tx } = useAppLocale();
 const { collapsed, toggle } = useSidebar();
 const config = useRuntimeConfig();
+const router = useRouter();
 const versionOpen = ref(false);
 const adminPaths = ["/utenti", "/monitor", "/impostazioni", "/inviti"];
 const { identity } = useIdentity();
@@ -13,7 +14,7 @@ const companyLinks = computed(() => [
   {
     to: "/",
     get label() {
-      return tx("Panoramica");
+      return tx("Dashboard");
     },
     icon: "i-lucide-house",
   },
@@ -152,6 +153,40 @@ function active(to: string) {
     return route.path + hash.value === to;
   return route.path === to || (to !== "/" && route.path.startsWith(to + "/"));
 }
+function linkTarget(to: string) {
+  return project.value
+    ? projectLink(
+        project.value.id,
+        to.includes("#") ? "#" + to.split("#")[1] : "",
+      )
+    : to;
+}
+const hasBack = computed(() =>
+  Boolean(project.value || client.value || settingsPage.value),
+);
+const backTarget = computed(() =>
+  settingsPage.value
+    ? "/"
+    : project.value &&
+        client.value &&
+        fromClient.value &&
+        identity.value?.capabilities.includes("clients.view")
+      ? `/clienti/${client.value.id}#progetti`
+      : project.value
+        ? "/progetti"
+        : "/clienti",
+);
+const { visible: shortcutsVisible } = useAltShortcuts({
+  onDigit: (index) => {
+    const link = links.value[index];
+    if (link) void router.push(linkTarget(link.to));
+  },
+  onKey: {
+    Digit0: () => {
+      if (hasBack.value) void router.push(backTarget.value);
+    },
+  },
+});
 </script>
 
 <template>
@@ -206,27 +241,18 @@ function active(to: string) {
         </p>
       </template>
     </AppModal>
+    <NavigationCommandPalette :collapsed="collapsed" />
     <UButton
-      v-if="project || client || settingsPage"
-      :to="
-        settingsPage
-          ? '/'
-          : project &&
-              client &&
-              fromClient &&
-              identity?.capabilities.includes('clients.view')
-            ? `/clienti/${client.id}#progetti`
-            : project
-              ? '/progetti'
-              : '/clienti'
-      "
+      v-if="hasBack"
+      :to="backTarget"
       color="neutral"
       variant="ghost"
-      icon="i-lucide-arrow-left"
+      :icon="collapsed && shortcutsVisible ? undefined : 'i-lucide-arrow-left'"
       class="justify-start"
       :title="tx('Torna indietro')"
       :aria-label="collapsed ? tx('Torna indietro') : undefined"
-      ><span v-if="!collapsed">{{
+      aria-keyshortcuts="Alt+0"
+      ><span v-if="!collapsed" class="min-w-0 flex-1 text-left">{{
         settingsPage
           ? tx("Torna all’azienda")
           : project
@@ -234,8 +260,12 @@ function active(to: string) {
               ? tx("Torna al cliente")
               : tx("Torna ai progetti")
             : tx("Torna ai clienti")
-      }}</span></UButton
-    >
+      }}</span
+      ><AppShortcutBadge
+        label="0"
+        :visible="shortcutsVisible"
+        :modifier="!collapsed"
+    /></UButton>
     <nav
       :aria-label="tx('Navigazione principale')"
       class="flex min-h-0 min-w-0 max-w-full ds-gap-micro overflow-x-auto md:grid md:flex-1 md:content-start md:overflow-y-auto"
@@ -264,27 +294,28 @@ function active(to: string) {
         </div>
         <UTooltip :text="link.label" :disabled="!collapsed">
           <UButton
-            :to="
-              project
-                ? projectLink(
-                    project.id,
-                    link.to.includes('#') ? '#' + link.to.split('#')[1] : '',
-                  )
-                : link.to
-            "
+            :to="linkTarget(link.to)"
             :aria-label="link.label"
             :aria-current="active(link.to) ? 'page' : undefined"
-            :icon="link.icon"
+            :aria-keyshortcuts="index < 9 ? `Alt+${index + 1}` : undefined"
+            :icon="
+              collapsed && shortcutsVisible && index < 9 ? undefined : link.icon
+            "
             color="neutral"
             variant="ghost"
             active-color="primary"
             active-variant="soft"
             :active="active(link.to)"
             class="shrink-0 justify-start"
-            ><span v-if="!collapsed">{{ link.label }}</span></UButton
-          ></UTooltip
-        ></template
-      >
+            ><span v-if="!collapsed" class="min-w-0 flex-1 text-left">{{
+              link.label
+            }}</span
+            ><AppShortcutBadge
+              v-if="index < 9"
+              :label="index + 1"
+              :visible="shortcutsVisible"
+              :modifier="!collapsed" /></UButton></UTooltip
+      ></template>
     </nav>
     <div
       class="mt-auto flex shrink-0 flex-col ds-gap-related ds-divider-top ds-border ds-pt-field"

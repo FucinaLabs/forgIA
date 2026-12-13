@@ -173,7 +173,6 @@ async function runAction() {
             { id: 'actions', header: tx('Azioni') },
           ]"
           :aria-label="tx('Persone del progetto')"
-          class="ds-mt-field"
           ><template #details-cell="{ row: { original: person } }"
             ><div class="min-w-0">
               <p class="ds-mt-related ds-type-body ds-text-muted">

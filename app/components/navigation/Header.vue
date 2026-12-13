@@ -7,9 +7,16 @@ const clientBlock = useTemplateRef<HTMLDivElement>("clientBlock");
 const projectBlock = useTemplateRef<HTMLDivElement>("projectBlock");
 </script>
 <template>
-  <nav :aria-label="tx('Percorso corrente')" class="min-w-0 flex-1">
+  <nav
+    :aria-label="tx('Percorso corrente')"
+    class="flex min-w-0 flex-1 items-center ds-gap-compact"
+  >
+    <div class="flex shrink-0 items-center self-stretch ds-gap-compact">
+      <NavigationRecentPages />
+      <div class="self-stretch ds-divider-end ds-border" aria-hidden="true" />
+    </div>
     <ol
-      class="flex min-w-0 flex-wrap items-start ds-gap-x-related ds-gap-y-compact"
+      class="flex min-w-0 flex-1 flex-wrap items-start ds-gap-x-related ds-gap-y-compact"
     >
       <li class="min-w-0 max-w-full">
         <span

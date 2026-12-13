@@ -23,7 +23,7 @@ import { assertRequestSection } from "../access/section";
 // are shared by detail and list queries so inaccessible rows never reach a DTO.
 const capabilitiesSql = `COALESCE((SELECT jsonb_agg(id ORDER BY id) FROM forgia_client_capability
     WHERE id=ANY($3::text[]) AND forgia_client_has_capability(c.id, actor.id, id)), '[]'::jsonb)`;
-const visibleSql = `(actor."isAdmin" OR (c.deleted_at IS NULL AND EXISTS (
+export const clientVisibleSql = `(actor."isAdmin" OR (c.deleted_at IS NULL AND EXISTS (
   SELECT 1 FROM forgia_project p JOIN forgia_project_participation pp ON pp.project_id = p.id
   WHERE p.client_id = c.id AND pp.person_id = actor.id)) OR EXISTS (
   SELECT 1 FROM forgia_client_capability cc WHERE forgia_client_has_capability(c.id, actor.id, cc.id)
@@ -39,7 +39,7 @@ export async function readClient(
   const row = (
     await db.query<ClientRecord>(
       `${selectSql}
-    WHERE actor.id = $1 AND c.id = $2 AND ${visibleSql}`,
+    WHERE actor.id = $1 AND c.id = $2 AND ${clientVisibleSql}`,
       [actorId, id, [...clientCapabilityIds]],
     )
   ).rows[0];
@@ -102,7 +102,7 @@ export function listClients(
       input.name || "",
       input.description || "",
     ];
-    const where = `actor.id = $1 AND (c.deleted_at IS NOT NULL) = $2 AND ${visibleSql}
+    const where = `actor.id = $1 AND (c.deleted_at IS NOT NULL) = $2 AND ${clientVisibleSql}
       AND strpos(lower(c.name || ' ' || c.description), lower($4)) > 0
       AND strpos(lower(c.name), lower($5)) > 0 AND strpos(lower(c.description), lower($6)) > 0`;
     const total = (

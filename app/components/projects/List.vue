@@ -142,6 +142,7 @@ async function save(input: ProjectCreateInput) {
         kind="projects"
         :project-from-client="!!clientId"
         :loading="isFetching"
+        :allow-favorite="filters.state !== 'trash'"
       />
       <AppTableFooter
         v-if="data"

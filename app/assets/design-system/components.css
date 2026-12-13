@@ -665,3 +665,42 @@ a[aria-label^="ForgIA — Vai alla panoramica"] > span:last-child {
     color: var(--forgia-text);
   }
 }
+
+.ds-shortcut-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.15rem;
+  flex-shrink: 0;
+  min-width: 1.05rem;
+  height: 1.05rem;
+  padding-inline: 0.22rem;
+  border-radius: var(--ds-radius-small);
+  border: var(--ds-border-width) solid var(--forgia-border-strong);
+  background-color: var(--forgia-raised);
+  color: var(--forgia-text);
+  font-size: 0.65rem;
+  font-weight: 500;
+  line-height: 1;
+  opacity: 0.78;
+  pointer-events: none;
+}
+.ds-sidebar .ds-shortcut-badge {
+  background-color: var(--ds-nav-hover);
+  color: var(--forgia-sidebar-text);
+  border-color: var(--forgia-border-strong);
+}
+.ds-shortcut-icon {
+  width: 0.6rem;
+  height: 0.6rem;
+  flex-shrink: 0;
+}
+.ds-palette-list {
+  max-height: 20rem;
+  overflow-y: auto;
+}
+@media (pointer: coarse) {
+  .ds-shortcut-badge {
+    display: none;
+  }
+}

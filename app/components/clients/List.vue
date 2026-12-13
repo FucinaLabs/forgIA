@@ -145,6 +145,7 @@ async function save(input: ClientFields, logo?: File | null) {
         kind="clients"
         :loading="isFetching"
         show-project-count
+        :allow-favorite="filters.state !== 'trash'"
         @projects="selectedClient = { id: $event.id, name: $event.name }"
       />
       <AppTableFooter

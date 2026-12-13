@@ -9,14 +9,20 @@ interface Resource {
   revision?: number;
   projectCount?: number | null;
 }
-const props = defineProps<{
-  data: Resource[];
-  loading?: boolean;
-  kind: "clients" | "projects";
-  showProjectCount?: boolean;
-  projectFromClient?: boolean;
-  view?: "table" | "cards";
-}>();
+const props = withDefaults(
+  defineProps<{
+    data: Resource[];
+    loading?: boolean;
+    kind: "clients" | "projects";
+    showProjectCount?: boolean;
+    projectFromClient?: boolean;
+    view?: "table" | "cards";
+    allowFavorite?: boolean;
+  }>(),
+  {
+    allowFavorite: true,
+  },
+);
 const emit = defineEmits<{ projects: [client: Resource] }>();
 const { tx } = useAppLocale();
 const { projectLink } = useProjectNavigation();
@@ -70,6 +76,15 @@ const columns = computed<TableColumn<Resource>[]>(() => [
         },
       ]
     : []),
+  ...(props.allowFavorite
+    ? [
+        {
+          id: "actions",
+          header: tx("Azioni"),
+          meta: { class: { th: "ds-column-count" } },
+        },
+      ]
+    : []),
 ]);
 </script>
 <template>
@@ -104,6 +119,14 @@ const columns = computed<TableColumn<Resource>[]>(() => [
           class="ds-link ds-font-medium ds-text-primary break-words"
           >{{ item.name }}</NuxtLink
         >
+        <AppFavoriteButton
+          v-if="allowFavorite"
+          :type="kind === 'clients' ? 'client' : 'project'"
+          :id="item.id"
+          :name="item.name"
+          size="xs"
+          class="ml-auto shrink-0"
+        />
       </div>
       <p
         v-if="kind === 'projects' && item.clientName"
@@ -156,6 +179,15 @@ const columns = computed<TableColumn<Resource>[]>(() => [
         >
       </div></template
     >
+    <template #actions-cell="{ row }">
+      <AppFavoriteButton
+        v-if="allowFavorite"
+        :type="kind === 'clients' ? 'client' : 'project'"
+        :id="row.original.id"
+        :name="row.original.name"
+        size="xs"
+      />
+    </template>
     <template #projectCount-cell="{ row }">
       <UButton
         v-if="row.original.projectCount != null"

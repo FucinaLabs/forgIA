@@ -1,5 +1,28 @@
 <script setup lang="ts">
 defineProps<{ title: string; description?: string }>();
+
+const actionsEl = useTemplateRef<HTMLElement>("actionsEl");
+const hasAction = ref(false);
+
+function findPrimaryButton(): HTMLButtonElement | null {
+  return (
+    actionsEl.value?.querySelector<HTMLButtonElement>(
+      'button:not(:disabled):not([aria-disabled="true"])',
+    ) ?? null
+  );
+}
+
+const { visible: shortcutsVisible } = useAltShortcuts({
+  onKey: {
+    KeyN: () => {
+      findPrimaryButton()?.click();
+    },
+  },
+});
+
+watch(shortcutsVisible, (open) => {
+  hasAction.value = open ? Boolean(findPrimaryButton()) : false;
+});
 </script>
 
 <template>
@@ -19,9 +42,15 @@ defineProps<{ title: string; description?: string }>();
     </div>
     <div
       id="section-actions"
+      ref="actionsEl"
       class="ml-auto flex flex-wrap items-center justify-end ds-gap-related"
     >
       <slot />
+      <AppShortcutBadge
+        label="N"
+        :visible="shortcutsVisible && hasAction"
+        modifier
+      />
     </div>
   </header>
 </template>

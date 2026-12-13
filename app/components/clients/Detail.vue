@@ -301,6 +301,13 @@ useHead({
             <h2 class="ds-type-section ds-font-semibold break-words min-w-0">
               {{ data.name }}
             </h2>
+            <AppFavoriteButton
+              v-if="!data.deletedAt"
+              type="client"
+              :id="data.id"
+              :name="data.name"
+              class="shrink-0"
+            />
           </div>
           <h2 class="ds-font-semibold">{{ tx("Descrizione") }}</h2>
           <p
@@ -314,7 +321,6 @@ useHead({
             !data.deletedAt && identity?.capabilities.includes('projects.view')
           "
           v-show="section === 'projects'"
-          id="progetti"
           class="min-w-0 ds-stack-section"
           :aria-label="tx('Progetti del cliente')"
         >

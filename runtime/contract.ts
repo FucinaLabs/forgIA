@@ -61,6 +61,22 @@ export const interviewInput = interviewTurnSchema.extend({
         .max(10),
     })
     .optional(),
+  projectKnowledge: z
+    .array(
+      z.strictObject({
+        title: z.string().min(1).max(160),
+        category: z.enum([
+          "architecture",
+          "domain",
+          "decisions",
+          "conventions",
+          "other",
+        ]),
+        content: z.string().min(1).max(65536),
+      }),
+    )
+    .max(20)
+    .optional(),
 });
 export type InterviewInput = z.infer<typeof interviewInput>;
 export const interviewReply = interviewOutputSchema.shape.reply;

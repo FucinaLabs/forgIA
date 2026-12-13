@@ -156,10 +156,25 @@ onBeforeUnmount(() => {
       >
         {{ tx("Torna all’accesso") }}
       </UButton>
+      <p
+        v-if="recovery"
+        class="text-center ds-type-metadata ds-text-muted ds-mt-compact"
+      >
+        {{
+          tx(
+            "Se hai perso sia l’app che i codici di recupero, chiedi a un amministratore di reimpostare la MFA.",
+          )
+        }}
+      </p>
     </div>
-    <p v-else class="ds-mt-group text-center ds-type-metadata ds-text-muted">
-      {{ tx("ForgIA è accessibile solo su invito.") }} <br />
-      {{ tx("Per un account, contatta un amministratore.") }}
-    </p>
+    <div v-else class="ds-mt-field ds-stack-field">
+      <UButton block variant="link" to="/recupero">{{
+        tx("Password dimenticata?")
+      }}</UButton>
+      <p class="text-center ds-type-metadata ds-text-muted">
+        {{ tx("ForgIA è accessibile solo su invito.") }} <br />
+        {{ tx("Per un account, contatta un amministratore.") }}
+      </p>
+    </div>
   </AppSection>
 </template>

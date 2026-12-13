@@ -20,6 +20,7 @@ export const interviewCreateSchema = z
       .regex(/^\d{1,15}$/)
       .optional(),
     topic: z.string().trim().max(8000).default(""),
+    useProjectKnowledge: z.boolean().default(true),
     ai: interviewAiSelectionSchema.optional(),
   })
   .refine(
@@ -150,6 +151,7 @@ export interface SavedInterview {
   sourceCheck: InterviewSource[] | null;
   originalTicket: import("./ticketing").Ticket | null;
   publishedTicket: import("./ticketing").Ticket | null;
+  useProjectKnowledge: boolean;
   attachments?: InterviewAttachment[];
   updatedAt: string;
 }

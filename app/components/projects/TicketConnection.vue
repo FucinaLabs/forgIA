@@ -35,7 +35,8 @@ const { tx, formatDate } = useAppLocale();
 const { designUi } = useDesignSystem();
 const request = useCompanyFetch();
 const scope = useCompanyScope();
-const statusId = ref("");
+const ALL_STATUSES = "__all__";
+const statusId = ref(ALL_STATUSES);
 const { value: filteredStatusId } = useDebouncedValue(statusId);
 const search = ref("");
 const page = ref(1);
@@ -57,10 +58,10 @@ const statuses = useQuery(
   }),
 );
 const statusOptions = computed(() => [
-  { label: tx("Tutti gli stati"), value: "" },
-  ...(!statuses.error.value ? (statuses.data.value?.items ?? []) : []).map(
-    (item) => ({ label: item.name, value: item.id }),
-  ),
+  { label: tx("Tutti gli stati"), value: ALL_STATUSES },
+  ...(!statuses.error.value ? (statuses.data.value?.items ?? []) : [])
+    .filter((item) => item.id !== "")
+    .map((item) => ({ label: item.name, value: item.id })),
 ]);
 watch(
   () => statuses.data.value?.items,
@@ -68,10 +69,10 @@ watch(
     if (
       props.connection.provider === "redmine" &&
       items &&
-      statusId.value &&
+      statusId.value !== ALL_STATUSES &&
       !items.some((item) => item.id === statusId.value)
     )
-      statusId.value = "";
+      statusId.value = ALL_STATUSES;
   },
 );
 function ticketOptions(
@@ -125,7 +126,7 @@ const tickets = useQuery(
   computed(() =>
     ticketOptions(
       search.value,
-      filteredStatusId.value,
+      filteredStatusId.value === ALL_STATUSES ? "" : filteredStatusId.value,
       page.value,
       pageSize.value,
     ),

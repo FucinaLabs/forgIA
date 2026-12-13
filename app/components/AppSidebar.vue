@@ -112,6 +112,11 @@ const links = computed(() =>
             icon: "i-lucide-git-branch",
           },
           {
+            to: `/progetti/${project.value.id}#knowledge`,
+            label: tx("Knowledge"),
+            icon: "i-lucide-book-open",
+          },
+          {
             to: `/progetti/${project.value.id}#ticket`,
             label: tx("Ticket"),
             icon: "i-lucide-ticket",

@@ -127,9 +127,11 @@ const createAttachmentPicker = useTemplateRef<HTMLInputElement>(
 function keepInterviewOpen(event: Event) {
   event.preventDefault();
 }
+const projectKnowledge = useProjectKnowledge(toRef(props, "projectId"));
 const form = reactive({
   connectionId: "",
   topic: "",
+  useProjectKnowledge: true,
 });
 function resetCreateDrafts() {
   startAfterCreate.value = true;
@@ -148,6 +150,7 @@ function open(existing?: Ticket) {
   ticket.value = existing || null;
   form.connectionId = props.connection.id;
   form.topic = "";
+  form.useProjectKnowledge = true;
   createModelChoice.value = defaultCreateModelChoice();
   action.error.value = "";
   resetCreateDrafts();
@@ -314,7 +317,13 @@ function onCreateAttachmentSelected(event: Event) {
   const input = event.target as HTMLInputElement | null;
   const file = input?.files?.[0];
   if (input) input.value = "";
-  if (file) stageCreateFile(file);
+  if (file) {
+    stageCreateFile(file).catch(() => {
+      createAttachmentError.value = tx(
+        "Impossibile leggere il file selezionato.",
+      );
+    });
+  }
 }
 function onCreateTopicPaste(event: ClipboardEvent) {
   if (action.busy.value || stagedCount.value >= 10) return;
@@ -325,7 +334,11 @@ function onCreateTopicPaste(event: ClipboardEvent) {
   const file = imageItem.getAsFile();
   if (!file) return;
   event.preventDefault();
-  stageCreateFile(file);
+  stageCreateFile(file).catch(() => {
+    createAttachmentError.value = tx(
+      "Impossibile leggere il file selezionato.",
+    );
+  });
 }
 function addCreateLink() {
   createAttachmentError.value = "";
@@ -817,6 +830,16 @@ async function create() {
             variant="outline"
             >{{ tx("Collega il tuo account AI in Integrazioni") }}</UButton
           >
+          <USwitch
+            v-if="projectKnowledge.data.value?.enabledCount"
+            v-model="form.useProjectKnowledge"
+            :label="
+              tx('Includi knowledge di progetto ({value0} attivi)', {
+                value0: projectKnowledge.data.value.enabledCount,
+              })
+            "
+            :disabled="action.busy.value || !!createdInterview"
+          />
           <div class="ds-stack-related">
             <input
               ref="createAttachmentPicker"

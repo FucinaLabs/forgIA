@@ -109,6 +109,11 @@ export async function executeInterview(
         content: string;
       }[];
     };
+    projectKnowledge?: {
+      title: string;
+      category: string;
+      content: string;
+    }[];
   },
   repositories: { id: string; name: string; commit: string; archive: string }[],
 ) {

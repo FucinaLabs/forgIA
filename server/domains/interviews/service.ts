@@ -32,6 +32,7 @@ import {
   repositoryArchives,
 } from "./repositories";
 import { readTurnAttachmentRows, resolveTurnAttachments } from "./attachments";
+import { listEnabledProjectKnowledge } from "../projects/knowledge";
 import type {
   InterviewCreate,
   InterviewCommand,
@@ -115,7 +116,7 @@ export async function createInterview(
         fail(409, "Il collegamento AI è cambiato. Aggiorna i dati.");
     }
     await db.query(
-      `INSERT INTO forgia_interview(id,project_id,owner_id,connection_id,connection_revision,system_revision,mode,topic,original_ticket,provider,model) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      `INSERT INTO forgia_interview(id,project_id,owner_id,connection_id,connection_revision,system_revision,mode,topic,original_ticket,provider,model,use_project_knowledge) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
       [
         id,
         projectId,
@@ -128,6 +129,7 @@ export async function createInterview(
         original,
         ai.provider,
         ai.model,
+        input.useProjectKnowledge,
       ],
     );
     await projectAudit(db, actor, "project.interview.created", projectId, {
@@ -403,6 +405,9 @@ export async function turnInterview(
       project: await authorize(db, actor, projectId),
       repositories: await repositoryArchives(db, projectId),
       attachmentRows,
+      projectKnowledge: row.useProjectKnowledge
+        ? await listEnabledProjectKnowledge(db, projectId)
+        : [],
     };
   }, database);
   let ai: Awaited<ReturnType<typeof acquireAi>> | undefined;
@@ -456,6 +461,9 @@ export async function turnInterview(
         supportsHierarchy: ticketingProvider(context.ticket.provider)
           .supportsHierarchy,
         ...(attachments ? { attachments } : {}),
+        ...(context.projectKnowledge.length
+          ? { projectKnowledge: context.projectKnowledge }
+          : {}),
       },
       context.repositories,
     );

@@ -352,16 +352,16 @@ export function themeVariables(input: CustomTheme): Record<string, string> {
 }
 export const defaultThemes: Record<"light" | "dark", CustomTheme> = {
   light: {
-    sidebar: "#edf2f3",
-    selected: "#e0f3ec",
-    accent: "#176b58",
-    background: "#f4f7f8",
+    sidebar: "#edeff2",
+    selected: "#d8dde5",
+    accent: "#414b5c",
+    background: "#fafafc",
   },
   dark: {
-    sidebar: "#131c24",
-    selected: "#1c322e",
-    accent: "#8adbc5",
-    background: "#10171e",
+    sidebar: "#18181b",
+    selected: "#34343b",
+    accent: "#a1a1aa",
+    background: "#101012",
   },
 };
 export function encodeTheme(theme: CustomTheme) {

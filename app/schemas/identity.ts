@@ -48,3 +48,10 @@ export const settingsSchema = z.object({
   name,
   invitationTtlHours: z.number().int().min(1).max(720),
 });
+export const recoveryRequestSchema = z.object({ email });
+export const recoveryResetSchema = z
+  .object({ password, confirmation })
+  .refine((input) => input.password === input.confirmation, {
+    message: "Le password non coincidono.",
+    path: ["confirmation"],
+  });

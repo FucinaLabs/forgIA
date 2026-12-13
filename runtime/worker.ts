@@ -269,6 +269,9 @@ async function main(line: string) {
         ...(input.attachments?.documents.length
           ? { documents: input.attachments.documents }
           : {}),
+        ...(input.projectKnowledge?.length
+          ? { projectKnowledge: input.projectKnowledge }
+          : {}),
         ...(requestedImages.length
           ? {
               imageNames: requestedImages.map((image) => image.name),

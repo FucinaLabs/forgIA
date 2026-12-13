@@ -18,7 +18,10 @@ if (!Number.isInteger(timeout) || timeout < 1000 || timeout > 120000)
   throw new Error("runtime-config-invalid");
 let busy = false;
 let child: ChildProcess | undefined;
-const server = http.createServer(async (request, response) => {
+async function handleRequest(
+  request: http.IncomingMessage,
+  response: http.ServerResponse,
+) {
   const send = (status: number, body: unknown) => {
     if (response.destroyed) return;
     response.writeHead(status, {
@@ -110,6 +113,17 @@ const server = http.createServer(async (request, response) => {
     child = undefined;
     busy = false;
   }
+}
+const server = http.createServer((request, response) => {
+  handleRequest(request, response).catch(() => {
+    if (!response.headersSent && !response.destroyed) {
+      response.writeHead(500, {
+        "content-type": "application/json",
+        "cache-control": "no-store",
+      });
+      response.end(JSON.stringify({ error: "runtime-failed" }));
+    }
+  });
 });
 server.requestTimeout = timeout;
 server.headersTimeout = 10000;

@@ -81,6 +81,7 @@ export async function projectAudit(
     personId?: string;
     repositoryId?: string;
     interviewId?: string;
+    knowledgeId?: string;
     capabilityId?: ProjectCapabilityId;
     profileId?: string;
     clientId?: string;

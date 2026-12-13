@@ -11,12 +11,12 @@ export default defineNuxtRouteMiddleware(async (to) => {
     return navigateTo("/sicurezza");
   if (
     ["anonymous", "reauthenticate"].includes(identity.state) &&
-    !["/accesso", "/invito"].includes(to.path)
+    !["/accesso", "/invito", "/recupero"].includes(to.path)
   )
     return navigateTo("/accesso");
   if (
     identity.state === "authenticated" &&
-    ["/accesso", "/configurazione"].includes(to.path)
+    ["/accesso", "/configurazione", "/recupero"].includes(to.path)
   )
     return navigateTo("/");
   if (

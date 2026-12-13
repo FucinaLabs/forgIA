@@ -7,8 +7,15 @@ const props = withDefaults(
     busy?: boolean;
     size?: "xs" | "sm" | "md" | "lg" | "xl";
     variant?: "default" | "confirm" | "settings";
+    fullscreen?: boolean;
   }>(),
-  { open: false, busy: false, size: "md", variant: "default" },
+  {
+    open: false,
+    busy: false,
+    size: "md",
+    variant: "default",
+    fullscreen: false,
+  },
 );
 const emit = defineEmits<{ "update:open": [value: boolean] }>();
 const openModel = computed({
@@ -19,6 +26,13 @@ const openModel = computed({
   },
 });
 const { designUi } = useDesignSystem();
+const modalUiKey = computed(() =>
+  props.fullscreen
+    ? "fullscreen"
+    : props.variant === "default"
+      ? props.size
+      : props.variant,
+);
 </script>
 <template>
   <UModal
@@ -26,7 +40,8 @@ const { designUi } = useDesignSystem();
     v-model:open="openModel"
     :dismissible="busy ? false : ($attrs.dismissible as boolean | undefined)"
     :close="busy ? false : ($attrs.close as ModalProps['close'])"
-    :ui="designUi.modal[variant === 'default' ? size : variant]"
+    :fullscreen="fullscreen"
+    :ui="designUi.modal[modalUiKey]"
   >
     <template v-for="name in Object.keys($slots)" #[name]="slotProps">
       <slot :name="name" v-bind="slotProps || {}" />

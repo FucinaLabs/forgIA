@@ -42,6 +42,10 @@ const inspectingRole = ref<RoleReference>();
 const inviting = ref(false);
 const inviteBusy = ref(false);
 const personId = ref<string | null>(null);
+const recoveringId = ref<string | null>(null);
+const recoveringPerson = computed(() =>
+  people.value.find((person) => person.id === recoveringId.value),
+);
 const removingId = ref<string | null>(null);
 const removingPerson = computed(() =>
   people.value.find((person) => person.id === removingId.value),
@@ -74,6 +78,9 @@ const selectedPerson = computed(() =>
 );
 const busy = ref(false);
 const saveError = ref("");
+function refreshPeople() {
+  void Promise.all([overview.refetch(), access.refetch()]);
+}
 const notice = useAppNotification();
 const router = useRouter();
 watch(tab, () => {
@@ -261,6 +268,7 @@ async function savePerson(input: RoleAssignmentsInput) {
         :loading="filteredRolePeople.isFetching.value"
         @permissions="inspect"
         @impersonate="impersonation.start($event)"
+        @recover="recoveringId = $event"
         @remove="
           removingId = $event;
           removalScope = 'company';
@@ -367,6 +375,12 @@ async function savePerson(input: RoleAssignmentsInput) {
       :busy="busy"
       @update:open="confirmRemoval = $event"
       @confirm="removePerson"
+    />
+    <UsersRecoveryModal
+      :person="recoveringPerson"
+      :smtp-configured="!!overview.data.value?.settings.smtpConfigured"
+      @close="recoveringId = null"
+      @updated="refreshPeople"
     />
     <AppModal v-model:open="inviting" :title="tx('Invita')" :busy="inviteBusy"
       ><template #body

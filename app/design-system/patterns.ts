@@ -29,6 +29,7 @@ export const designUi = {
   dialogSizes,
   modal: {
     ...dialogSizes,
+    fullscreen: { content: "ds-dialog-fullscreen" },
     confirm: confirmDialog,
     settings: settingsDialog,
   },

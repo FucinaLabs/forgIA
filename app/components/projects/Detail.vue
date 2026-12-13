@@ -9,12 +9,15 @@ const hash = useHydratedHash();
 const section = computed(() => {
   if (hash.value === "#ticket") return "tickets";
   if (hash.value === "#repository") return "repositories";
+  if (hash.value === "#knowledge") return "knowledge";
   if (hash.value === "#partecipanti") return "participants";
   return "overview";
 });
 const repositoryList = ref<{ openCreate: () => void } | null>(null);
+const knowledgeList = ref<{ openCreate: () => void } | null>(null);
 const title = computed(() => {
   if (section.value === "repositories") return tx("Repository");
+  if (section.value === "knowledge") return tx("Knowledge");
   if (section.value === "tickets") return tx("Ticket");
   if (section.value === "participants") return tx("Partecipanti");
   return tx("Panoramica");
@@ -35,6 +38,16 @@ const quickAction = computed(() => {
       label: tx("Collega repository"),
       icon: "i-lucide-plus",
       onSelect: () => repositoryList.value?.openCreate(),
+    };
+  if (
+    data.value?.state === "active" &&
+    section.value === "knowledge" &&
+    data.value.capabilities.includes("project.update")
+  )
+    return {
+      label: tx("Aggiungi documento"),
+      icon: "i-lucide-plus",
+      onSelect: () => knowledgeList.value?.openCreate(),
     };
   if (
     data.value?.state === "active" &&
@@ -336,6 +349,11 @@ useHead({
         <ProjectsRepositories
           ref="repositoryList"
           v-show="section === 'repositories'"
+          :project="data"
+        />
+        <ProjectsKnowledge
+          v-if="section === 'knowledge'"
+          ref="knowledgeList"
           :project="data"
         />
         <ProjectsParticipants

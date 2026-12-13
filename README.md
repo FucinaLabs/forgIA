@@ -18,3 +18,13 @@
   Turn ideas into actionable work. Keep your decisions, tickets and AI workflows connected.<br />
   Own your development process — from the first conversation to the final implementation.
 </p>
+
+---
+
+## What is ForgIA?
+
+**ForgIA** is a self-hosted, open-source workspace that brings AI and software development together.
+
+Rather than treating AI as just another chat interface, ForgIA makes it part of a structured development process: understanding requirements through guided interviews, organizing work across companies, clients and projects, connecting repositories and ticketing systems, and publishing actionable tickets.
+
+The goal is simple: **less lost context, clearer decisions and more time spent building.**

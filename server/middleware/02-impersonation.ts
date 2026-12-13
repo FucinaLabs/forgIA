@@ -36,6 +36,9 @@ export default defineEventHandler(async (event) => {
     event.path.startsWith("/api/companies") ||
     event.path === "/api/invitations/accept" ||
     event.path.startsWith("/api/setup") ||
+    event.path.startsWith("/api/recovery") ||
+    (event.path.startsWith("/api/admin/people/") &&
+      event.path.endsWith("/recovery")) ||
     event.path.startsWith("/api/impersonation/")
   )
     fail(403, "Torna al tuo account per modificare la sicurezza o l'azienda.");

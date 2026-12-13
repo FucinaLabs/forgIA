@@ -2,13 +2,7 @@ import { getEffectiveSmtp } from "./smtp";
 import { translateMessage, type AppLocale } from "../../shared/i18n/messages";
 import nodemailer from "nodemailer";
 
-export async function sendInvitation(
-  email: string,
-  link: string,
-  instanceName: string,
-  expiresAt: Date,
-  locale: AppLocale = "it",
-) {
+async function createSmtpTransport() {
   const smtp = await getEffectiveSmtp();
   if (!smtp.host || !smtp.from) throw new Error("SMTP non configurato.");
   const transport = nodemailer.createTransport({
@@ -23,6 +17,17 @@ export async function sendInvitation(
     logger: false,
     debug: false,
   });
+  return { smtp, transport };
+}
+
+export async function sendInvitation(
+  email: string,
+  link: string,
+  instanceName: string,
+  expiresAt: Date,
+  locale: AppLocale = "it",
+) {
+  const { smtp, transport } = await createSmtpTransport();
   await transport.sendMail({
     from: smtp.from,
     to: email,
@@ -34,6 +39,36 @@ export async function sendInvitation(
       "Sei stato invitato a {instanceName}.\n\nAccetta l'invito: {link}\n\nL'invito è personale, utilizzabile una sola volta e scade il {expiresAt}. Per accedere dovrai configurare un'app autenticatore.\n\nSe non ti aspettavi questo invito, ignora il messaggio.",
       { instanceName, link, expiresAt: expiresAt.toISOString() },
     ),
+    disableFileAccess: true,
+    disableUrlAccess: true,
+  });
+}
+
+export async function sendRecoveryEmail(
+  email: string,
+  link: string,
+  instanceName: string,
+  expiresAt: Date,
+  resetMfa: boolean,
+  locale: AppLocale = "it",
+) {
+  const { smtp, transport } = await createSmtpTransport();
+  const bodyKey = resetMfa
+    ? "È stato generato un link per reimpostare password e autenticazione a due fattori su {instanceName}.\n\nCompleta il recupero: {link}\n\nIl link è personale, utilizzabile una sola volta e scade il {expiresAt}. Al termine dovrai configurare una nuova app autenticatore.\n\nSe non hai richiesto questa operazione, contatta un amministratore."
+    : "È stato richiesto il recupero della password per il tuo account su {instanceName}.\n\nImposta una nuova password: {link}\n\nIl link è personale, utilizzabile una sola volta e scade il {expiresAt}.\n\nSe non hai richiesto questa operazione, puoi ignorare questo messaggio.";
+  await transport.sendMail({
+    from: smtp.from,
+    to: email,
+    subject: translateMessage(
+      locale,
+      "Recupero accesso a {instanceName} su ForgIA",
+      { instanceName },
+    ),
+    text: translateMessage(locale, bodyKey, {
+      instanceName,
+      link,
+      expiresAt: expiresAt.toISOString(),
+    }),
     disableFileAccess: true,
     disableUrlAccess: true,
   });

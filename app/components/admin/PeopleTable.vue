@@ -14,6 +14,7 @@ const props = defineProps<{
 defineEmits<{
   permissions: [id: string];
   impersonate: [id: string];
+  recover: [id: string];
   remove: [id: string];
 }>();
 const { identity } = useIdentity();
@@ -124,6 +125,16 @@ const columns: TableColumn<Person>[] = [
             icon="i-lucide-eye"
             @click="$emit('impersonate', row.original.id)"
             >{{ tx("Impersona") }}</AppIconAction
+          >
+          <AppIconAction
+            v-if="
+              row.original.id !== viewerId &&
+              (!row.original.isInstallationAdmin ||
+                identity?.user?.isInstallationAdmin)
+            "
+            icon="i-lucide-life-buoy"
+            @click="$emit('recover', row.original.id)"
+            >{{ tx("Recupero accesso") }}</AppIconAction
           >
           <AppIconAction
             v-if="

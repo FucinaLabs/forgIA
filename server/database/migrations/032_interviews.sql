@@ -1,0 +1,26 @@
+CREATE TABLE forgia_interview (
+  id uuid PRIMARY KEY,
+  project_id uuid NOT NULL REFERENCES forgia_project(id) ON DELETE CASCADE,
+  owner_id text NOT NULL REFERENCES public."user"(id) ON DELETE CASCADE,
+  connection_id uuid REFERENCES forgia_ticketing_connection(id) ON DELETE SET NULL,
+  connection_revision integer NOT NULL,
+  system_revision integer NOT NULL,
+  mode text NOT NULL CHECK(mode IN ('new','existing')),
+  topic text NOT NULL CHECK(length(topic) BETWEEN 1 AND 12000),
+  original_ticket jsonb,
+  provider text NOT NULL CHECK(provider IN ('openai','anthropic','google')),
+  model text NOT NULL CHECK(length(model) BETWEEN 1 AND 200),
+  state text NOT NULL DEFAULT 'ready' CHECK(state IN ('ready','running','question','proposal','publishing','published','uncertain')),
+  revision integer NOT NULL DEFAULT 0,
+  draft_answer text NOT NULL DEFAULT '' CHECK(length(draft_answer)<=12000),
+  history jsonb NOT NULL DEFAULT '[]',
+  output jsonb,
+  source_check jsonb,
+  checked_at timestamptz,
+  execution_id uuid,
+  expires_at timestamptz,
+  published_ticket jsonb,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX forgia_interview_owner_project ON forgia_interview(owner_id,project_id,updated_at DESC);

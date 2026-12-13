@@ -1,0 +1,149 @@
+/* Primary static tokens. Resolved palettes/density are generated from shared/appearance. */
+@theme static {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --color-forgia-50: #effbf7;
+  --color-forgia-100: #d8f4e9;
+  --color-forgia-200: #b2e9d6;
+  --color-forgia-300: #8adbc5;
+  --color-forgia-400: #52c4a5;
+  --color-forgia-500: #2ba587;
+  --color-forgia-600: #1d856d;
+  --color-forgia-700: #176b58;
+  --color-forgia-800: #155546;
+  --color-forgia-900: #13463b;
+  --color-forgia-950: #082820;
+}
+:root {
+  --ds-space-unit: 0.25rem;
+  --ds-radius-control: 0.375rem;
+  --ds-radius-container: 0.5rem;
+  --ds-radius-overlay: 0.75rem;
+  --ds-radius-small: 0.25rem;
+  --ds-radius-full: 9999px;
+  --ds-border-width: 1px;
+  --ds-focus-width: 2px;
+  --ds-focus-offset: 2px;
+  --ds-shadow-popover: 0 4px 16px #00000029;
+  --ds-shadow-dialog: 0 16px 48px #0000003d;
+  --ds-motion-fast: 100ms;
+  --ds-motion-default: 150ms;
+  --ds-motion-slow: 250ms;
+  --ds-easing: ease-out;
+  --ds-sidebar-expanded: 14rem;
+  --ds-sidebar-collapsed: 4rem;
+  --ds-header-height: 3.5rem;
+  --ds-form-width: 48rem;
+  --ds-search-width: 22rem;
+  --ds-picker-width: 16rem;
+  --ds-content-width: 72rem;
+  --ds-menu-width: 14rem;
+  --ds-settings-nav-width: calc(var(--ds-sidebar-expanded) * 0.75);
+  --ds-modal-xs: 22.5rem;
+  --ds-modal-sm: 30rem;
+  --ds-modal-md: 40rem;
+  --ds-modal-lg: 50rem;
+  --ds-modal-xl: 64rem;
+  --ds-dialog-max-height: 90dvh;
+  --ds-sidebar-width: var(--ds-sidebar-expanded);
+  --ds-page-padding: var(--ds-page);
+  --ds-section-gap: var(--ds-gap);
+  --ds-control-height: var(--ds-control);
+  --ds-table-row-height: var(--ds-row);
+  --forgia-radius-control: var(--ds-radius-control);
+  --forgia-radius-panel: var(--ds-radius-container);
+  --forgia-shadow: var(--ds-shadow-dialog);
+  color-scheme: light;
+}
+.dark {
+  color-scheme: dark;
+}
+[data-palette="custom"] aside {
+  --forgia-input: var(--forgia-sidebar);
+  --ui-bg: var(--forgia-sidebar);
+  --ui-bg-elevated: var(--forgia-sidebar);
+  --ui-text: var(--forgia-sidebar-text);
+  --ui-text-highlighted: var(--forgia-sidebar-text);
+  --ui-text-toned: var(--forgia-sidebar-text);
+  --ui-text-muted: var(--forgia-sidebar-text);
+  --forgia-link: var(--forgia-sidebar-link);
+  color: var(--forgia-sidebar-text);
+}
+@media (pointer: coarse) {
+  :root {
+    --ds-control-height: max(var(--ds-control), var(--ds-touch-target));
+  }
+  button:not([role="checkbox"]):not([role="radio"]):not([role="switch"]),
+  [role="button"],
+  a[data-slot="base"],
+  aside nav a {
+    min-height: var(--ds-touch-target);
+    min-width: var(--ds-touch-target);
+  }
+  input:not([type="checkbox"]):not([type="radio"]),
+  textarea,
+  select {
+    font-size: max(var(--ds-body), var(--ds-touch-input-font));
+  }
+}
+::selection {
+  background: var(--ds-selection-bg);
+  color: var(--ds-selection-text);
+}
+
+:root,
+.ds-preview {
+  --ui-primary: var(--forgia-primary);
+  --ui-error: var(--forgia-danger);
+  --ui-success: var(--forgia-success);
+  --ui-warning: var(--forgia-warning);
+  --ui-info: var(--ds-info-text);
+  --ui-text: var(--forgia-text);
+  --ui-text-highlighted: var(--forgia-text);
+  --ui-text-muted: var(--forgia-muted);
+  --ui-text-toned: var(--forgia-muted);
+  --ui-text-dimmed: var(--ds-placeholder);
+  --ui-text-inverted: var(--forgia-on-primary);
+  --ui-bg: var(--forgia-bg);
+  --ui-bg-muted: var(--forgia-panel);
+  --ui-bg-elevated: var(--forgia-raised);
+  --ui-border: var(--forgia-border);
+  --ui-border-accented: var(--forgia-border-strong);
+  --ui-radius: var(--ds-radius-small);
+}
+
+/* Component role aliases with stable nominal values, independent of density. */
+:root {
+  --ds-type-metadata-font-size: 0.75rem;
+  --ds-type-metadata-line-height: 1.125rem;
+  --ds-type-component-font-size: 1rem;
+  --ds-type-component-line-height: 1.5rem;
+  --ds-type-section-line-height: 1.625rem;
+  --ds-font-normal-font-weight: 400;
+  --ds-font-medium-font-weight: 500;
+  --ds-font-semibold-font-weight: 600;
+  --ds-font-bold-font-weight: 700;
+  --ds-tracking-tight-letter-spacing: -0.02em;
+  --ds-tracking-wide-letter-spacing: 0.025em;
+  --ds-tracking-wider-letter-spacing: 0.04em;
+  --ds-tracking-widest-letter-spacing: 0.08em;
+  --ds-type-overline-font-size: 0.6875rem;
+  --ds-type-overline-line-height: 1rem;
+  --ds-table-min-min-width: 36rem;
+  --ds-logo-spacing-letter-spacing: -0.055em;
+  --ds-layer-sticky-z-index: 10;
+  --ds-layer-header-z-index: 20;
+  --ds-layer-overlay-z-index: 40;
+  --ds-table-font-size: 0.8125rem;
+  --ds-table-font-weight: 600;
+  --ds-page-title-font-weight: 600;
+  --ds-page-title-letter-spacing: -0.02em;
+  --ds-auth-background-z-index: -1;
+  --ds-auth-glow-opacity: 22%;
+  --ds-auth-secondary-glow-opacity: 18%;
+  --ds-swatch-width: 1rem;
+  --ds-swatch-height: 1rem;
+  --ds-image-background: white;
+  --ds-description-label-width: 8rem;
+  --ds-touch-target: 2.75rem;
+  --ds-touch-input-font: 1rem;
+}

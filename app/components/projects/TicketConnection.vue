@@ -1,0 +1,376 @@
+<script setup lang="ts">
+import { useQuery } from "@tanstack/vue-query";
+import type { DropdownMenuItem } from "@nuxt/ui";
+import type {
+  TicketingConnection,
+  TicketPage,
+  TicketStatus,
+  Ticket,
+} from "#shared/schemas/ticketing";
+import { formatActionError } from "~/utils/errors";
+import { ticketingLabels } from "#shared/ticketing/providers";
+const props = defineProps<{
+  projectId: string;
+  connection: TicketingConnection;
+  active: boolean;
+  manages: boolean;
+  busy: boolean;
+  canInterview: boolean;
+  selected: boolean;
+}>();
+const emit = defineEmits<{
+  disconnect: [];
+  summary: [
+    summary: {
+      name: string | null;
+      loading: boolean;
+      tickets: number | null;
+      interviews: number | null;
+    },
+  ];
+}>();
+const interviewCount = ref<number | null>(null);
+const interviews = ref<{ open: (ticket?: Ticket) => void } | null>(null);
+const { tx, formatDate } = useAppLocale();
+const { designUi } = useDesignSystem();
+const request = useCompanyFetch();
+const scope = useCompanyScope();
+const statusId = ref("");
+const { value: filteredStatusId } = useDebouncedValue(statusId);
+const search = ref("");
+const page = ref(1);
+const pageSize = ref(20);
+const enabled = computed(() => props.active && props.connection.hasCredential);
+const statuses = useQuery(
+  computed(() => {
+    const projectId = props.projectId,
+      connectionId = props.connection.id;
+    return {
+      queryKey: ["ticketing", scope, projectId, "statuses", connectionId],
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        request<{ items: TicketStatus[] }>(
+          `/api/projects/${projectId}/ticketing/${connectionId}`,
+          { method: "POST", body: { action: "statuses" }, retry: 0, signal },
+        ),
+      enabled: enabled.value,
+    };
+  }),
+);
+const statusOptions = computed(() => [
+  { label: tx("Tutti gli stati"), value: "" },
+  ...(!statuses.error.value ? (statuses.data.value?.items ?? []) : []).map(
+    (item) => ({ label: item.name, value: item.id }),
+  ),
+]);
+watch(
+  () => statuses.data.value?.items,
+  (items) => {
+    if (
+      props.connection.provider === "redmine" &&
+      items &&
+      statusId.value &&
+      !items.some((item) => item.id === statusId.value)
+    )
+      statusId.value = "";
+  },
+);
+function ticketOptions(
+  q: string,
+  status: string,
+  currentPage: number,
+  size: number,
+) {
+  const projectId = props.projectId,
+    connectionId = props.connection.id;
+  const input = {
+    action: "search",
+    q,
+    statusId: status,
+    page: currentPage,
+    pageSize: size,
+  };
+  return {
+    queryKey: [
+      "ticketing",
+      scope,
+      projectId,
+      "tickets",
+      connectionId,
+      input.q,
+      input.statusId,
+      input.page,
+      input.pageSize,
+    ],
+    queryFn: ({ signal }: { signal: AbortSignal }) =>
+      request<TicketPage>(
+        `/api/projects/${projectId}/ticketing/${connectionId}`,
+        { method: "POST", body: input, retry: 0, signal },
+      ),
+    enabled: enabled.value,
+    placeholderData: (
+      previous: TicketPage | undefined,
+      previousQuery: unknown,
+    ) => {
+      const key = (previousQuery as { queryKey?: unknown[] } | undefined)
+        ?.queryKey;
+      return key?.[1] === scope &&
+        key?.[2] === projectId &&
+        key?.[4] === connectionId
+        ? previous
+        : undefined;
+    },
+  };
+}
+const tickets = useQuery(
+  computed(() =>
+    ticketOptions(
+      search.value,
+      filteredStatusId.value,
+      page.value,
+      pageSize.value,
+    ),
+  ),
+);
+const ticketCount = useQuery(computed(() => ticketOptions("", "", 1, 20)));
+watch([search, filteredStatusId, pageSize], () => {
+  page.value = 1;
+});
+
+const data = computed(() =>
+  enabled.value && !tickets.error.value && !statuses.error.value
+    ? tickets.data.value
+    : undefined,
+);
+const actions = computed<DropdownMenuItem[]>(() => [
+  ...(data.value?.projectUrl
+    ? [
+        {
+          label: tx("Apri progetto esterno"),
+          icon: "i-lucide-external-link",
+          to: data.value.projectUrl,
+          target: "_blank",
+          rel: "noopener noreferrer",
+        },
+      ]
+    : []),
+  ...(props.connection.hasCredential
+    ? [
+        {
+          label: tx("Aggiorna ticket"),
+          icon: "i-lucide-refresh-cw",
+          disabled: tickets.isFetching.value || statuses.isFetching.value,
+          onSelect: () => {
+            void tickets.refetch();
+            void ticketCount.refetch();
+            void statuses.refetch();
+          },
+        },
+      ]
+    : []),
+  ...(props.manages
+    ? [
+        {
+          label: tx("Scollega associazione"),
+          icon: "i-lucide-unlink",
+          disabled: props.busy,
+          onSelect: () => emit("disconnect"),
+        },
+      ]
+    : []),
+]);
+watch(
+  [
+    ticketCount.data,
+    ticketCount.error,
+    ticketCount.isPending,
+    enabled,
+    interviewCount,
+  ],
+  ([result, error, pending, isEnabled, interviews]) => {
+    emit("summary", {
+      name: error ? null : result?.projectName || null,
+      loading: isEnabled && pending,
+      tickets: error ? null : (result?.total ?? null),
+      interviews: props.canInterview ? interviews : null,
+    });
+  },
+  { immediate: true },
+);
+</script>
+<template>
+  <section :aria-label="tx('Progetto esterno')" class="min-w-0 ds-stack-field">
+    <div
+      v-if="$slots.context || (selected && !canInterview && actions.length)"
+      class="flex flex-wrap items-center ds-gap-related"
+      :class="$slots.context ? 'ds-pb-section' : undefined"
+    >
+      <slot name="context" />
+      <div
+        v-if="selected && !canInterview && actions.length"
+        class="sm:ml-auto"
+      >
+        <UDropdownMenu
+          :items="actions"
+          :content="{ align: 'end' }"
+          :ui="designUi.menu"
+        >
+          <UButton
+            icon="i-lucide-chevron-down"
+            :aria-label="tx('Azioni ticketing')"
+            :disabled="busy"
+          />
+        </UDropdownMenu>
+      </div>
+    </div>
+    <InterviewsList
+      v-if="canInterview"
+      ref="interviews"
+      :project-id="projectId"
+      :connection="connection"
+      @count="interviewCount = $event"
+    >
+      <template #actions>
+        <AppSplitButton
+          v-if="selected"
+          :label="tx('Nuovo ticket con intervista')"
+          icon="i-lucide-plus"
+          :items="actions"
+          :menu-label="tx('Azioni ticketing')"
+          :disabled="busy"
+          :primary-disabled="!connection.hasCredential"
+          @click="interviews?.open()"
+        />
+      </template>
+    </InterviewsList>
+    <AppSection
+      class="ds-stack-section"
+      :variant="canInterview ? 'divided' : 'plain'"
+      :aria-label="tx('Ticket assegnati a me')"
+    >
+      <AppNotice
+        v-if="tickets.error.value || statuses.error.value"
+        :trigger="tickets.error.value || statuses.error.value"
+        color="error"
+        :title="formatActionError(tickets.error.value || statuses.error.value)"
+        :actions="[
+          {
+            label: tx('Riprova caricamento'),
+            onClick: () => {
+              void tickets.refetch();
+              void statuses.refetch();
+            },
+          },
+        ]"
+      />
+      <p v-if="!connection.hasCredential" class="ds-type-body ds-text-muted">
+        {{
+          tx(
+            "Collega la tua chiave personale in Integrazioni dell’azienda per consultare i ticket.",
+          )
+        }}
+      </p>
+      <AppToolbar>
+        <h3 class="ds-type-component ds-font-semibold">
+          {{ tx("Ticket assegnati a me") }}
+        </h3>
+        <AppSelect
+          v-if="connection.hasCredential"
+          v-model="statusId"
+          :filter-label="tx('Stato')"
+          :items="statusOptions"
+          :loading="statuses.isFetching.value"
+          :disabled="!!statuses.error.value"
+          :aria-label="tx('Stato del ticket')"
+          class="w-full sm:ds-w-filter"
+        />
+        <AppSearch
+          v-if="connection.hasCredential"
+          @search="search = $event"
+          :placeholder="tx('Cerca nei titoli dei ticket')"
+        />
+      </AppToolbar>
+      <AppDataTable
+        fixed
+        :data="data?.items ?? []"
+        :search="false"
+        :paginate="false"
+        :loading="tickets.isFetching.value"
+        :aria-label="tx('Ticket assegnati a me')"
+        :columns="[
+          {
+            accessorKey: 'subject',
+            header: tx('Titolo'),
+            meta: { class: { th: 'ds-column-request' } },
+          },
+          {
+            accessorKey: 'status',
+            header: tx('Stato'),
+            meta: { class: { th: 'ds-column-status' } },
+          },
+          {
+            accessorKey: 'updatedAt',
+            header: tx('Aggiornato'),
+            meta: { class: { th: 'ds-column-updated' } },
+          },
+          {
+            id: 'actions',
+            header: tx('Azioni'),
+            meta: { class: { th: 'ds-column-actions' } },
+          },
+        ]"
+      >
+        <template #subject-cell="{ row }">
+          <div class="min-w-0 ds-stack-micro">
+            <div
+              class="ds-font-semibold break-words ds-clamp-2"
+              :title="row.original.subject"
+            >
+              {{ row.original.subject }}
+            </div>
+            <div class="ds-type-metadata ds-text-muted break-words">
+              #{{ row.original.id
+              }}<template v-if="row.original.priority">
+                · {{ row.original.priority }}</template
+              >
+            </div>
+          </div>
+        </template>
+        <template #status-cell="{ row }">
+          <AppStatusBadge icon="i-lucide-circle-dot" status="neutral">{{
+            row.original.status
+          }}</AppStatusBadge>
+        </template>
+        <template #actions-cell="{ row }"
+          ><div class="flex flex-wrap items-center ds-gap-micro">
+            <AppIconAction
+              v-if="canInterview"
+              icon="i-lucide-messages-square"
+              @click="interviews?.open(row.original)"
+              >{{ tx("Avvia intervista") }}</AppIconAction><AppIconAction
+              icon="i-lucide-external-link"
+              :to="row.original.url"
+              target="_blank"
+              rel="noopener noreferrer"
+              >{{
+                tx(ticketingLabels[connection.provider].open)
+              }}</AppIconAction
+            >
+          </div></template
+        >
+        <template #updatedAt-cell="{ row }">{{
+          formatDate(row.original.updatedAt)
+        }}</template>
+      </AppDataTable>
+      <AppTableFooter
+        v-if="connection.hasCredential"
+        :total="data ? data.total : 0"
+        :has-more="data?.hasMore"
+        :page="page"
+        :page-size="pageSize"
+        :busy="tickets.isFetching.value"
+        @page="page = $event"
+        @page-size="pageSize = $event"
+      />
+    </AppSection>
+  </section>
+</template>

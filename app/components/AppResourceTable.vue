@@ -1,0 +1,171 @@
+<script setup lang="ts">
+import type { TableColumn } from "@nuxt/ui";
+interface Resource {
+  id: string;
+  name: string;
+  description?: string;
+  clientName?: string;
+  hasPhoto?: boolean;
+  revision?: number;
+  projectCount?: number | null;
+}
+const props = defineProps<{
+  data: Resource[];
+  loading?: boolean;
+  kind: "clients" | "projects";
+  showProjectCount?: boolean;
+  projectFromClient?: boolean;
+  view?: "table" | "cards";
+}>();
+const emit = defineEmits<{ projects: [client: Resource] }>();
+const { tx } = useAppLocale();
+const { projectLink } = useProjectNavigation();
+const path = computed(
+  () => ({ clients: "/clienti", projects: "/progetti" })[props.kind],
+);
+const columns = computed<TableColumn<Resource>[]>(() => [
+  {
+    accessorKey: "name",
+    header: tx("Nome"),
+    meta: {
+      class: {
+        th:
+          props.kind === "clients"
+            ? props.showProjectCount
+              ? "ds-column-name"
+              : "ds-column-name-wide"
+            : "ds-column-name",
+      },
+    },
+  },
+  {
+    accessorKey: "description",
+    header: tx("Descrizione"),
+    meta: {
+      class: {
+        th:
+          props.kind === "clients"
+            ? props.showProjectCount
+              ? "ds-column-description"
+              : "ds-column-description-wide"
+            : "ds-column-description",
+      },
+    },
+  },
+  ...(props.kind === "projects"
+    ? [
+        {
+          accessorKey: "clientName",
+          header: tx("Cliente"),
+          meta: { class: { th: "ds-column-count" } },
+        },
+      ]
+    : []),
+  ...(props.kind === "clients" && props.showProjectCount
+    ? [
+        {
+          accessorKey: "projectCount",
+          header: tx("Progetti"),
+          meta: { class: { th: "ds-column-count" } },
+        },
+      ]
+    : []),
+]);
+</script>
+<template>
+  <div
+    v-if="view === 'cards'"
+    class="grid grid-cols-1 ds-gap-field sm:grid-cols-2 lg:grid-cols-3"
+    :aria-label="
+      kind === 'clients' ? tx('Elenco clienti') : tx('Elenco progetti')
+    "
+  >
+    <p v-if="!data.length" class="ds-text-muted">{{ tx("Nessun dato") }}</p>
+    <AppSection
+      v-for="item in data"
+      :key="item.id"
+      variant="surface"
+      class="ds-stack-field min-w-0"
+    >
+      <div class="flex items-center ds-gap-compact min-w-0">
+        <ClientsPhoto
+          v-if="kind === 'clients'"
+          :id="item.id"
+          :name="item.name"
+          :has-photo="item.hasPhoto || false"
+          :revision="item.revision || 0"
+        />
+        <NuxtLink
+          :to="
+            kind === 'projects'
+              ? projectLink(item.id, '', !!projectFromClient)
+              : `${path}/${item.id}`
+          "
+          class="ds-link ds-font-medium ds-text-primary break-words"
+          >{{ item.name }}</NuxtLink
+        >
+      </div>
+      <p
+        v-if="kind === 'projects' && item.clientName"
+        class="ds-type-metadata ds-text-muted"
+      >
+        {{ item.clientName }}
+      </p>
+      <UButton
+        v-if="
+          kind === 'clients' && showProjectCount && item.projectCount != null
+        "
+        color="neutral"
+        variant="link"
+        :aria-label="`${tx('Progetti')} · ${item.name}: ${item.projectCount}`"
+        @click="emit('projects', item)"
+        >{{ tx("Progetti") }}: {{ item.projectCount }}</UButton
+      >
+    </AppSection>
+  </div>
+  <AppDataTable
+    v-else
+    fixed
+    :search="false"
+    :paginate="false"
+    :loading="loading"
+    :data="data"
+    :columns="columns"
+    :caption="kind === 'clients' ? tx('Elenco clienti') : tx('Elenco progetti')"
+    :aria-label="
+      kind === 'clients' ? tx('Elenco clienti') : tx('Elenco progetti')
+    "
+    class="min-w-0 w-full"
+  >
+    <template #name-cell="{ row }"
+      ><div class="flex items-center ds-gap-compact">
+        <ClientsPhoto
+          v-if="kind === 'clients'"
+          :id="row.original.id"
+          :name="row.original.name"
+          :has-photo="row.original.hasPhoto || false"
+          :revision="row.original.revision || 0"
+        /><NuxtLink
+          :to="
+            kind === 'projects'
+              ? projectLink(row.original.id, '', !!projectFromClient)
+              : `${path}/${row.original.id}`
+          "
+          class="ds-link ds-font-medium ds-text-primary"
+          >{{ row.original.name }}</NuxtLink
+        >
+      </div></template
+    >
+    <template #projectCount-cell="{ row }">
+      <UButton
+        v-if="row.original.projectCount != null"
+        color="neutral"
+        variant="link"
+        :aria-label="`${tx('Progetti')} · ${row.original.name}: ${row.original.projectCount}`"
+        @click="emit('projects', row.original)"
+        >{{ row.original.projectCount }}</UButton
+      >
+      <span v-else aria-hidden="true">—</span>
+    </template>
+  </AppDataTable>
+</template>

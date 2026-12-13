@@ -1,0 +1,9 @@
+import { getRouterParam, type H3Event } from "h3";
+import { z } from "zod";
+import { fail } from "../../lib/security";
+
+export function clientId(event: H3Event) {
+  const result = z.uuid().safeParse(getRouterParam(event, "id"));
+  if (!result.success) fail(404, "Cliente non trovato.");
+  return result.data;
+}

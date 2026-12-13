@@ -1,0 +1,29 @@
+<script setup lang="ts">
+defineProps<{
+  title?: string;
+  description?: string;
+  variant?: "plain" | "surface" | "divided";
+}>();
+</script>
+
+<template>
+  <section
+    class="ds-section"
+    :class="[
+      variant === 'surface'
+        ? 'ds-section-surface'
+        : variant === 'divided'
+          ? 'ds-section-divided'
+          : '',
+      title || description ? 'ds-stack-field' : '',
+    ]"
+  >
+    <div v-if="title || description" class="ds-stack-related">
+      <h2 v-if="title" class="ds-type-section ds-font-semibold">{{ title }}</h2>
+      <p v-if="description" class="ds-type-body ds-text-muted">
+        {{ description }}
+      </p>
+    </div>
+    <slot />
+  </section>
+</template>

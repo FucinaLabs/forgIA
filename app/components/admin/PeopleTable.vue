@@ -1,0 +1,142 @@
+<script setup lang="ts">
+const { tx } = useAppLocale();
+import type { TableColumn } from "@nuxt/ui";
+import type { Person } from "#shared/types/identity";
+import type { AccessOverview } from "#shared/types/access";
+import { personRoleLabel } from "~/utils/roles";
+const props = defineProps<{
+  people: Person[];
+  viewerId: string;
+  access: AccessOverview;
+  searchQuery: string;
+  loading?: boolean;
+}>();
+defineEmits<{
+  permissions: [id: string];
+  impersonate: [id: string];
+  remove: [id: string];
+}>();
+const { identity } = useIdentity();
+function roleNames(person: Person) {
+  const labels =
+    props.access.people.find((item) => item.id === person.id)?.roleLabels ?? [];
+  return labels.length
+    ? labels.map((label) => tx(label)).join(" · ")
+    : personRoleLabel(person, []);
+}
+const columns: TableColumn<Person>[] = [
+  {
+    id: "name",
+    accessorFn: (person) => `${person.name} ${person.email}`,
+    get header() {
+      return tx("Persona");
+    },
+  },
+  {
+    id: "isAdmin",
+    accessorFn: roleNames,
+    get header() {
+      return tx("Ruoli");
+    },
+  },
+  {
+    id: "twoFactorEnabled",
+    accessorFn: (person) =>
+      person.twoFactorEnabled ? tx("Attiva") : tx("Da configurare"),
+    get header() {
+      return tx("MFA");
+    },
+  },
+  {
+    id: "actions",
+    get header() {
+      return tx("Azioni");
+    },
+  },
+];
+</script>
+
+<template>
+  <div class="min-w-0 ds-stack-section">
+    <AppDataTable
+      :caption="tx('Utenti')"
+      :search="false"
+      :search-query="searchQuery"
+      :data="people"
+      :loading="loading"
+      :columns="columns"
+      class="max-w-full"
+      :empty="tx('Nessuna persona corrisponde alla ricerca.')"
+    >
+      <template #name-cell="{ row }">
+        <div class="flex items-center ds-gap-compact">
+          <UAvatar :alt="row.original.name" size="sm" />
+          <div>
+            <p class="ds-font-medium">
+              {{ row.original.name }}
+              <span
+                v-if="row.original.id === viewerId"
+                class="ds-ml-micro ds-type-metadata ds-text-link"
+              >
+                {{ tx("Tu") }}
+              </span>
+            </p>
+            <p class="ds-mt-micro ds-type-metadata ds-text-muted">
+              {{ row.original.email }}
+            </p>
+          </div>
+        </div>
+      </template>
+      <template #isAdmin-cell="{ row }"
+        ><UBadge
+          :color="row.original.isAdmin ? 'primary' : 'neutral'"
+          variant="subtle"
+          >{{ roleNames(row.original) }}</UBadge
+        ></template
+      >
+      <template #twoFactorEnabled-cell="{ row }">
+        <AppStatusBadge
+          :icon="
+            row.original.twoFactorEnabled
+              ? 'i-lucide-shield-check'
+              : 'i-lucide-shield-alert'
+          "
+          :status="row.original.twoFactorEnabled ? 'success' : 'warning'"
+        >
+          {{
+            row.original.twoFactorEnabled ? tx("Attiva") : tx("Da configurare")
+          }}
+        </AppStatusBadge>
+      </template>
+      <template #actions-cell="{ row }"
+        ><div class="flex items-center ds-gap-related">
+          <AppIconAction
+            icon="i-lucide-key-round"
+            @click="$emit('permissions', row.original.id)"
+            >{{ tx("Ruoli") }}</AppIconAction
+          >
+          <AppIconAction
+            v-if="
+              row.original.id !== viewerId &&
+              (!row.original.isInstallationAdmin ||
+                identity?.user?.isInstallationAdmin)
+            "
+            icon="i-lucide-eye"
+            @click="$emit('impersonate', row.original.id)"
+            >{{ tx("Impersona") }}</AppIconAction
+          >
+          <AppIconAction
+            v-if="
+              row.original.id !== viewerId &&
+              (!row.original.isInstallationAdmin ||
+                identity?.user?.isInstallationAdmin)
+            "
+            icon="i-lucide-trash-2"
+            @click="$emit('remove', row.original.id)"
+            >{{ tx("Rimuovi utente") }}</AppIconAction
+          >
+        </div></template
+      >
+    </AppDataTable>
+  </div>
+</template>

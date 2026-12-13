@@ -1,0 +1,33 @@
+FROM node:26.13.1-bookworm-slim AS build
+
+WORKDIR /app
+ENV NUXT_TELEMETRY_DISABLED=1
+
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
+
+COPY nuxt.config.ts tsconfig.json ./
+COPY runtime/package.json ./runtime/package.json
+COPY app ./app
+COPY server ./server
+COPY shared ./shared
+COPY public ./public
+RUN npm run build
+
+FROM node:26.13.1-bookworm-slim AS runtime
+
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+ENV NODE_ENV=production \
+    NITRO_HOST=0.0.0.0 \
+    PORT=3000
+
+COPY --from=build --chown=node:node /app/.output ./.output
+
+USER node
+EXPOSE 3000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD ["node", "--input-type=module", "-e", "try { const r = await fetch('http://127.0.0.1:3000/api/health'); process.exit(r.ok ? 0 : 1) } catch { process.exit(1) }"]
+
+CMD ["node", ".output/server/index.mjs"]

@@ -1,0 +1,73 @@
+import type { H3Event } from "h3";
+import { accessibleCompanyRecords } from "./service";
+import { getCompanyDatabase, transaction } from "../../lib/database";
+import { requireMember } from "../../lib/identity";
+import { audit, fail } from "../../lib/security";
+import { z } from "zod";
+export async function companyPhotoDatabase(event: H3Event) {
+  const actor = await requireMember(event);
+  const id = getRouterParam(event, "id");
+  if (!z.uuid().safeParse(id).success) fail(404, "Azienda non disponibile.");
+  const company = (await accessibleCompanyRecords(actor.id)).find(
+    (c) => c.id === id,
+  );
+  if (!company) fail(404, "Azienda non disponibile.");
+  return {
+    actor,
+    company,
+    database: getCompanyDatabase(company.id, company.schema_name),
+  };
+}
+export async function readCompanyPhoto(event: H3Event) {
+  const { actor, database } = await companyPhotoDatabase(event);
+  return transaction(async (db) => {
+    await db.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
+    if (
+      !(await db.query('SELECT 1 FROM "user" WHERE id=$1', [actor.id])).rowCount
+    )
+      fail(404, "Azienda non disponibile.");
+    const row = (
+      await db.query<{ content: Buffer | null }>(
+        "SELECT content FROM forgia_company_photo WHERE id=1",
+      )
+    ).rows[0];
+    if (!row?.content) fail(404, "Immagine non disponibile.");
+    return row.content;
+  }, database);
+}
+export async function writeCompanyPhoto(
+  event: H3Event,
+  revision: number,
+  content: Buffer | null,
+) {
+  const { actor, database, company } = await companyPhotoDatabase(event);
+  return transaction(async (db) => {
+    await db.query("SELECT pg_advisory_xact_lock(50481501)");
+    if (
+      !(
+        await db.query('SELECT 1 FROM "user" WHERE id=$1 AND "isAdmin"', [
+          actor.id,
+        ])
+      ).rowCount
+    )
+      fail(403, "È richiesto un amministratore di ForgIA.");
+    const row = (
+      await db.query(
+        "SELECT revision FROM forgia_company_photo WHERE id=1 FOR UPDATE",
+      )
+    ).rows[0];
+    if (row.revision !== revision)
+      fail(409, "I dati sono stati modificati. Aggiorna la pagina e riprova.");
+    await db.query(
+      "UPDATE forgia_company_photo SET content=$1,revision=revision+1 WHERE id=1",
+      [content],
+    );
+    await audit(
+      db,
+      actor.id,
+      content ? "company.photo.updated" : "company.photo.removed",
+      company.id,
+    );
+    return { ok: true };
+  }, database);
+}

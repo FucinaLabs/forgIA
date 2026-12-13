@@ -1,0 +1,136 @@
+import { createHash } from "node:crypto";
+import { migrate } from "../../lib/migrations";
+import { getCompanyDatabase } from "../../lib/database";
+import type pg from "pg";
+import { getRootDatabase } from "../../lib/database";
+
+export const defaultCompanyId = "00000000-0000-4000-8000-000000000001";
+let expectedBusinessMigrations = 0;
+let businessMigrations: { name: string; sql: string }[] = [];
+export function configureCompanyMigrations(
+  migrations: { name: string; sql: string }[],
+) {
+  // Every migration must explicitly declare whether it belongs to company business data or the installation.
+  const companyNames = new Set([
+    "001_identity.sql",
+    "002_global_access.sql",
+    "003_clients.sql",
+    "004_teams.sql",
+    "005_projects.sql",
+    "008_client_photos.sql",
+    "009_resource_logos.sql",
+    "010_company_smtp.sql",
+    "011_remove_teams.sql",
+    "013_project_repositories.sql",
+    "014_repository_snapshots.sql",
+    "015_ticketing.sql",
+    "017_company_ticketing_systems.sql",
+    "018_role_names.sql",
+    "019_default_roles.sql",
+    "020_gitlab_ticketing.sql",
+    "021_github_ticketing.sql",
+    "022_unified_roles.sql",
+    "023_editable_system_roles.sql",
+    "026_section_visibility.sql",
+    "027_project_admin_cross_scope.sql",
+    "028_person_cross_scope.sql",
+    "029_fixed_roles.sql",
+    "030_person_deletion_company.sql",
+    "032_interviews.sql",
+    "033_personal_ai.sql",
+    "034_jira_oauth.sql",
+    "035_interview_attachments.sql",
+  ]);
+  expectedBusinessMigrations = companyNames.size;
+  const installationNames = new Set([
+    "006_companies.sql",
+    "007_installation_audit.sql",
+    "012_repository_registry.sql",
+    "016_ticketing_policy.sql",
+    "024_impersonation_preview.sql",
+    "025_role_impersonation.sql",
+    "031_person_deletion_installation.sql",
+  ]);
+  if (
+    migrations.some(
+      (m) => !companyNames.has(m.name) && !installationNames.has(m.name),
+    )
+  )
+    throw new Error(
+      "Declare the scope of each new migration in configureCompanyMigrations",
+    );
+  businessMigrations = migrations
+    .filter((m) => companyNames.has(m.name))
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map((m) => ({
+      name: m.name,
+      sql: (m.name.startsWith("001_")
+        ? m.sql.slice(m.sql.indexOf("CREATE TABLE forgia_instance"))
+        : m.sql
+      ).replaceAll('REFERENCES "user"(id)', 'REFERENCES public."user"(id)'),
+    }));
+}
+export async function initializeCompany(
+  client: pg.PoolClient,
+  id: string,
+  schema: string,
+  name: string,
+) {
+  if (!/^company_[a-z0-9_]+$/.test(schema) || !/^[a-f0-9-]{36}$/.test(id))
+    throw new Error("Invalid company schema");
+  if (
+    !expectedBusinessMigrations ||
+    businessMigrations.length !== expectedBusinessMigrations
+  )
+    throw new Error("Missing company migrations");
+  await client.query(`CREATE SCHEMA "${schema}"`);
+  await client.query(`SET LOCAL search_path TO "${schema}"`);
+  await client.query(`CREATE VIEW "user" AS
+    SELECT u.id,u.name,u.email,u."emailVerified",u.image,u."createdAt",u."updatedAt",u."twoFactorEnabled",
+      (u."isAdmin" OR coalesce(m.is_admin,false)) AS "isAdmin", u."isAdmin" AS "isInstallationAdmin"
+    FROM public."user" u LEFT JOIN public.forgia_company_member m
+    ON m.person_id=u.id AND m.company_id='${id}' WHERE u."isAdmin" OR m.person_id IS NOT NULL`);
+  await client.query(
+    "CREATE TABLE forgia_migration(name text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())",
+  );
+  for (const migration of businessMigrations) {
+    await client.query(migration.sql);
+    await client.query(
+      "INSERT INTO forgia_migration(name,checksum) VALUES($1,$2)",
+      [
+        migration.name,
+        createHash("sha256").update(migration.sql).digest("hex"),
+      ],
+    );
+  }
+  await client.query("INSERT INTO forgia_instance(id,name) VALUES(1,$1)", [
+    name,
+  ]);
+  await client.query("SET LOCAL search_path TO public");
+}
+// Used only for registry display; schema identifiers originate in the validated registry.
+export async function companyName(schema: string) {
+  if (!/^company_[a-z0-9_]+$/.test(schema))
+    throw new Error("Invalid company schema");
+  const business = schema === "company_default" ? "public" : schema;
+  return (
+    (
+      await getRootDatabase().query(
+        `SELECT name FROM "${business}".forgia_instance WHERE id=1`,
+      )
+    ).rows[0]?.name || "ForgIA"
+  );
+}
+
+export async function verifyCompanySchemas() {
+  const companies = (
+    await getRootDatabase().query<{ id: string; schema_name: string }>(
+      "SELECT id,schema_name FROM public.forgia_company WHERE schema_name <> 'company_default'",
+    )
+  ).rows;
+  for (const company of companies)
+    await migrate(
+      getCompanyDatabase(company.id, company.schema_name),
+      businessMigrations,
+    );
+}

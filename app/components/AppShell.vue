@@ -1,0 +1,55 @@
+<script setup lang="ts">
+const { collapsed } = useSidebar();
+const { tx } = useAppLocale();
+const { identity } = useIdentity();
+const authenticated = computed(() => identity.value?.state === "authenticated");
+</script>
+
+<template>
+  <div
+    class="ds-shell relative isolate flex min-h-svh flex-col ds-bg-canvas"
+    :data-collapsed="collapsed"
+  >
+    <AppAuthBackground v-if="!authenticated" />
+    <a
+      href="#main-content"
+      class="sr-only focus:not-sr-only focus:absolute focus:ds-layer-overlay focus:ds-bg-canvas focus:ds-p-field"
+    >
+      {{ tx("Vai al contenuto") }}
+    </a>
+    <AppSidebar v-if="authenticated" />
+    <div
+      class="flex min-w-0 flex-1 flex-col"
+      :class="{
+        'ds-shell-content': authenticated,
+      }"
+    >
+      <header
+        class="ds-header flex flex-wrap items-center justify-between ds-gap-related ds-px-group sm:ds-gap-field sm:ds-px-wide"
+        :class="
+          authenticated
+            ? 'sticky top-0 ds-layer-header ds-divider-bottom ds-border ds-bg-canvas ds-py-compact'
+            : 'ds-py-group lg:ds-px-spacious'
+        "
+      >
+        <NavigationHeader v-if="authenticated" />
+        <AppLogo v-else />
+
+        <AppLanguageSelect v-if="!authenticated" />
+      </header>
+      <!-- Keep this slot mounted when MFA changes the shell's appearance. -->
+      <main
+        id="main-content"
+        class="ds-page min-w-0 flex-1"
+        :class="authenticated ? '' : 'grid place-items-center'"
+      >
+        <div
+          class="w-full"
+          :class="authenticated ? '' : 'mx-auto ds-width-content'"
+        >
+          <slot />
+        </div>
+      </main>
+    </div>
+  </div>
+</template>

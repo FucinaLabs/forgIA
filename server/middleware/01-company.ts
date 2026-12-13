@@ -1,0 +1,28 @@
+import { z } from "zod";
+import { getRootDatabase } from "../lib/database";
+import { defaultCompanyId } from "../domains/companies/schema";
+import { fail } from "../lib/security";
+
+export default defineEventHandler(async (event) => {
+  // Authentication, bootstrap and installation management never depend on the selected company.
+  if (
+    event.path.startsWith("/api/auth/") ||
+    event.path.startsWith("/api/companies") ||
+    event.path.startsWith("/api/setup") ||
+    event.path.startsWith("/api/health")
+  )
+    return;
+  const id =
+    getHeader(event, "x-forgia-company") ||
+    getCookie(event, "forgia-company") ||
+    defaultCompanyId;
+  if (!z.uuid().safeParse(id).success) fail(400, "Azienda non valida.");
+  const company = (
+    await getRootDatabase().query<{ id: string; schema_name: string }>(
+      "SELECT id,schema_name FROM public.forgia_company WHERE id=$1",
+      [id],
+    )
+  ).rows[0];
+  if (!company) fail(404, "Azienda non disponibile.");
+  event.context.company = company;
+});

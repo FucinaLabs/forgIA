@@ -1,0 +1,87 @@
+<script setup lang="ts">
+import { z } from "zod";
+import { formatActionError } from "~/utils/errors";
+const props = defineProps<{ returnFocus?: () => void }>();
+const open = defineModel<boolean>("open", { default: false });
+const { tx, localizedSchema } = useAppLocale();
+const create = useCreateCompany();
+const { change } = useCompanySwitch();
+const request = useCompanyFetch();
+const state = reactive({ name: "" });
+const schema = z.object({ name: z.string().trim().min(1).max(120) });
+const logo = ref<File | null>();
+const uploader = ref<{ prepare: () => Promise<File | null | undefined> }>();
+const busy = ref(false),
+  error = ref(""),
+  createdId = ref("");
+async function submit() {
+  if (busy.value) return;
+  busy.value = true;
+  error.value = "";
+  try {
+    const image = await uploader.value?.prepare();
+    if (!createdId.value)
+      createdId.value = (await create.mutateAsync(schema.parse(state).name)).id;
+    if (image)
+      await request(`/api/companies/${createdId.value}/photo`, {
+        method: "PUT",
+        query: { revision: 0 },
+        body: image,
+        headers: { "content-type": image.type },
+        retry: 0,
+      });
+    await change(createdId.value, "/impostazioni");
+    open.value = false;
+  } catch (cause) {
+    error.value = formatActionError(cause);
+  } finally {
+    busy.value = false;
+  }
+}
+</script>
+<template>
+  <AppModal
+    v-model:open="open"
+    size="sm"
+    :title="tx('Crea azienda')"
+    :busy="busy"
+    :content="{
+      onCloseAutoFocus: (event: Event) => {
+        event.preventDefault();
+        props.returnFocus?.();
+      },
+    }"
+  >
+    <template #body
+      ><UForm
+        :state="state"
+        :schema="localizedSchema(schema)"
+        class="ds-stack-group"
+        @submit="submit"
+      >
+        <UFormField :label="tx('Nome')" name="name" required
+          ><AppInput
+            v-model="state.name"
+            :disabled="busy || !!createdId"
+            :maxlength="120"
+            class="w-full"
+        /></UFormField>
+        <UFormField :label="tx('Logo')"
+          ><AppImageUpload ref="uploader" v-model="logo" :disabled="busy"
+        /></UFormField>
+        <FormAlert :message="error" />
+        <AppFormActions>
+          <UButton type="submit" :loading="busy">{{
+            tx("Crea azienda")
+          }}</UButton><UButton
+            color="neutral"
+            variant="outline"
+            :disabled="busy"
+            @click="open = false"
+            >{{ tx("Annulla") }}</UButton
+          >
+        </AppFormActions>
+      </UForm></template
+    ></AppModal
+  >
+</template>

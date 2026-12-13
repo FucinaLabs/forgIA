@@ -1,0 +1,583 @@
+/* Public semantic utility API; tokens are defined in tokens.css/resolved.css. */
+
+@utility ds-p-none {
+  padding: 0px;
+}
+
+@utility ds-pl-none {
+  padding-inline-start: 0px;
+}
+
+@utility ds-gap-micro {
+  gap: calc(var(--ds-space-unit) * 1);
+}
+
+@utility ds-p-micro {
+  padding: calc(var(--ds-space-unit) * 1);
+}
+@utility ds-px-micro {
+  padding-inline: calc(var(--ds-space-unit) * 1);
+}
+
+@utility ds-mt-micro {
+  margin-block-start: calc(var(--ds-space-unit) * 1);
+}
+
+@utility ds-ml-micro {
+  margin-inline-start: calc(var(--ds-space-unit) * 1);
+}
+@utility ds-mr-micro {
+  margin-inline-end: calc(var(--ds-space-unit) * 1);
+}
+@utility ds-stack-micro {
+  & > :not(:last-child) {
+    margin-block-end: calc(var(--ds-space-unit) * 1);
+  }
+}
+@utility ds-gap-related {
+  gap: calc(var(--ds-space-unit) * 2);
+}
+@utility ds-gap-x-related {
+  column-gap: calc(var(--ds-space-unit) * 2);
+}
+
+@utility ds-p-related {
+  padding: calc(var(--ds-space-unit) * 2);
+}
+@utility ds-px-related {
+  padding-inline: calc(var(--ds-space-unit) * 2);
+}
+@utility ds-py-related {
+  padding-block: calc(var(--ds-space-unit) * 2);
+}
+
+@utility ds-pb-related {
+  padding-block-end: calc(var(--ds-space-unit) * 2);
+}
+@utility ds-pl-related {
+  padding-inline-start: calc(var(--ds-space-unit) * 2);
+}
+
+@utility ds-mt-related {
+  margin-block-start: calc(var(--ds-space-unit) * 2);
+}
+@utility ds-mb-related {
+  margin-block-end: calc(var(--ds-space-unit) * 2);
+}
+
+@utility ds-stack-related {
+  & > :not(:last-child) {
+    margin-block-end: calc(var(--ds-space-unit) * 2);
+  }
+}
+@utility ds-gap-compact {
+  gap: calc(var(--ds-space-unit) * 3);
+}
+
+@utility ds-gap-y-compact {
+  row-gap: calc(var(--ds-space-unit) * 3);
+}
+@utility ds-p-compact {
+  padding: calc(var(--ds-space-unit) * 3);
+}
+@utility ds-px-compact {
+  padding-inline: calc(var(--ds-space-unit) * 3);
+}
+@utility ds-py-compact {
+  padding-block: calc(var(--ds-space-unit) * 3);
+}
+@utility ds-pt-compact {
+  padding-block-start: calc(var(--ds-space-unit) * 3);
+}
+@utility ds-pb-compact {
+  padding-block-end: calc(var(--ds-space-unit) * 3);
+}
+
+@utility ds-mt-compact {
+  margin-block-start: calc(var(--ds-space-unit) * 3);
+}
+@utility ds-mb-compact {
+  margin-block-end: calc(var(--ds-space-unit) * 3);
+}
+
+@utility ds-stack-compact {
+  & > :not(:last-child) {
+    margin-block-end: calc(var(--ds-space-unit) * 3);
+  }
+}
+@utility ds-gap-field {
+  gap: var(--ds-field);
+}
+
+@utility ds-p-field {
+  padding: var(--ds-field);
+}
+
+@utility ds-py-field {
+  padding-block: var(--ds-field);
+}
+@utility ds-pt-field {
+  padding-block-start: var(--ds-field);
+}
+
+@utility ds-pl-field {
+  padding-inline-start: var(--ds-field);
+}
+
+@utility ds-mt-field {
+  margin-block-start: var(--ds-field);
+}
+@utility ds-mb-field {
+  margin-block-end: var(--ds-field);
+}
+
+@utility ds-stack-field {
+  & > :not(:last-child) {
+    margin-block-end: var(--ds-field);
+  }
+}
+@utility ds-gap-group {
+  gap: calc(var(--ds-space-unit) * 5);
+}
+
+@utility ds-px-group {
+  padding-inline: calc(var(--ds-space-unit) * 5);
+}
+@utility ds-py-group {
+  padding-block: calc(var(--ds-space-unit) * 5);
+}
+@utility ds-pt-group {
+  padding-block-start: calc(var(--ds-space-unit) * 5);
+}
+
+@utility ds-my-group {
+  margin-block: calc(var(--ds-space-unit) * 5);
+}
+@utility ds-mt-group {
+  margin-block-start: calc(var(--ds-space-unit) * 5);
+}
+
+@utility ds-stack-group {
+  & > :not(:last-child) {
+    margin-block-end: calc(var(--ds-space-unit) * 5);
+  }
+}
+@utility ds-gap-section {
+  gap: var(--ds-section-gap);
+}
+
+@utility ds-pb-section {
+  padding-block-end: var(--ds-section-gap);
+}
+
+@utility ds-pt-section {
+  padding-block-start: var(--ds-section-gap);
+}
+
+@utility ds-pl-section {
+  padding-inline-start: var(--ds-section-gap);
+}
+
+@utility ds-my-section {
+  margin-block: var(--ds-section-gap);
+}
+@utility ds-mt-section {
+  margin-block-start: var(--ds-section-gap);
+}
+@utility ds-mb-section {
+  margin-block-end: var(--ds-section-gap);
+}
+
+@utility ds-stack-section {
+  & > :not(:last-child) {
+    margin-block-end: var(--ds-section-gap);
+  }
+}
+@utility ds-gap-wide {
+  gap: calc(var(--ds-space-unit) * 8);
+}
+
+@utility ds-px-wide {
+  padding-inline: calc(var(--ds-space-unit) * 8);
+}
+
+@utility ds-stack-wide {
+  & > :not(:last-child) {
+    margin-block-end: calc(var(--ds-space-unit) * 8);
+  }
+}
+@utility ds-gap-page {
+  gap: calc(var(--ds-space-unit) * 10);
+}
+
+@utility ds-px-spacious {
+  padding-inline: calc(var(--ds-space-unit) * 12);
+}
+
+@utility ds-gap-hero-wide {
+  gap: calc(var(--ds-space-unit) * 20);
+}
+
+@utility ds-radius-control {
+  border-radius: var(--ds-radius-control);
+}
+@utility ds-radius-small {
+  border-radius: var(--ds-radius-small);
+}
+@utility ds-radius-container {
+  border-radius: var(--ds-radius-container);
+}
+@utility ds-radius-full {
+  border-radius: var(--ds-radius-full);
+}
+@utility ds-type-metadata {
+  font-size: var(--ds-type-metadata-font-size);
+  line-height: var(--ds-type-metadata-line-height);
+}
+@utility ds-type-body {
+  font-size: var(--ds-body);
+  line-height: var(--ds-line);
+}
+@utility ds-type-component {
+  font-size: var(--ds-type-component-font-size);
+  line-height: var(--ds-type-component-line-height);
+}
+@utility ds-type-section {
+  font-size: var(--ds-section);
+  line-height: var(--ds-type-section-line-height);
+}
+@utility ds-type-metric {
+  font-size: var(--ds-title);
+  line-height: var(--ds-titleLine);
+}
+@utility ds-type-title {
+  font-size: var(--ds-title);
+  line-height: var(--ds-titleLine);
+}
+@utility ds-font-normal {
+  font-weight: var(--ds-font-normal-font-weight);
+}
+@utility ds-font-medium {
+  font-weight: var(--ds-font-medium-font-weight);
+}
+@utility ds-font-semibold {
+  font-weight: var(--ds-font-semibold-font-weight);
+}
+
+@utility ds-font-mono {
+  font-family: ui-monospace, SFMono-Regular, monospace;
+}
+@utility ds-tracking-tight {
+  letter-spacing: var(--ds-tracking-tight-letter-spacing);
+}
+@utility ds-tracking-wide {
+  letter-spacing: var(--ds-tracking-wide-letter-spacing);
+}
+@utility ds-tracking-wider {
+  letter-spacing: var(--ds-tracking-wider-letter-spacing);
+}
+@utility ds-tracking-widest {
+  letter-spacing: var(--ds-tracking-widest-letter-spacing);
+}
+
+@utility ds-w-control {
+  width: var(--ds-control-height);
+}
+
+@utility ds-w-image {
+  width: calc(var(--ds-space-unit) * 20);
+}
+
+@utility ds-w-compact-picker {
+  width: calc(var(--ds-space-unit) * 36);
+}
+@utility ds-w-label {
+  width: calc(var(--ds-space-unit) * 40);
+}
+
+@utility ds-w-menu {
+  width: var(--ds-menu-width);
+}
+@utility ds-w-filter {
+  width: calc(var(--ds-space-unit) * 60);
+  max-width: 100%;
+}
+@utility ds-w-picker {
+  width: var(--ds-picker-width);
+}
+@utility ds-w-popover {
+  width: calc(var(--ds-space-unit) * 80);
+}
+@utility ds-w-search {
+  width: var(--ds-search-width);
+}
+
+@utility ds-max-w-label {
+  max-width: calc(var(--ds-space-unit) * 40);
+}
+
+@utility ds-max-w-picker {
+  max-width: var(--ds-picker-width);
+}
+
+@utility ds-max-w-search {
+  max-width: var(--ds-search-width);
+}
+
+@utility ds-min-w-cell {
+  min-width: calc(var(--ds-space-unit) * 28);
+}
+
+@utility ds-min-w-compact-picker {
+  min-width: calc(var(--ds-space-unit) * 36);
+}
+
+@utility ds-h-icon-xl {
+  height: calc(var(--ds-space-unit) * 6);
+}
+
+@utility ds-h-navigation-footer {
+  height: calc(var(--ds-space-unit) * 16);
+}
+
+@utility ds-min-h-control {
+  min-height: var(--ds-control-height);
+}
+@utility ds-min-h-control-large {
+  min-height: calc(var(--ds-space-unit) * 12);
+}
+
+@utility ds-max-h-filter {
+  max-height: calc(var(--ds-space-unit) * 60);
+}
+@utility ds-max-h-picker {
+  max-height: var(--ds-picker-width);
+}
+@utility ds-max-h-popover {
+  max-height: calc(var(--ds-space-unit) * 80);
+}
+
+@utility ds-size-icon-small {
+  width: calc(var(--ds-space-unit) * 3.5);
+  height: calc(var(--ds-space-unit) * 3.5);
+}
+@utility ds-size-icon {
+  width: var(--ds-icon);
+  height: var(--ds-icon);
+}
+@utility ds-size-icon-large {
+  width: calc(var(--ds-space-unit) * 5);
+  height: calc(var(--ds-space-unit) * 5);
+}
+@utility ds-size-icon-xl {
+  width: calc(var(--ds-space-unit) * 6);
+  height: calc(var(--ds-space-unit) * 6);
+}
+@utility ds-size-avatar {
+  width: var(--ds-avatar);
+  height: var(--ds-avatar);
+}
+@utility ds-size-control-compact {
+  width: calc(var(--ds-space-unit) * 8);
+  height: calc(var(--ds-space-unit) * 8);
+}
+@utility ds-size-control {
+  width: var(--ds-control-height);
+  height: var(--ds-control-height);
+}
+@utility ds-size-control-large {
+  width: calc(var(--ds-space-unit) * 12);
+  height: calc(var(--ds-space-unit) * 12);
+}
+
+@utility ds-size-image {
+  width: calc(var(--ds-space-unit) * 20);
+  height: calc(var(--ds-space-unit) * 20);
+}
+
+@utility ds-width-dialog {
+  max-width: var(--ds-modal-md);
+}
+@utility ds-width-form {
+  max-width: var(--ds-form-width);
+}
+
+@utility ds-width-content {
+  max-width: var(--ds-content-width);
+}
+@utility ds-text-muted {
+  color: var(--forgia-muted);
+}
+@utility ds-text-primary {
+  color: var(--forgia-text);
+}
+@utility ds-text-link {
+  color: var(--forgia-link);
+}
+
+@utility ds-bg-canvas {
+  background-color: var(--forgia-bg);
+}
+@utility ds-bg-surface {
+  background-color: var(--forgia-panel);
+}
+@utility ds-bg-elevated {
+  background-color: var(--forgia-raised);
+}
+@utility ds-bg-subtle {
+  background-color: var(--forgia-panel);
+}
+@utility ds-bg-accent {
+  background-color: var(--forgia-primary);
+}
+@utility ds-bg-accent-subtle {
+  background-color: var(--forgia-accent-surface);
+}
+@utility ds-bg-image {
+  background-color: var(--ds-image-background);
+}
+@utility ds-border {
+  border-color: var(--forgia-border);
+}
+@utility ds-border-active {
+  border-color: var(--ds-focus);
+}
+@utility ds-type-overline {
+  font-size: var(--ds-type-overline-font-size);
+  line-height: var(--ds-type-overline-line-height);
+}
+@utility ds-nav-bg {
+  background: var(--forgia-sidebar);
+}
+@utility ds-nav-text {
+  color: var(--forgia-sidebar-text);
+}
+@utility ds-text-success {
+  color: var(--forgia-success);
+}
+@utility ds-text-warning {
+  color: var(--forgia-warning);
+}
+
+@utility ds-sidebar-width {
+  width: var(--ds-sidebar-width);
+}
+@utility ds-viewport-width {
+  max-width: calc(100vw - var(--ds-page-padding) * 2);
+}
+@utility ds-table-min {
+  min-width: var(--ds-table-min-min-width);
+}
+@utility ds-grid-description {
+  grid-template-columns: var(--ds-description-label-width) minmax(0, 1fr);
+}
+@utility ds-grid-role {
+  grid-template-columns: minmax(0, 1fr) var(--ds-description-label-width);
+}
+@utility ds-column-count {
+  width: 20%;
+}
+@utility ds-column-name {
+  width: 35%;
+}
+@utility ds-column-description {
+  width: 45%;
+}
+@utility ds-image-aspect {
+  aspect-ratio: 3/2;
+}
+@utility ds-logo-spacing {
+  letter-spacing: var(--ds-logo-spacing-letter-spacing);
+}
+
+@utility ds-outline {
+  border-width: var(--ds-border-width);
+}
+@utility ds-divider-top {
+  border-block-start-width: var(--ds-border-width);
+}
+@utility ds-divider-bottom {
+  border-block-end-width: var(--ds-border-width);
+}
+@utility ds-divider-start {
+  border-inline-start-width: var(--ds-border-width);
+}
+@utility ds-divider-end {
+  border-inline-end-width: var(--ds-border-width);
+}
+@utility ds-divider-bottom-none {
+  border-block-end-width: 0;
+}
+@utility ds-divider-start-none {
+  border-inline-start-width: 0;
+}
+@utility ds-joined-start {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+@utility ds-joined-end {
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+}
+@utility ds-focus-width {
+  outline-width: var(--ds-focus-width);
+}
+@utility ds-focus-offset {
+  outline-offset: var(--ds-focus-offset);
+}
+@utility ds-focus-color {
+  outline-color: var(--ds-focus);
+}
+@utility ds-layer-sticky {
+  z-index: var(--ds-layer-sticky-z-index);
+}
+@utility ds-layer-header {
+  z-index: var(--ds-layer-header-z-index);
+}
+@utility ds-layer-overlay {
+  z-index: var(--ds-layer-overlay-z-index);
+}
+@utility ds-bg-current {
+  background: currentColor;
+}
+@utility ds-bg-transparent {
+  background: transparent;
+}
+@utility ds-nav-muted {
+  color: var(--forgia-sidebar-text);
+}
+
+@utility ds-column-name-wide {
+  width: 40%;
+}
+@utility ds-column-description-wide {
+  width: 60%;
+}
+
+@utility ds-column-request {
+  width: 40%;
+}
+@utility ds-column-status {
+  width: 20%;
+}
+@utility ds-column-updated {
+  width: 25%;
+}
+@utility ds-column-actions {
+  width: 15%;
+}
+@utility ds-column-integration {
+  width: 28%;
+}
+@utility ds-column-category {
+  width: 12%;
+}
+@utility ds-column-configuration {
+  width: 25%;
+}
+@utility ds-clamp-2 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}

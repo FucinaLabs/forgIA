@@ -1,0 +1,153 @@
+services:
+  runtime-secret:
+    image: node:26.13.1-bookworm-slim
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    network_mode: none
+    environment:
+      FORGIA_PI_TOKEN: ${FORGIA_PI_TOKEN:?Impostare FORGIA_PI_TOKEN nel file .env}
+    volumes:
+      - pi-token:/run/secrets
+      - ./scripts/runtime-secret.mjs:/runtime-secret.mjs:ro
+    command: ["node", "/runtime-secret.mjs"]
+  forgia:
+    build: .
+    image: forgia:local
+    init: true
+    restart: unless-stopped
+    ports:
+      - "${FORGIA_BIND_ADDRESS:-0.0.0.0}:${FORGIA_PORT:-3000}:3000"
+    environment:
+      NODE_ENV: production
+      NITRO_HOST: 0.0.0.0
+      PORT: "3000"
+      FORGIA_URL: ${FORGIA_URL:-http://localhost:3000}
+      FORGIA_GIT_CA_FILE: ${FORGIA_GIT_CA_FILE:-}
+      FORGIA_TRUST_PROXY: ${FORGIA_TRUST_PROXY:-false}
+      FORGIA_JIRA_CLIENT_ID: ${FORGIA_JIRA_CLIENT_ID:-}
+      FORGIA_JIRA_CLIENT_SECRET: ${FORGIA_JIRA_CLIENT_SECRET:-}
+      DATABASE_URL: postgresql://forgia:${FORGIA_DB_PASSWORD:?Impostare il segreto nel file .env}@database:5432/forgia
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Impostare il segreto nel file .env}
+      FORGIA_BOOTSTRAP_TOKEN: ${FORGIA_BOOTSTRAP_TOKEN:?Impostare il segreto nel file .env}
+      FORGIA_PI_COORDINATOR_URL: http://pi-coordinator:4319
+      FORGIA_PI_TOKEN_FILE: /run/secrets/pi-runtime-token
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+    volumes:
+      - pi-token:/run/secrets:ro
+    networks: [default, pi-control]
+    depends_on:
+      runtime-secret:
+        condition: service_completed_successfully
+      pi-coordinator:
+        condition: service_healthy
+      database:
+        condition: service_healthy
+    stop_grace_period: 35s
+  ai-worker:
+    build:
+      context: .
+      dockerfile: runtime/Dockerfile
+      target: worker-server
+    image: forgia-ai-worker:local
+    init: true
+    restart: unless-stopped
+    environment:
+      FORGIA_PI_TIMEOUT_MS: ${FORGIA_PI_TIMEOUT_MS:-110000}
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: ${FORGIA_AI_WORKER_PIDS:-64}
+    mem_limit: ${FORGIA_AI_WORKER_MEMORY_MB:-512}m
+    cpus: ${FORGIA_AI_WORKER_CPUS:-1}
+    deploy:
+      replicas: ${FORGIA_AI_WORKERS:-2}
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=${FORGIA_AI_WORKER_TMP_MB:-64}m,mode=1777
+    volumes:
+      - pi-token:/run/secrets:ro
+    networks: [pi-control, pi-egress]
+    depends_on:
+      runtime-secret:
+        condition: service_completed_successfully
+    logging:
+      driver: none
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "--input-type=module",
+          "-e",
+          "import{readFileSync}from'node:fs';fetch('http://127.0.0.1:4320/health',{headers:{authorization:'Bearer '+readFileSync('/run/secrets/pi-runtime-token','utf8').trim()}}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    stop_grace_period: 5s
+  pi-coordinator:
+    build:
+      context: .
+      dockerfile: runtime/Dockerfile
+      target: coordinator
+    image: forgia-pi-coordinator:local
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: [/tmp]
+    environment:
+      FORGIA_AI_WORKERS: ${FORGIA_AI_WORKERS:-2}
+      FORGIA_PI_TIMEOUT_MS: ${FORGIA_PI_TIMEOUT_MS:-110000}
+    volumes:
+      - pi-token:/run/secrets:ro
+    networks: [pi-control, pi-egress]
+    depends_on:
+      runtime-secret:
+        condition: service_completed_successfully
+      ai-worker:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "--input-type=module",
+          "-e",
+          "import{readFileSync}from'node:fs';fetch('http://127.0.0.1:4319/health',{headers:{authorization:'Bearer '+readFileSync('/run/secrets/pi-runtime-token','utf8').trim()}}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    stop_grace_period: 5s
+  database:
+    image: postgres:17-bookworm@sha256:1eff563f6c868b9b433566e9f3cf6e5c79fbd3b95bf70ec7277d376cdbfc50d7
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: forgia
+      POSTGRES_USER: forgia
+      POSTGRES_PASSWORD: ${FORGIA_DB_PASSWORD:?Impostare il segreto nel file .env}
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U forgia -d forgia"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+volumes:
+  database:
+  pi-token:
+
+networks:
+  pi-control:
+    internal: true
+  pi-egress:

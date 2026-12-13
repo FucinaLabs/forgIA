@@ -359,8 +359,6 @@ useHead({
         <ProjectsParticipants
           ref="participantList"
           v-show="section === 'participants'"
-          id="partecipanti"
-          class="scroll-mt-4"
           :project="data"
         />
       </AppStack>

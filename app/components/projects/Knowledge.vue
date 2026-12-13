@@ -84,7 +84,7 @@ function resetEditorState() {
   importError.value = "";
   action.error.value = "";
   editorOpen.value = true;
-  nextTick(() => {
+  void nextTick(() => {
     formRef.value?.clear();
   });
 }
@@ -234,7 +234,7 @@ function applyMarkdownFormat(kind: FormatAction) {
 
   form.content =
     form.content.slice(0, start) + replacement + form.content.slice(end);
-  nextTick(() => {
+  void nextTick(() => {
     textarea.focus();
     textarea.setSelectionRange(
       start + selectStartOffset,

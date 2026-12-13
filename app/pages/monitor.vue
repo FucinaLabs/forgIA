@@ -46,11 +46,7 @@ const scopes = computed(() => [
 <template>
   <section>
     <AppPageHeading :title="tx('Monitor')">
-      <UButton
-        color="neutral"
-        variant="outline"
-        :loading="isFetching"
-        @click="refetch()"
+      <UButton :loading="isFetching" @click="refetch()"
         >{{ tx("Aggiorna log")
         }}<template #leading>
           <UIcon

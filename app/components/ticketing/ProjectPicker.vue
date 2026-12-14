@@ -89,7 +89,7 @@ watch(
       :ignore-filter="true"
       :loading="query.isFetching.value"
       :disabled="!enabled"
-      :search-input="{
+      :search-options="{
         placeholder: tx(labels.search),
         maxlength: 160,
       }"

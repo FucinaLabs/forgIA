@@ -5,7 +5,7 @@ import {
   validateAttachmentSelection,
 } from "#shared/interviews/attachments";
 import { aiOptions } from "~/queries/ai";
-import { subscriptionLabels } from "#shared/schemas/ai";
+import { aiLabels } from "#shared/schemas/ai";
 import { useQuery } from "@tanstack/vue-query";
 import { interviewListOptions, interviewKeys } from "~/queries/interviews";
 import {
@@ -230,7 +230,7 @@ const editing = ref<SavedInterview | null>(null),
 const modelChoices = computed(() =>
   (ai.data.value?.items || []).flatMap((account) =>
     account.models.map((model) => ({
-      label: `${subscriptionLabels[account.provider]} · ${model.name}`,
+      label: `${aiLabels[account.provider]} · ${model.name}`,
       value: JSON.stringify([account.provider, model.id]),
       supportsImages: model.supportsImages !== false,
       ai: {
@@ -595,7 +595,7 @@ async function create() {
       <template #body
         ><div class="ds-stack-field">
           <UFormField :label="tx('Modello per questa intervista')"
-            ><AppSelect
+            ><AppSelectMenu
               v-model="modelChoice"
               :items="modelChoices"
               class="w-full" /></UFormField
@@ -681,14 +681,14 @@ async function create() {
         <h3 class="ds-type-component ds-font-semibold">
           {{ tx("Le mie interviste") }}
         </h3>
-        <AppSelect
+        <AppSelectMenu
           v-model="statusFilter"
           :filter-label="tx('Stato')"
           multiple
           :placeholder="tx('Tutti gli stati')"
           :items="statusOptions"
           :aria-label="tx('Stato delle interviste')"
-          class="w-full sm:ds-w-filter"
+          class="w-full sm:w-fit sm:ds-max-w-filter"
         />
         <span class="min-w-0 flex-1" />
         <slot name="actions" />
@@ -816,7 +816,7 @@ async function create() {
               @paste="onCreateTopicPaste"
           /></UFormField>
           <UFormField v-if="modelChoices.length" :label="tx('Modello AI')">
-            <AppSelect
+            <AppSelectMenu
               v-model="createModelChoice"
               :items="modelChoices"
               :disabled="action.busy.value || !!createdInterview"
@@ -830,16 +830,20 @@ async function create() {
             variant="outline"
             >{{ tx("Collega il tuo account AI in Integrazioni") }}</UButton
           >
-          <USwitch
+          <div
             v-if="projectKnowledge.data.value?.enabledCount"
-            v-model="form.useProjectKnowledge"
-            :label="
-              tx('Includi knowledge di progetto ({value0} attivi)', {
-                value0: projectKnowledge.data.value.enabledCount,
-              })
-            "
-            :disabled="action.busy.value || !!createdInterview"
-          />
+            class="ds-py-related"
+          >
+            <UCheckbox
+              v-model="form.useProjectKnowledge"
+              :label="
+                tx('Includi knowledge di progetto ({value0} attivi)', {
+                  value0: projectKnowledge.data.value.enabledCount,
+                })
+              "
+              :disabled="action.busy.value || !!createdInterview"
+            />
+          </div>
           <div class="ds-stack-related">
             <input
               ref="createAttachmentPicker"
@@ -1002,20 +1006,6 @@ async function create() {
               :disabled="action.busy.value"
               @click="creating = false"
               >{{ tx("Annulla") }}</UButton
-            >
-            <UButton
-              type="submit"
-              color="neutral"
-              variant="outline"
-              :loading="action.busy.value && !startAfterCreate"
-              :disabled="
-                action.busy.value ||
-                !connection.hasCredential ||
-                !chosenCreateAi ||
-                hasUnsupportedStagedImages
-              "
-              @click="startAfterCreate = false"
-              >{{ tx("Prepara intervista") }}</UButton
             >
             <UButton
               type="submit"

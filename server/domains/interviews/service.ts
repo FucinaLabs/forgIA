@@ -1,4 +1,4 @@
-import { subscriptionProviderSchema } from "../../../shared/schemas/ai";
+import { aiProviderSchema } from "../../../shared/schemas/ai";
 import {
   defaultAi,
   interviewAi,
@@ -38,6 +38,7 @@ import type {
   InterviewCommand,
 } from "../../../shared/schemas/saved-interviews";
 import type { Ticket } from "../../../shared/schemas/ticketing";
+import { interviewUsageSchema } from "../../../shared/schemas/interviews";
 
 function buildExistingTopic(original: Ticket) {
   const base = {
@@ -272,7 +273,7 @@ export async function turnInterview(
       row.provider = input.ai.provider;
       row.model = input.ai.model;
     }
-    if (!subscriptionProviderSchema.safeParse(row.provider).success)
+    if (!aiProviderSchema.safeParse(row.provider).success)
       fail(
         409,
         "Questa intervista usa un collegamento precedente. Avvia una nuova intervista con il tuo account AI.",
@@ -454,7 +455,8 @@ export async function turnInterview(
         })),
         provider: context.row.provider,
         model: context.row.model,
-        apiKey: "",
+        apiKey: ai.apiKey ?? "",
+        ...(ai.baseUrl ? { baseUrl: ai.baseUrl } : {}),
         credential: ai.credential,
         sessionKey: id,
         jobId: execution,
@@ -494,8 +496,21 @@ export async function turnInterview(
         await repositoryMetadata(db, projectId),
         context.row.sourceCheck!,
       );
+      const previousUsage = row.usage
+        ? interviewUsageSchema.parse(row.usage)
+        : null;
+      const currentUsage = output.usage;
+      const usage = currentUsage
+        ? interviewUsageSchema.parse({
+            input: (previousUsage?.input ?? 0) + currentUsage.input,
+            output: (previousUsage?.output ?? 0) + currentUsage.output,
+            cacheRead: (previousUsage?.cacheRead ?? 0) + currentUsage.cacheRead,
+            cacheWrite:
+              (previousUsage?.cacheWrite ?? 0) + currentUsage.cacheWrite,
+          })
+        : previousUsage;
       await db.query(
-        "UPDATE forgia_interview SET state=$2,history=$3,output=$4,draft_answer='',execution_id=NULL,expires_at=NULL,checked_at=NULL,revision=revision+1,updated_at=now() WHERE id=$1",
+        "UPDATE forgia_interview SET state=$2,history=$3,output=$4,usage=$5,draft_answer='',execution_id=NULL,expires_at=NULL,checked_at=NULL,revision=revision+1,updated_at=now() WHERE id=$1",
         [
           id,
           output.reply.kind,
@@ -506,6 +521,7 @@ export async function turnInterview(
               ? { questionAt: new Date().toISOString() }
               : {}),
           }),
+          usage ? JSON.stringify(usage) : null,
         ],
       );
       await projectAudit(db, actor, "project.interview.turn", projectId, {

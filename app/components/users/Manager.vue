@@ -22,6 +22,7 @@ watch(
 );
 const search = ref("");
 const appliedSearch = ref("");
+const view = ref<"table" | "cards">("table");
 const roleFilter = ref("all");
 const roleReferences = computed<RoleReference[]>(
   () => roles.data.value?.systemRoles ?? [],
@@ -211,48 +212,62 @@ async function savePerson(input: RoleAssignmentsInput) {
         ]"
       />
       <AppToolbar>
-        <UTabs
-          v-model="tab"
-          :content="false"
-          :items="[
-            {
-              label: tx('Utenti'),
-              value: 'users',
-              badge: !access.error.value
-                ? access.data.value?.people.length
-                : undefined,
-            },
-            {
-              label: tx('Ruoli'),
-              value: 'roles',
-              badge: !roles.error.value
-                ? roles.data.value?.systemRoles.length
-                : undefined,
-            },
-          ]"
-          :aria-label="tx('Utenti e ruoli')"
-        />
-        <AppSelectMenu
-          v-if="tab === 'users'"
-          v-model="roleFilter"
-          :filter-label="tx('Ruolo')"
-          :aria-label="tx('Filtra per ruolo')"
-          :loading="filteredRolePeople.isFetching.value"
-          :items="[
-            { label: tx('Tutti i ruoli'), value: 'all' },
-            ...roleReferences.map((role) => ({
-              label: `${tx(role.name)} · ${scopeLabel(role.scope)}`,
-              value: `${role.scope}:${role.id}`,
-            })),
-          ]"
-          value-key="value"
-          class="w-full sm:ds-w-picker"
-        />
-        <AppSearch
-          v-model="search"
-          :aria-label="tab === 'users' ? tx('Cerca utenti') : tx('Cerca ruoli')"
-          @search="appliedSearch = $event"
-        />
+        <div class="flex w-full min-w-0 flex-wrap items-center ds-gap-related">
+          <UButton
+            type="button"
+            color="neutral"
+            variant="outline"
+            :icon="view === 'table' ? 'i-lucide-layout-grid' : 'i-lucide-list'"
+            :aria-label="
+              view === 'table' ? tx('Mostra a schede') : tx('Mostra tabella')
+            "
+            @click="view = view === 'table' ? 'cards' : 'table'"
+          />
+          <UTabs
+            v-model="tab"
+            :content="false"
+            :items="[
+              {
+                label: tx('Utenti'),
+                value: 'users',
+                badge: !access.error.value
+                  ? access.data.value?.people.length
+                  : undefined,
+              },
+              {
+                label: tx('Ruoli'),
+                value: 'roles',
+                badge: !roles.error.value
+                  ? roles.data.value?.systemRoles.length
+                  : undefined,
+              },
+            ]"
+            :aria-label="tx('Utenti e ruoli')"
+          />
+          <AppSelectMenu
+            v-if="tab === 'users'"
+            v-model="roleFilter"
+            :filter-label="tx('Ruolo')"
+            :aria-label="tx('Filtra per ruolo')"
+            :loading="filteredRolePeople.isFetching.value"
+            :items="[
+              { label: tx('Tutti i ruoli'), value: 'all' },
+              ...roleReferences.map((role) => ({
+                label: `${tx(role.name)} · ${scopeLabel(role.scope)}`,
+                value: `${role.scope}:${role.id}`,
+              })),
+            ]"
+            value-key="value"
+            class="w-full sm:ds-w-picker"
+          />
+          <AppSearch
+            v-model="search"
+            :aria-label="
+              tab === 'users' ? tx('Cerca utenti') : tx('Cerca ruoli')
+            "
+            @search="appliedSearch = $event"
+          />
+        </div>
       </AppToolbar>
       <AdminPeopleTable
         v-if="
@@ -266,6 +281,7 @@ async function savePerson(input: RoleAssignmentsInput) {
         :search-query="appliedSearch"
         :viewer-id="identity.user.id"
         :loading="filteredRolePeople.isFetching.value"
+        :view="view"
         @permissions="inspect"
         @impersonate="impersonation.start($event)"
         @recover="recoveringId = $event"
@@ -275,6 +291,36 @@ async function savePerson(input: RoleAssignmentsInput) {
           removalError = '';
         "
       />
+      <div
+        v-else-if="tab === 'roles' && roles.data.value && view === 'cards'"
+        class="grid grid-cols-1 ds-gap-field sm:grid-cols-2 lg:grid-cols-3"
+        :aria-label="tx('Ruoli')"
+      >
+        <AppSection
+          v-for="role in roleRows"
+          :key="role.id"
+          variant="surface"
+          class="ds-stack-field min-w-0"
+        >
+          <div class="flex items-start justify-between ds-gap-related">
+            <h3 class="ds-font-semibold ds-text-primary">{{ role.label }}</h3>
+            <UBadge color="neutral" variant="subtle">{{
+              role.scopeLabel
+            }}</UBadge>
+          </div>
+          <p class="ds-type-body ds-text-muted">{{ role.description }}</p>
+          <UButton
+            variant="link"
+            color="neutral"
+            class="ds-inline-link w-fit"
+            :aria-label="
+              tx('Mostra utenti con ruolo {value0}', { value0: role.label })
+            "
+            @click="inspectingRole = role"
+            >{{ tx("Utenti") }}: {{ role.assigned }}</UButton
+          >
+        </AppSection>
+      </div>
       <AppDataTable
         v-else-if="tab === 'roles' && roles.data.value"
         :data="roleRows"

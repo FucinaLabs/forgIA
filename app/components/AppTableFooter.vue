@@ -26,7 +26,7 @@ const hydrationReady = useHydrationReady();
     <div class="flex flex-wrap items-center ds-gap-compact">
       <label class="flex items-center ds-gap-related ds-type-metadata"
         ><span>{{ tx("Righe per pagina") }}</span
-        ><AppSelect
+        ><AppSelectMenu
           :model-value="pageSize"
           :items="pageSizes"
           :aria-label="tx('Righe per pagina')"

@@ -3,6 +3,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { interviewInput, interviewOutput, readJson } from "./contract.ts";
+import { runtimeFailureSchema } from "../shared/schemas/ai-errors.ts";
 
 const token = (
   await readFile(
@@ -92,18 +93,80 @@ async function handleRequest(
       } else chunks.push(chunk);
     });
     processChild.stdin.on("error", () => {});
-    const exit = new Promise<number | null>((resolve, reject) => {
+    const exit = new Promise<{
+      code: number | null;
+      signal: NodeJS.Signals | null;
+    }>((resolve, reject) => {
       processChild.once("error", reject);
-      processChild.once("close", resolve);
+      processChild.once("close", (code, signal) => resolve({ code, signal }));
     });
     processChild.stdin.end(JSON.stringify(parsed.data) + "\n");
-    const code = await exit;
-    if (stopped) return send(504, { error: "runtime-timeout" });
-    if (code !== 0 || exceeded) throw new Error("worker-failed");
-    send(
-      200,
-      interviewOutput.parse(JSON.parse(Buffer.concat(chunks).toString("utf8"))),
-    );
+    const { code, signal } = await exit;
+    const lines = Buffer.concat(chunks).toString("utf8").trim().split("\n");
+    const trace: unknown[] = [];
+    for (const line of lines) {
+      try {
+        const entry: unknown = JSON.parse(line);
+        if (entry && typeof entry === "object" && "trace" in entry)
+          trace.push(entry.trace);
+      } catch {
+        /* malformed worker output is not logged */
+      }
+    }
+    const diagnostics = {
+      trace,
+      exitCode: code,
+      ...(signal
+        ? {
+            signal: ["SIGKILL", "SIGTERM", "SIGABRT", "SIGSEGV"].includes(
+              signal,
+            )
+              ? signal
+              : "other",
+          }
+        : {}),
+      ...(exceeded ? { outputExceeded: true } : {}),
+    };
+    if (stopped || code !== 0 || exceeded) {
+      let workerErr: unknown;
+      if (!exceeded) {
+        try {
+          const lastLine = lines.at(-1);
+          if (lastLine) workerErr = JSON.parse(lastLine);
+        } catch {
+          // ignore non-JSON stdout
+        }
+      }
+      const failure = runtimeFailureSchema.safeParse(workerErr);
+      const missingRepository = trace.some(
+        (item) =>
+          item &&
+          typeof item === "object" &&
+          "reason" in item &&
+          item.reason === "reply-not-ready",
+      );
+      const combined = runtimeFailureSchema.safeParse({
+        ...(failure.success && !stopped
+          ? {
+              ...failure.data,
+              ...(failure.data.error === "reply-missing" && missingRepository
+                ? { error: "reply-repository-required" }
+                : {}),
+            }
+          : { error: stopped ? "runtime-timeout" : "runtime-failed" }),
+        diagnostics: {
+          ...(failure.success ? failure.data.diagnostics : {}),
+          ...diagnostics,
+        },
+      });
+      return send(
+        stopped ? 504 : 502,
+        combined.success
+          ? combined.data
+          : { error: stopped ? "runtime-timeout" : "runtime-failed" },
+      );
+    }
+    send(200, interviewOutput.parse(JSON.parse(lines.at(-1) || "")));
   } catch {
     send(stopped ? 504 : 502, {
       error: stopped ? "runtime-timeout" : "runtime-failed",

@@ -42,6 +42,8 @@ export function configureCompanyMigrations(
     "035_interview_attachments.sql",
     "036_project_knowledge.sql",
     "038_user_favorites.sql",
+    "039_ai_providers.sql",
+    "040_interview_usage.sql",
   ]);
   expectedBusinessMigrations = companyNames.size;
   const installationNames = new Set([
@@ -53,6 +55,7 @@ export function configureCompanyMigrations(
     "025_role_impersonation.sql",
     "031_person_deletion_installation.sql",
     "037_account_recovery.sql",
+    "041_diagnostics.sql",
   ]);
   if (
     migrations.some(

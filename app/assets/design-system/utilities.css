@@ -298,9 +298,8 @@
 @utility ds-w-menu {
   width: var(--ds-menu-width);
 }
-@utility ds-w-filter {
-  width: calc(var(--ds-space-unit) * 60);
-  max-width: 100%;
+@utility ds-max-w-filter {
+  max-width: min(calc(var(--ds-space-unit) * 60), 100%);
 }
 @utility ds-w-picker {
   width: var(--ds-picker-width);

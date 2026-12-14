@@ -3,8 +3,10 @@ import { useQuery } from "@tanstack/vue-query";
 import type { DropdownMenuItem } from "@nuxt/ui";
 import { aiOptions } from "~/queries/ai";
 import {
-  subscriptionLabels,
+  aiLabels,
+  subscriptionProviderSchema,
   type AiConnection,
+  type ApiKeyProvider,
   type SubscriptionProvider,
 } from "#shared/schemas/ai";
 import {
@@ -31,6 +33,8 @@ const { $queryClient } = useNuxtApp();
 const ai = useQuery(aiOptions(request, scope));
 const aiDialogs = ref<{
   start: (provider: SubscriptionProvider) => Promise<void>;
+  openKey: (provider: ApiKeyProvider) => void;
+  openOpenAi: () => void;
   configure: (row: AiConnection) => void;
   remove: (row: AiConnection) => void;
   busy: boolean;
@@ -53,9 +57,9 @@ const rows = computed(() => [
   ),
   ...(!ai.error.value ? ai.data.value?.items || [] : []).map((item) => ({
     id: `ai:${item.provider}`,
-    name: subscriptionLabels[item.provider],
+    name: aiLabels[item.provider],
     category: tx("AI"),
-    service: subscriptionLabels[item.provider],
+    service: aiLabels[item.provider],
     url: "",
     connections: null,
     model:
@@ -68,13 +72,20 @@ const rows = computed(() => [
   })),
 ]);
 const category = ref("all");
+const search = ref("");
+const searchQuery = ref("");
 const filteredRows = computed(() =>
   rows.value.filter(
     (row) =>
-      category.value === "all" ||
-      (category.value === "ticketing" ? !!row.ticketing : !!row.ai),
+      (category.value === "all" ||
+        (category.value === "ticketing" ? !!row.ticketing : !!row.ai)) &&
+      (!searchQuery.value.trim() ||
+        `${row.name} ${row.service} ${row.category} ${row.url} ${row.model}`
+          .toLocaleLowerCase()
+          .includes(searchQuery.value.trim().toLocaleLowerCase())),
   ),
 );
+const view = ref<"table" | "cards">("table");
 type IntegrationRow = (typeof rows.value)[number];
 function rowActions(row: IntegrationRow): DropdownMenuItem[] {
   if (row.ai) {
@@ -89,7 +100,11 @@ function rowActions(row: IntegrationRow): DropdownMenuItem[] {
         label: tx("Ricollega account"),
         icon: "i-lucide-log-in",
         onSelect: () => {
-          void aiDialogs.value?.start(account.provider);
+          if (subscriptionProviderSchema.safeParse(account.provider).success)
+            void aiDialogs.value?.start(
+              account.provider as SubscriptionProvider,
+            );
+          else aiDialogs.value?.openKey(account.provider as ApiKeyProvider);
         },
       },
       {
@@ -221,6 +236,8 @@ async function remove() {
         include-ai
         :disabled="busy || aiDialogs?.busy"
         @ai="(provider) => aiDialogs?.start(provider)"
+        @ai-key="(provider) => aiDialogs?.openKey(provider)"
+        @ai-open-ai="aiDialogs?.openOpenAi()"
         @select="
           (provider) => {
             state.provider = provider;
@@ -241,8 +258,59 @@ async function remove() {
         :title="formatActionError(ai.error.value)"
         color="error"
       />
+      <AppToolbar>
+        <UButton
+          type="button"
+          color="neutral"
+          variant="outline"
+          :icon="view === 'table' ? 'i-lucide-layout-grid' : 'i-lucide-list'"
+          :aria-label="
+            view === 'table' ? tx('Mostra a schede') : tx('Mostra tabella')
+          "
+          @click="view = view === 'table' ? 'cards' : 'table'"
+        />
+        <UTabs
+          v-model="category"
+          :content="false"
+          :aria-label="tx('Categoria')"
+          :items="[
+            {
+              label: tx('Tutti'),
+              value: 'all',
+              badge:
+                !systems.error.value &&
+                !ai.error.value &&
+                systems.data.value &&
+                ai.data.value
+                  ? rows.length
+                  : undefined,
+            },
+            {
+              label: tx('Ticketing'),
+              value: 'ticketing',
+              badge: !systems.error.value
+                ? systems.data.value?.items.length
+                : undefined,
+            },
+            {
+              label: tx('AI'),
+              value: 'ai',
+              badge: !ai.error.value ? ai.data.value?.items.length : undefined,
+            },
+          ]"
+        />
+        <AppSearch
+          v-model="search"
+          class="ml-auto"
+          :aria-label="tx('Cerca integrazioni')"
+          :placeholder="tx('Cerca nella tabella')"
+          @search="searchQuery = $event"
+        />
+      </AppToolbar>
       <AppDataTable
+        v-if="view === 'table'"
         fixed
+        :search="false"
         :data="filteredRows"
         :loading="systems.isFetching.value || ai.isFetching.value"
         :aria-label="tx('Integrazioni')"
@@ -279,40 +347,6 @@ async function remove() {
           },
         ]"
       >
-        <template #filters>
-          <UTabs
-            v-model="category"
-            :content="false"
-            :aria-label="tx('Categoria')"
-            :items="[
-              {
-                label: tx('Tutti'),
-                value: 'all',
-                badge:
-                  !systems.error.value &&
-                  !ai.error.value &&
-                  systems.data.value &&
-                  ai.data.value
-                    ? rows.length
-                    : undefined,
-              },
-              {
-                label: tx('Ticketing'),
-                value: 'ticketing',
-                badge: !systems.error.value
-                  ? systems.data.value?.items.length
-                  : undefined,
-              },
-              {
-                label: tx('AI'),
-                value: 'ai',
-                badge: !ai.error.value
-                  ? ai.data.value?.items.length
-                  : undefined,
-              },
-            ]"
-          />
-        </template>
         <template #configuration-cell="{ row }">
           <div v-if="row.original.ticketing" class="min-w-0 ds-stack-micro">
             <div>
@@ -355,11 +389,21 @@ async function remove() {
               v-if="row.original.isDefault"
               class="flex items-center ds-gap-micro ds-type-metadata ds-text-muted"
             >
-              <UIcon
-                name="i-lucide-star"
-                class="ds-size-icon-small shrink-0"
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 24 24"
+                fill="currentColor"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                class="ds-size-icon-small shrink-0 ds-text-warning"
                 aria-hidden="true"
-              />
+              >
+                <polygon
+                  points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"
+                />
+              </svg>
               <span>{{ tx("Modello predefinito") }}</span>
             </div>
           </div>
@@ -408,6 +452,120 @@ async function remove() {
             :disabled="busy || aiDialogs?.busy"
         /></template>
       </AppDataTable>
+      <div
+        v-else
+        class="grid grid-cols-1 ds-gap-field sm:grid-cols-2 lg:grid-cols-3"
+        :aria-label="tx('Elenco integrazioni')"
+      >
+        <p v-if="!filteredRows.length" class="ds-text-muted">
+          {{ tx("Nessun dato") }}
+        </p>
+        <AppSection
+          v-for="row in filteredRows"
+          :key="row.id"
+          variant="surface"
+          class="ds-stack-field min-w-0"
+        >
+          <div class="flex items-center ds-gap-compact min-w-0">
+            <span
+              class="flex items-center justify-center shrink-0 ds-size-control ds-radius-container ds-bg-elevated"
+            >
+              <TicketingProviderLogo
+                v-if="row.ticketing"
+                :provider="row.ticketing.provider"
+              />
+              <UIcon
+                v-else
+                name="i-lucide-bot"
+                class="ds-size-icon-large"
+                aria-hidden="true"
+              />
+            </span>
+            <div class="min-w-0 ds-stack-micro">
+              <div class="ds-font-semibold ds-text-primary break-words">
+                {{ row.name }}
+              </div>
+              <div class="ds-type-metadata ds-text-muted break-words">
+                {{ row.service }}
+              </div>
+            </div>
+            <AppTableActions
+              :items="rowActions(row)"
+              :disabled="busy || aiDialogs?.busy"
+              class="ml-auto shrink-0"
+            />
+          </div>
+          <div class="flex flex-wrap items-center ds-gap-related">
+            <UBadge color="neutral" variant="subtle" class="w-fit">{{
+              row.category
+            }}</UBadge>
+            <div v-if="row.ai" class="ds-text-primary break-words">
+              {{ row.model }}
+            </div>
+            <a
+              v-else-if="row.ticketing"
+              :href="row.url"
+              :title="row.url"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="break-all ds-link ds-text-link"
+              >{{ formatUrl(row.url) }}</a
+            >
+          </div>
+          <template v-if="row.ticketing">
+            <UButton
+              v-if="row.connections > 0"
+              color="neutral"
+              variant="link"
+              class="ds-inline-link ds-type-metadata ds-text-muted text-left whitespace-normal"
+              :aria-label="`${tx('Progetti')} · ${row.name}: ${row.connections}`"
+              @click="selectedProjects = row.ticketing"
+              >{{ row.connections }}
+              {{
+                tx(
+                  row.connections === 1
+                    ? "progetto associato"
+                    : "progetti associati",
+                )
+              }}</UButton
+            >
+            <div v-else class="ds-type-metadata ds-text-muted">
+              {{ row.connections }} {{ tx("progetti associati") }}
+            </div>
+          </template>
+          <template v-else>
+            <div
+              v-if="row.isDefault"
+              class="flex items-center ds-gap-micro ds-type-metadata ds-text-muted"
+            >
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 24 24"
+                fill="currentColor"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                class="ds-size-icon-small shrink-0 ds-text-warning"
+                aria-hidden="true"
+              >
+                <polygon
+                  points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"
+                />
+              </svg>
+              <span>{{ tx("Modello predefinito") }}</span>
+            </div>
+          </template>
+          <div>
+            <AppStatusBadge
+              :icon="row.hasCredential ? 'i-lucide-link' : 'i-lucide-unplug'"
+              :status="row.hasCredential ? 'success' : 'warning'"
+            >
+              {{ row.hasCredential ? tx("Collegata") : tx("Da collegare") }}
+            </AppStatusBadge>
+          </div>
+        </AppSection>
+      </div>
     </AppSection>
     <AppModal
       size="sm"

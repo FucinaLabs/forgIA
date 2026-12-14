@@ -5,7 +5,9 @@ import {
   type TicketingProviderId,
 } from "#shared/ticketing/providers";
 import {
+  aiLabels,
   subscriptionLabels,
+  type ApiKeyProvider,
   type SubscriptionProvider,
 } from "#shared/schemas/ai";
 const { tx } = useAppLocale();
@@ -25,6 +27,8 @@ const props = withDefaults(
 const emit = defineEmits<{
   select: [provider: TicketingProviderId];
   ai: [provider: SubscriptionProvider];
+  aiKey: [provider: ApiKeyProvider];
+  aiOpenAi: [];
 }>();
 const items = computed(() => [
   ...(props.ticketing
@@ -45,12 +49,28 @@ const items = computed(() => [
         ...(props.ticketing ? [{ type: "separator" as const }] : []),
         { label: tx("AI"), type: "label" as const },
         ...Object.entries(subscriptionLabels)
+          .filter(([provider]) => provider !== "openai-codex")
           .sort((a, b) => a[1].localeCompare(b[1]))
           .map(([provider, label]) => ({
             label,
             icon: "i-lucide-bot",
             onSelect: () => emit("ai", provider as SubscriptionProvider),
           })),
+        {
+          label: tx("GPT / OpenAI"),
+          icon: "i-lucide-bot",
+          onSelect: () => emit("aiOpenAi"),
+        },
+        ...(
+          ["google", "opencode", "openai-compatible"] as ApiKeyProvider[]
+        ).map((provider) => ({
+          label: aiLabels[provider],
+          icon:
+            provider === "openai-compatible"
+              ? "i-lucide-server"
+              : "i-lucide-key-round",
+          onSelect: () => emit("aiKey", provider),
+        })),
       ]
     : []),
 ]);

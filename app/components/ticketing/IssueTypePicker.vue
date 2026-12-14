@@ -39,7 +39,7 @@ const query = useQuery(
 </script>
 <template>
   <div class="ds-stack-related">
-    <AppSelect
+    <AppSelectMenu
       v-model="selected"
       :items="query.data.value?.items ?? []"
       value-key="id"

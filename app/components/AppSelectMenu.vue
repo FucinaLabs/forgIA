@@ -7,9 +7,13 @@ const props = withDefaults(
   defineProps<{
     items?: (SelectMenuItem | SelectMenuItem[])[];
     labelKey?: string;
+    valueKey?: string;
     filterLabel?: string;
+    quiet?: boolean;
+    multiple?: boolean;
+    searchOptions?: Record<string, unknown>;
   }>(),
-  { labelKey: "label" },
+  { labelKey: "label", valueKey: "value", quiet: false, multiple: false },
 );
 const { locale } = useAppLocale();
 const sortedItems = computed(() =>
@@ -17,14 +21,26 @@ const sortedItems = computed(() =>
 );
 </script>
 <template>
-  <USelectMenu v-bind="$attrs" :items="sortedItems" :label-key="labelKey">
+  <USelectMenu
+    v-bind="{
+      ...$attrs,
+      ...(quiet ? { variant: 'ghost', size: 'xs' } : {}),
+    }"
+    :class="quiet ? 'ds-select-quiet' : undefined"
+    :multiple="multiple"
+    :search-input="searchOptions ?? true"
+    :items="sortedItems"
+    :label-key="labelKey"
+    :value-key="valueKey"
+  >
     <template
-      v-if="filterLabel && !$slots.default"
+      v-if="(multiple || filterLabel) && !$slots.default"
       #default="{ modelValue, item }"
     >
       <AppSelectValue
         :model-value="modelValue"
         :item="item"
+        :multiple="multiple"
         :label-key="labelKey"
         :filter-label="filterLabel"
         :placeholder="$attrs.placeholder as string | undefined"

@@ -1,7 +1,9 @@
 import { resolve4 } from "node:dns/promises";
 import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
-import { interviewOutput, type InterviewInput } from "./contract.ts";
+import { interviewOutput, readJson, type InterviewInput } from "./contract.ts";
+import { runtimeFailureSchema } from "../shared/schemas/ai-errors.ts";
+import { RuntimeTurnError } from "./errors.ts";
 
 const reserved = new Set<string>();
 export async function cleanAbandoned() {}
@@ -39,8 +41,14 @@ export async function runInterview(
         continue;
       }
       if (!response.ok) {
-        await response.body?.cancel();
-        throw new Error("worker-failed");
+        const failure = runtimeFailureSchema.safeParse(
+          response.body
+            ? await readJson(response.body, 16 * 1024).catch(() => null)
+            : null,
+        );
+        throw new RuntimeTurnError(
+          failure.success ? failure.data : { error: "worker-failed" },
+        );
       }
       if (!response.body) throw new Error("worker-output-missing");
       const reader = response.body.getReader();

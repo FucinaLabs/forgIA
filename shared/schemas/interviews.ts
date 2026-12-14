@@ -1,4 +1,4 @@
-import { subscriptionProviderSchema } from "./ai.ts";
+import { aiProviderSchema } from "./ai.ts";
 import { z } from "zod";
 
 export const interviewTurnSchema = z.strictObject({
@@ -12,7 +12,7 @@ export const interviewTurnSchema = z.strictObject({
       }),
     )
     .max(40),
-  provider: z.enum(["openai", "google"]).or(subscriptionProviderSchema),
+  provider: aiProviderSchema,
   model: z.string().trim().min(1).max(200),
   apiKey: z.string().min(1).max(4096),
 });
@@ -32,7 +32,15 @@ const interviewReplySchema = z.discriminatedUnion("kind", [
     additionalTickets: z.array(proposalItemSchema).max(9).optional(),
   }),
 ]);
+export const interviewUsageSchema = z.strictObject({
+  input: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  output: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  cacheRead: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  cacheWrite: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+});
+export type InterviewUsage = z.infer<typeof interviewUsageSchema>;
 export const interviewOutputSchema = z.strictObject({
+  usage: interviewUsageSchema.optional(),
   executionId: z.uuid(),
   reply: interviewReplySchema,
   skillVersion: z.string().regex(/^[a-f0-9]{64}$/),

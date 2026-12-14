@@ -67,6 +67,30 @@ Increase the count for more simultaneous turns only when the host has spare RAM 
 
 Workers run as a non-root user with a read-only root filesystem, dropped capabilities, a process limit, and memory/CPU caps. Turn data and credentials stay in process memory; a new process is used for each turn and killed on timeout or disconnection. Processes within a worker share its container identity and temporary filesystem. This is not a separate container or VM boundary per turn. The AI has only controlled read/search tools: arbitrary shell execution and repository extensions are not enabled.
 
+## Server diagnostics
+
+ForgIA writes structured `server-error` records to the application container's stderr for errors captured by Nitro with HTTP status 500 or higher and for captured errors outside a request. The record includes a timestamp, request ID when available, HTTP method, status, a fixed error type and application stack frame locations when available. It intentionally excludes error messages, causes, request URLs and payloads, and cannot capture errors that application code catches without reporting or failures that kill the process before it can log. For generic errors shown by the interface, the reference code matches the `requestId` in the record. The interview-specific reference instead matches the `jobId` described below.
+
+Installation administrators can also inspect selected structured server and interview failure events under **Monitor → Technical logs**. This view does not read Docker logs: it stores a bounded, allowlisted subset in the installation database. Provider messages, conversation text, credentials, raw stack traces and tool arguments are excluded. Recording is best effort and limited to 60 events per minute and five concurrent writes per application process; stderr remains the fallback if persistence is unavailable or limited. An hourly cleanup removes records older than 30 days or beyond the most recent 100,000. Events may temporarily exceed these limits between cleanup runs, and records are not backfilled from existing container logs.
+
+```sh
+docker logs --timestamps forgia-forgia-1 2>&1 | grep 'server-error'
+```
+
+The framework and individual services may emit additional records in their own formats. Treat logs as potentially sensitive and review them before sharing. Compose configures the Docker `local` driver for the application, coordinator and database with five files of up to 10 MB per container (compression is managed by Docker). Docker logs belong to the container: a recreated or removed container can lose its history. Configure an external log collector if complete container logs must be retained across deployments, with retention and access controls managed by the operator. New logging settings apply when the relevant container is recreated. The AI workers retain their disabled Docker logging configuration.
+
+## Interview diagnostics
+
+When an interview turn fails, inspect the coordinator log from the directory containing `compose.yaml`:
+
+```sh
+docker compose logs --since=15m pi-coordinator
+```
+
+Look for `interview-turn-failed` and search for the reference code shown in the interview, which is the turn's `jobId`. The record includes a fixed failure `code`, the provider and model. Provider failures can also include an HTTP `providerStatus` and a sanitized `detail` (up to 1,000 characters), including unrecognized provider messages. `diagnostics.trace` records up to 64 agent and turn events, assistant stop reasons and content types, and tool starts, ends, failures and durations. It includes the worker exit code or signal when available. For example, a `tool-end` with `failed: true` identifies a failed tool; `assistant-end` with `stopReason: stop` and text but no `interview_reply` indicates that the model stopped without delivering the required reply. The trace contains no conversation text, generated text, tool arguments, repository content or credentials. Known credentials, token fields and URLs are redacted from provider details; request bodies, stacks and conversation payloads are not included. Malformed or oversized diagnostics fall back to a fixed code. Events beyond the limit, failures before the worker starts, and events lost when a process or container is killed may leave the trace incomplete.
+
+The web application records `interview-runtime-failed` with the same `jobId`, allowing operators to correlate failures across services. Only fixed, translated guidance reaches the browser.
+
 ## Additional worker controls
 
 | Variable                  | Default  | Purpose                                                                                               |

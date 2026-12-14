@@ -441,11 +441,13 @@ useHead({
       :title="action ? labels[action] : ''"
       :description="action ? descriptions[action] : ''"
       :confirmation-text="
-        action === 'restore' || action === 'reactivate'
-          ? undefined
-          : action === 'archive'
-            ? tx('ARCHIVIA')
-            : tx('ELIMINA')
+        action === 'restore'
+          ? tx('RIPRISTINA')
+          : action === 'reactivate'
+            ? undefined
+            : action === 'archive'
+              ? tx('ARCHIVIA')
+              : tx('ELIMINA')
       "
       :confirm-label="action ? labels[action] : ''"
       :confirm-color="action === 'purge' ? 'error' : 'primary'"

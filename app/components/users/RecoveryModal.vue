@@ -114,7 +114,7 @@ onBeforeUnmount(resetState);
     <template #body>
       <div class="ds-stack-field">
         <UFormField :label="tx('Operazione di recupero')">
-          <AppSelect
+          <AppSelectMenu
             v-model="mode"
             :items="modes"
             :disabled="busy"
@@ -122,7 +122,7 @@ onBeforeUnmount(resetState);
           />
         </UFormField>
         <UFormField v-if="mode !== 'reset-mfa'" :label="tx('Consegna')">
-          <AppSelect
+          <AppSelectMenu
             v-model="delivery"
             :items="deliveries"
             :disabled="busy"

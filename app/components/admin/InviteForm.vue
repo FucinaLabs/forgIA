@@ -99,7 +99,7 @@ onBeforeUnmount(hide);
             required
         /></UFormField>
         <UFormField :label="tx('Consegna')" name="delivery"
-          ><AppSelect
+          ><AppSelectMenu
             v-model="state.delivery"
             :items="deliveries"
             class="w-full"

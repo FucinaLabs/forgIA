@@ -17,13 +17,30 @@ import { aiRuntime } from "./transport";
 async function authorizeAi(db: pg.PoolClient, actor: string) {
   await assertGlobalCapability(db, actor, "integrations.view");
 }
-const select = `SELECT provider,model,models,revision,is_default AS "isDefault" FROM forgia_ai_connection WHERE owner_id=$1`;
+const selectPersonal = `SELECT provider,base_url AS "baseUrl",model,models,revision,is_default AS "isDefault" FROM forgia_ai_connection WHERE owner_id=$1`;
+
+function normalizeBaseUrl(raw?: string) {
+  const value = (raw || "").trim().replace(/\/+$/, "");
+  if (!value) fail(400, "Inserisci l’URL base del server OpenAI-compatible.");
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    fail(400, "URL base non valido.");
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:")
+    fail(400, "L’URL base deve usare http:// o https://.");
+  return value;
+}
+
 export async function listAi(actor: string) {
   return transaction(async (db) => {
     await authorizeAi(db, actor);
     return {
       items: (
-        await db.query<AiConnection>(select + " ORDER BY provider", [actor])
+        await db.query<AiConnection>(selectPersonal + " ORDER BY provider", [
+          actor,
+        ])
       ).rows,
     };
   });
@@ -69,15 +86,66 @@ export async function aiCommand(
     }
     return login;
   }
+  if (input.action === "connectKey") {
+    const baseUrl =
+      input.provider === "openai-compatible"
+        ? normalizeBaseUrl(input.baseUrl)
+        : "";
+    const apiKey = input.apiKey.trim();
+    if (input.provider !== "openai-compatible" && !apiKey)
+      fail(400, "Inserisci la chiave API.");
+    await transaction(async (db) => {
+      await authorizeAi(db, actor);
+    }, database);
+    const fetched = z.strictObject({ models: aiModelsSchema }).parse(
+      await aiRuntime({
+        action: "models",
+        provider: input.provider,
+        apiKey,
+        ...(baseUrl ? { baseUrl } : {}),
+      }),
+    );
+    if (input.provider !== "openai-compatible" && fetched.models.length === 0)
+      fail(400, "Chiave API non valida o nessun modello disponibile.");
+    const encrypted = encryptValue(
+      JSON.stringify({ type: "api_key", apiKey }),
+      "ai-credential",
+      scope(actor, input.provider),
+    );
+    const models = JSON.stringify(fetched.models);
+    const defaultModel = fetched.models[0]?.id || "";
+    return transaction(async (db) => {
+      await lockProjects(db);
+      await authorizeAi(db, actor);
+      await db.query(
+        `INSERT INTO forgia_ai_connection(owner_id,provider,credential_encrypted,base_url,models,model)
+         VALUES($1,$2,$3,$4,$5,$6)
+         ON CONFLICT(owner_id,provider) DO UPDATE SET
+           credential_encrypted=EXCLUDED.credential_encrypted,
+           base_url=EXCLUDED.base_url,
+           models=EXCLUDED.models,
+           model=CASE
+             WHEN forgia_ai_connection.model <> '' AND EXISTS (
+               SELECT 1 FROM jsonb_array_elements(EXCLUDED.models) m WHERE m->>'id' = forgia_ai_connection.model
+             ) THEN forgia_ai_connection.model
+             ELSE EXCLUDED.model
+           END,
+           revision=forgia_ai_connection.revision+1`,
+        [actor, input.provider, encrypted, baseUrl, models, defaultModel],
+      );
+      await audit(db, actor, "ai.connected", input.provider);
+      return { ok: true };
+    }, database);
+  }
   if (input.action === "configure" || input.action === "disconnect")
     return transaction(async (db) => {
       await lockProjects(db);
       await authorizeAi(db, actor);
       const row = (
-        await db.query<AiConnection>(select + " AND provider=$2 FOR UPDATE", [
-          actor,
-          input.provider,
-        ])
+        await db.query<AiConnection>(
+          selectPersonal + " AND provider=$2 FOR UPDATE",
+          [actor, input.provider],
+        )
       ).rows[0];
       if (!row) fail(404, "Collegamento AI non trovato.");
       if (row.revision !== input.revision)
@@ -92,16 +160,25 @@ export async function aiCommand(
           [actor, input.provider],
         );
       } else {
-        if (!row.models.some((m) => m.id === input.model))
+        if (
+          !(
+            input.provider === "openai-compatible" && row.models.length === 0
+          ) &&
+          !row.models.some((m) => m.id === input.model)
+        )
           fail(400, "Scegli un modello disponibile.");
+        const baseUrl =
+          input.provider === "openai-compatible"
+            ? normalizeBaseUrl(input.baseUrl ?? row.baseUrl)
+            : row.baseUrl || "";
         if (input.isDefault)
           await db.query(
             "UPDATE forgia_ai_connection SET is_default=false,revision=revision+1 WHERE owner_id=$1 AND provider<>$2 AND is_default",
             [actor, input.provider],
           );
         await db.query(
-          "UPDATE forgia_ai_connection SET model=$3,is_default=$4,revision=revision+1 WHERE owner_id=$1 AND provider=$2",
-          [actor, input.provider, input.model, input.isDefault],
+          "UPDATE forgia_ai_connection SET model=$3,base_url=$4,is_default=$5,revision=revision+1 WHERE owner_id=$1 AND provider=$2",
+          [actor, input.provider, input.model, baseUrl, input.isDefault],
         );
       }
       await audit(
@@ -164,10 +241,10 @@ export async function aiCommand(
       )
         fail(409, "Accesso AI superato da un altro collegamento.");
       const existing = (
-        await db.query<AiConnection>(select + " AND provider=$2 FOR UPDATE", [
-          actor,
-          pending.provider,
-        ])
+        await db.query<AiConnection>(
+          selectPersonal + " AND provider=$2 FOR UPDATE",
+          [actor, pending.provider],
+        )
       ).rows[0];
       const model =
         existing?.model && internal.models!.some((m) => m.id === existing.model)
@@ -209,9 +286,10 @@ export async function aiCommand(
 export async function defaultAi(db: pg.PoolClient, actor: string) {
   await authorizeAi(db, actor);
   const row = (
-    await db.query<AiConnection>(select + " AND is_default AND model<>''", [
-      actor,
-    ])
+    await db.query<AiConnection>(
+      selectPersonal + " AND is_default AND model<>''",
+      [actor],
+    )
   ).rows[0];
   if (!row)
     fail(
@@ -227,7 +305,7 @@ export async function interviewAi(
 ) {
   await authorizeAi(db, actor);
   const row = (
-    await db.query<AiConnection>(select + " AND provider=$2", [
+    await db.query<AiConnection>(selectPersonal + " AND provider=$2", [
       actor,
       input.provider,
     ])
@@ -237,17 +315,51 @@ export async function interviewAi(
   if (!row.models.some((model) => model.id === input.model))
     fail(400, "Scegli un modello disponibile.");
 }
+const apiKeyCredentialSchema = z.strictObject({
+  type: z.literal("api_key"),
+  apiKey: z.string().max(4096),
+});
+
 export async function acquireAi(actor: string, provider: string) {
   const database = getDatabase();
   return transaction(async (db) => {
     await lockProjects(db);
     await authorizeAi(db, actor);
-    const row = (
-      await db.query<{ encrypted: Buffer; revision: number; busy: boolean }>(
-        `SELECT credential_encrypted AS encrypted,revision,lease_until>now() AS busy FROM forgia_ai_connection WHERE owner_id=$1 AND provider=$2 FOR UPDATE`,
+    const personal = (
+      await db.query<{
+        encrypted: Buffer;
+        baseUrl: string;
+        revision: number;
+        busy: boolean;
+      }>(
+        `SELECT credential_encrypted AS encrypted,base_url AS "baseUrl",revision,lease_until>now() AS busy FROM forgia_ai_connection WHERE owner_id=$1 AND provider=$2 FOR UPDATE`,
         [actor, provider],
       )
     ).rows[0];
+    if (
+      provider !== "openai-codex" &&
+      provider !== "anthropic" &&
+      provider !== "github-copilot"
+    ) {
+      if (!personal) fail(409, "Collega il provider AI in Integrazioni.");
+      const parsed = apiKeyCredentialSchema.parse(
+        JSON.parse(
+          decryptValue(
+            personal.encrypted,
+            "ai-credential",
+            scope(actor, provider),
+          ),
+        ),
+      );
+      return {
+        apiKey: parsed.apiKey,
+        baseUrl: personal.baseUrl || undefined,
+        credential: undefined,
+        lease: "",
+        revision: personal.revision,
+      };
+    }
+    const row = personal;
     if (!row) fail(409, "Collega il tuo account AI in Integrazioni.");
     if (row.busy)
       fail(
@@ -276,7 +388,13 @@ export async function acquireAi(actor: string, provider: string) {
         lease,
       ],
     );
-    return { credential: resolved.credential, lease, revision: row.revision };
+    return {
+      apiKey: "",
+      baseUrl: undefined,
+      credential: resolved.credential,
+      lease,
+      revision: row.revision,
+    };
   }, database);
 }
 export async function assertAiCurrent(
@@ -287,6 +405,7 @@ export async function assertAiCurrent(
   revision: number,
 ) {
   await authorizeAi(db, actor);
+  if (!lease) return;
   if (
     !(
       await db.query(
@@ -302,6 +421,7 @@ export async function releaseAi(
   provider: string,
   lease: string,
 ) {
+  if (!lease) return;
   await getDatabase().query(
     "UPDATE forgia_ai_connection SET lease_id=NULL,lease_until=NULL WHERE owner_id=$1 AND provider=$2 AND lease_id=$3",
     [actor, provider, lease],

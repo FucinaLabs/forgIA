@@ -56,7 +56,7 @@ const items = computed(() =>
       value-key="value"
       :ignore-filter="true"
       :loading="isFetching"
-      :search-input="{ placeholder: tx('Cerca cliente'), maxlength: 160 }"
+      :search-options="{ placeholder: tx('Cerca cliente'), maxlength: 160 }"
       :placeholder="tx('Seleziona cliente')"
       :aria-label="tx('Cliente')"
       class="w-full"

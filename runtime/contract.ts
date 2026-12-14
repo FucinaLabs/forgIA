@@ -16,9 +16,12 @@ export const interviewInput = interviewTurnSchema.extend({
     "google",
     "openai-codex",
     "github-copilot",
+    "opencode",
+    "openai-compatible",
     "fixture",
   ]),
   model: z.string().min(1).max(200),
+  baseUrl: z.string().max(512).optional(),
   apiKey: z.string().max(4096),
   credential: oauthCredentialSchema.optional(),
   repositories: z

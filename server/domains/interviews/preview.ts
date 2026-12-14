@@ -1,9 +1,16 @@
 import type { z } from "zod";
+import { createError } from "h3";
 import type { oauthCredentialSchema } from "../../../shared/schemas/ai";
 import { readFile } from "node:fs/promises";
 import { transaction } from "../../lib/database";
 import { fail } from "../../lib/security";
 import { getConfig } from "../../lib/config";
+import { recordDiagnostic } from "../audit/diagnostics";
+import {
+  interviewErrorMessage,
+  runtimeErrorResponseSchema,
+  runtimeFailureCodeSchema,
+} from "../../../shared/schemas/ai-errors";
 import {
   readProject,
   assertProjectEditable,
@@ -121,6 +128,8 @@ export async function executeInterview(
   if (!config.piCoordinatorUrl || !config.piTokenFile)
     fail(503, "Il runtime Pi non è configurato.");
   let output: ReturnType<typeof interviewOutputSchema.parse>;
+  let runtimeDiagnostics:
+    z.infer<typeof runtimeErrorResponseSchema> | undefined;
   try {
     const token = (await readFile(config.piTokenFile, "utf8")).trim();
     if (token.length < 32) throw new Error("runtime-token-invalid");
@@ -137,25 +146,30 @@ export async function executeInterview(
         signal: AbortSignal.timeout(115000),
       },
     );
-    if (response.status === 504)
-      fail(
-        504,
-        "Pi ha superato il tempo disponibile. La risposta è conservata: riprova.",
-      );
-    if (response.status === 429)
-      fail(429, "Il runtime Pi è occupato. Riprova tra poco.");
-    if (!response.ok) throw new Error("runtime-request-failed");
     const chunks: Uint8Array[] = [];
     let size = 0;
     if (!response.body) throw new Error("runtime-response-empty");
     for await (const chunk of response.body) {
       size += chunk.length;
-      if (size > 256 * 1024) throw new Error("runtime-response-limit");
+      if (size > (response.ok ? 256 * 1024 : 16 * 1024))
+        throw new Error("runtime-response-limit");
       chunks.push(chunk);
     }
-    output = interviewOutputSchema.parse(
-      JSON.parse(Buffer.concat(chunks).toString("utf8")),
-    );
+    const payload: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    if (!response.ok) {
+      const failure = runtimeErrorResponseSchema.safeParse(payload);
+      if (failure.success) runtimeDiagnostics = failure.data;
+      throw new Error(
+        failure.success
+          ? (failure.data.code ?? failure.data.error)
+          : response.status === 504
+            ? "runtime-timeout"
+            : response.status === 429
+              ? "runtime-busy"
+              : "runtime-failed",
+      );
+    }
+    output = interviewOutputSchema.parse(payload);
     if (
       output.consulted.some(
         (repo) =>
@@ -170,21 +184,46 @@ export async function executeInterview(
   } catch (error) {
     if (error && typeof error === "object" && "statusCode" in error)
       throw error;
+    const timedOut =
+      error instanceof Error &&
+      ["TimeoutError", "AbortError"].includes(error.name);
+    const known = runtimeFailureCodeSchema.safeParse(
+      error instanceof Error ? error.message : undefined,
+    );
+    const code = timedOut
+      ? "runtime-timeout"
+      : known.success
+        ? known.data
+        : "runtime-failed";
     console.warn(
       JSON.stringify({
         event: "interview-runtime-failed",
-        code:
-          error instanceof Error &&
-          ["TimeoutError", "AbortError"].includes(error.name)
-            ? "timeout"
-            : "runtime-failed",
+        code,
         jobId: input.jobId,
+        provider: input.provider,
       }),
     );
-    fail(
-      502,
-      "Il turno di intervista non è riuscito. La risposta è conservata: riprova.",
-    );
+    recordDiagnostic({
+      source: "interview",
+      referenceId: input.jobId,
+      event: "interview-runtime-failed",
+      details: {
+        code,
+        provider: input.provider,
+        ...(runtimeDiagnostics?.providerStatus
+          ? { providerStatus: runtimeDiagnostics.providerStatus }
+          : {}),
+        ...(runtimeDiagnostics?.diagnostics
+          ? { diagnostics: runtimeDiagnostics.diagnostics }
+          : {}),
+      },
+    });
+    throw createError({
+      statusCode:
+        code === "runtime-timeout" ? 504 : code === "runtime-busy" ? 429 : 502,
+      message: interviewErrorMessage(code),
+      data: { referenceId: input.jobId },
+    });
   }
   return output;
 }

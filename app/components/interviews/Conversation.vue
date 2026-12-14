@@ -1,10 +1,7 @@
 <script setup lang="ts">
 const { designUi } = useDesignSystem();
 import { aiOptions } from "~/queries/ai";
-import {
-  subscriptionProviderSchema,
-  subscriptionLabels,
-} from "#shared/schemas/ai";
+import { aiProviderSchema, aiLabels } from "#shared/schemas/ai";
 import { useQuery } from "@tanstack/vue-query";
 import { interviewOptions, interviewKeys } from "~/queries/interviews";
 import {
@@ -29,7 +26,9 @@ const props = defineProps<{
   preacceptedCopy?: boolean;
 }>();
 
-const { tx, localizedSchema, formatDate } = useAppLocale();
+const { tx, locale, localizedSchema, formatDate } = useAppLocale();
+const formatTokens = (value: number) =>
+  new Intl.NumberFormat(locale.value).format(value);
 const request = useCompanyFetch(),
   scope = useCompanyScope();
 const { $queryClient } = useNuxtApp();
@@ -61,12 +60,12 @@ watch(
 );
 const ai = useQuery(aiOptions(request, scope));
 const subscriptionSupported = computed(
-  () => subscriptionProviderSchema.safeParse(data.value?.provider).success,
+  () => aiProviderSchema.safeParse(data.value?.provider).success,
 );
 const modelChoices = computed(() =>
   (ai.data.value?.items || []).flatMap((account) =>
     account.models.map((model) => ({
-      label: `${subscriptionLabels[account.provider]} · ${model.name}`,
+      label: `${aiLabels[account.provider]} · ${model.name}`,
       value: JSON.stringify([account.provider, model.id, account.revision]),
       supportsImages: model.supportsImages,
       ai: {
@@ -560,6 +559,22 @@ watch(
     />
     <FormAlert :message="action.error.value" />
     <template v-if="data && !query.error.value">
+      <p v-if="data.usage" class="ds-type-metadata ds-text-muted">
+        {{
+          tx(
+            "Consumo rilevato: {input} token in ingresso · {output} in uscita",
+            {
+              input: formatTokens(
+                data.usage.input + data.usage.cacheRead + data.usage.cacheWrite,
+              ),
+              output: formatTokens(data.usage.output),
+            },
+          )
+        }}
+      </p>
+      <p v-if="data.usage" class="ds-type-metadata ds-text-muted">
+        {{ tx("Include i turni completati con dati disponibili.") }}
+      </p>
       <UTabs
         class="w-full min-w-0 ds-sticky-tabs"
         :ui="designUi.tabs"
@@ -996,7 +1011,7 @@ watch(
                 <div
                   class="flex flex-wrap items-center justify-between ds-gap-compact"
                 >
-                  <AppSelect
+                  <AppSelectMenu
                     :model-value="chosenModel"
                     :items="modelChoices"
                     :disabled="

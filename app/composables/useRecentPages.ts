@@ -79,8 +79,6 @@ export function useRecentPages() {
       return { to, label: tx("Profilo"), icon: "i-lucide-user" };
     if (path === "/sicurezza")
       return { to, label: tx("Sicurezza"), icon: "i-lucide-shield-check" };
-    if (path === "/design-system")
-      return { to, label: tx("Design System"), icon: "i-lucide-palette" };
     return null;
   }
 

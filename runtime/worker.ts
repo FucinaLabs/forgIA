@@ -22,11 +22,16 @@ import {
   interviewReply,
   interviewOutput,
   MAX_INPUT,
+  type InterviewInput,
 } from "./contract.ts";
 import { archiveFiles } from "./archive.ts";
+import {
+  ProviderMessageError,
+  ReplyMissingError,
+  workerFailure,
+} from "./errors.ts";
 
-async function main(line: string) {
-  const input = interviewInput.parse(JSON.parse(line));
+async function main(input: InterviewInput) {
   const root = process.env.FORGIA_SKILLS_DIR || "/app/skills";
   const skillFile = `${root}/intervista-ticket/SKILL.md`;
   const skillText = await readFile(skillFile, "utf8");
@@ -138,7 +143,11 @@ async function main(line: string) {
         ),
       }),
       async execute(_id, params) {
-        if (reply || !consulted.size) throw new Error("reply-not-ready");
+        if (reply) throw new Error("reply-already-submitted");
+        if (!consulted.size)
+          throw new Error(
+            "reply-not-ready: consulta almeno un file del repository con repository_files prima di chiamare interview_reply, poi riprova.",
+          );
         reply = interviewReply.parse(params);
         return {
           content: [
@@ -196,6 +205,24 @@ async function main(line: string) {
         },
       ],
     });
+  } else if (input.provider === "openai-compatible") {
+    if (!input.baseUrl) throw new Error("base-url-required");
+    modelRuntime.registerProvider("openai-compatible", {
+      api: "openai-completions",
+      baseUrl: input.baseUrl,
+      apiKey: input.apiKey || "ollama",
+      models: [
+        {
+          id: input.model,
+          name: input.model,
+          reasoning: false,
+          input: ["text"],
+          contextWindow: 128000,
+          maxTokens: 8192,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        },
+      ],
+    });
   } else if (!input.credential) {
     if (!input.apiKey) throw new Error("credential-required");
     await modelRuntime.setRuntimeApiKey(input.provider, input.apiKey);
@@ -238,9 +265,113 @@ async function main(line: string) {
     void session.abort();
   }, 90000);
   let executions = 0;
+  let llmError: string | undefined;
+  let assistantDiagnostics:
+    | {
+        stopReason:
+          | "pending"
+          | "stop"
+          | "length"
+          | "toolUse"
+          | "error"
+          | "aborted"
+          | "deferred";
+        endTurn?: boolean;
+        assistantContentKinds: ("text" | "thinking" | "toolCall")[];
+      }
+    | undefined;
+  const toolCalls = new Set<"repository_files" | "interview_reply">();
+  let traceCount = 0;
+  function trace(event: object) {
+    if (traceCount++ < 64)
+      process.stdout.write(JSON.stringify({ trace: event }) + "\n");
+  }
   const unsubscribe = session.subscribe((event) => {
-    if (event.type === "tool_execution_start" && ++executions > 32)
-      void session.abort();
+    if (event.type === "agent_start") trace({ event: "agent-start" });
+    if (event.type === "agent_end") trace({ event: "agent-end" });
+    if (event.type === "turn_start") trace({ event: "turn-start" });
+    if (event.type === "tool_execution_start") {
+      trace({
+        event: "tool-start",
+        tool: ["repository_files", "interview_reply"].includes(event.toolName)
+          ? event.toolName
+          : "other",
+      });
+      executions += 1;
+      if (
+        event.toolName === "repository_files" ||
+        event.toolName === "interview_reply"
+      )
+        toolCalls.add(event.toolName);
+      if (executions > 32) void session.abort();
+    }
+    if (event.type === "tool_execution_end") {
+      const errorText: unknown = event.result?.content?.[0]?.text;
+      const reason =
+        errorText === "Operation aborted"
+          ? "aborted"
+          : errorText ===
+              "reply-not-ready: consulta almeno un file del repository con repository_files prima di chiamare interview_reply, poi riprova."
+            ? "reply-not-ready"
+            : [
+                  "reply-not-ready",
+                  "tool-limit",
+                  "file-not-available",
+                  "query-invalid",
+                ].includes(typeof errorText === "string" ? errorText : "")
+              ? errorText
+              : "unknown";
+      trace({
+        event: "tool-end",
+        tool: ["repository_files", "interview_reply"].includes(event.toolName)
+          ? event.toolName
+          : "other",
+        failed: event.isError,
+        ...(event.isError ? { reason } : {}),
+        ...(typeof event.durationMs === "number"
+          ? {
+              durationMs: Math.min(
+                120000,
+                Math.max(0, Math.round(event.durationMs)),
+              ),
+            }
+          : {}),
+      });
+    }
+    if (
+      (event.type === "message_end" || event.type === "turn_end") &&
+      event.message?.role === "assistant"
+    ) {
+      const { message } = event;
+      const kinds = new Set<"text" | "thinking" | "toolCall">();
+      for (const part of message.content) {
+        if (
+          part.type === "text" ||
+          part.type === "thinking" ||
+          part.type === "toolCall"
+        )
+          kinds.add(part.type);
+      }
+      assistantDiagnostics = {
+        stopReason: message.stopReason,
+        ...(typeof message.endTurn === "boolean"
+          ? { endTurn: message.endTurn }
+          : {}),
+        assistantContentKinds: [...kinds],
+      };
+      if (event.type === "message_end")
+        trace({
+          event: "assistant-end",
+          stopReason: message.stopReason,
+          contentKinds: [...kinds],
+        });
+      if (
+        message.stopReason === "error" &&
+        typeof message.errorMessage === "string" &&
+        message.errorMessage.trim()
+      )
+        llmError = message.errorMessage.trim();
+    }
   });
   try {
     const requestedImages = input.attachments?.images ?? [];
@@ -283,8 +414,24 @@ async function main(line: string) {
       })}`,
       images ? { images } : undefined,
     );
-    if (!reply) throw new Error("reply-missing");
+    if (llmError) throw new ProviderMessageError(llmError);
+    if (!reply)
+      throw new ReplyMissingError({
+        ...(assistantDiagnostics ?? {}),
+        toolCalls: [...toolCalls],
+      });
+    const stats = session.getSessionStats().tokens;
     return interviewOutput.parse({
+      ...(stats.total > 0
+        ? {
+            usage: {
+              input: stats.input,
+              output: stats.output,
+              cacheRead: stats.cacheRead,
+              cacheWrite: stats.cacheWrite,
+            },
+          }
+        : {}),
       reply,
       skillVersion: createHash("sha256").update(skillText).digest("hex"),
       consulted: repositories
@@ -319,18 +466,13 @@ const line = await new Promise<string>((resolve, reject) => {
   process.stdin.once("end", () => reject(new Error("input-empty")));
   process.stdin.once("error", reject);
 });
+let input: InterviewInput | undefined;
 try {
-  const result = await main(line);
+  input = interviewInput.parse(JSON.parse(line));
+  const result = await main(input);
   process.stdout.write(JSON.stringify(result) + "\n", () => process.exit(0));
 } catch (error) {
-  const code =
-    error instanceof Error &&
-    ["reply-missing", "model-not-supported", "input-limit"].includes(
-      error.message,
-    )
-      ? error.message
-      : "provider-or-output-failed";
-  process.stdout.write(JSON.stringify({ error: code }) + "\n", () =>
+  process.stdout.write(JSON.stringify(workerFailure(error, input)) + "\n", () =>
     process.exit(1),
   );
 }

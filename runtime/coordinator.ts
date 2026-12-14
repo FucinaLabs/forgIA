@@ -2,7 +2,9 @@ import { createAuthService } from "./auth.ts";
 import http from "node:http";
 import { readFile } from "node:fs/promises";
 import { createHash, timingSafeEqual } from "node:crypto";
-import { interviewInput, readJson } from "./contract.ts";
+import { interviewInput, readJson, type InterviewInput } from "./contract.ts";
+import { runtimeFailureCodeSchema } from "../shared/schemas/ai-errors.ts";
+import { RuntimeTurnError, sanitizeDiagnostic } from "./errors.ts";
 import { runInterview, cleanAbandoned, releaseSession } from "./pool.ts";
 
 const token = (
@@ -86,6 +88,7 @@ async function handleRequest(
   response.on("close", () => {
     if (!response.writableEnded) controller.abort();
   });
+  let turn: InterviewInput | undefined;
   try {
     if (!request.headers["content-type"]?.startsWith("application/json")) {
       send(415, { error: "json-required" });
@@ -100,6 +103,7 @@ async function handleRequest(
       send(400, { error: "input-invalid" });
       return;
     }
+    turn = parsed.data;
     const started = Date.now();
     try {
       send(
@@ -124,34 +128,46 @@ async function handleRequest(
       }
     }
   } catch (error) {
+    const known = runtimeFailureCodeSchema.safeParse(
+      error instanceof Error ? error.message : undefined,
+    );
+    const failure =
+      error instanceof RuntimeTurnError ? error.failure : undefined;
+    const code = controller.signal.aborted
+      ? "runtime-timeout"
+      : (failure?.error ?? (known.success ? known.data : "worker-failed"));
+    const detail = failure?.detail
+      ? sanitizeDiagnostic(failure.detail, turn)
+      : undefined;
     console.warn(
       JSON.stringify({
         event: "interview-turn-failed",
-        code: controller.signal.aborted
-          ? "timeout"
-          : error instanceof Error &&
-              [
-                "reply-missing",
-                "model-not-supported",
-                "input-limit",
-                "provider-or-output-failed",
-              ].includes(error.message)
-            ? error.message
-            : "worker-failed",
+        jobId: turn?.jobId,
+        provider: turn?.provider,
+        ...(turn?.model ? { model: sanitizeDiagnostic(turn.model) } : {}),
+        code,
+        ...(failure?.providerStatus
+          ? { providerStatus: failure.providerStatus }
+          : {}),
+        ...(detail ? { detail } : {}),
+        ...(failure?.diagnostics ? { diagnostics: failure.diagnostics } : {}),
       }),
     );
+    // Keep provider diagnostics in the operator log. Only fixed codes leave the runtime.
     send(
-      controller.signal.aborted
-        ? 504
-        : error instanceof Error && error.message === "runtime-busy"
-          ? 429
-          : 502,
+      code === "runtime-timeout" ? 504 : code === "runtime-busy" ? 429 : 502,
       {
-        error: controller.signal.aborted
-          ? "runtime-timeout"
-          : error instanceof Error && error.message === "runtime-busy"
-            ? "runtime-busy"
-            : "runtime-failed",
+        error:
+          code === "runtime-timeout"
+            ? "runtime-timeout"
+            : code === "runtime-busy"
+              ? "runtime-busy"
+              : "runtime-failed",
+        code,
+        ...(failure?.providerStatus
+          ? { providerStatus: failure.providerStatus }
+          : {}),
+        ...(failure?.diagnostics ? { diagnostics: failure.diagnostics } : {}),
       },
     );
   } finally {

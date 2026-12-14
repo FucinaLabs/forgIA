@@ -66,7 +66,7 @@ const states = computed(() => [
       :placeholder="tx('Cerca per nome')"
       @search="appliedSearch = $event"
     />
-    <AppSelect
+    <AppSelectMenu
       v-model="state"
       :filter-label="tx('Stato')"
       :items="states"

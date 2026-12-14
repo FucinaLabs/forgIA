@@ -359,7 +359,7 @@ function items(row: RepositoryRecord) {
               class="w-full"
           /></UFormField>
           <UFormField :label="tx('Visibilità')" name="visibility" required
-            ><AppSelect
+            ><AppSelectMenu
               v-model="state.visibility"
               :aria-label="tx('Visibilità')"
               :items="[
@@ -371,7 +371,7 @@ function items(row: RepositoryRecord) {
           /></UFormField>
           <template v-if="state.visibility === 'private'">
             <UFormField :label="tx('Credenziale')" name="credentialMode"
-              ><AppSelect
+              ><AppSelectMenu
                 v-model="state.credentialMode"
                 :aria-label="tx('Credenziale')"
                 :items="[

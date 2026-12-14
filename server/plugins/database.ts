@@ -5,6 +5,7 @@ import {
 } from "../domains/companies/schema";
 import { migrate } from "../lib/migrations";
 import { cleanupExpiredInterviews } from "../domains/interviews/attachments";
+import { cleanupDiagnostics } from "../domains/audit/diagnostics";
 
 export default defineNitroPlugin(async (nitro) => {
   const storage = useStorage("assets:migrations");
@@ -37,6 +38,9 @@ export default defineNitroPlugin(async (nitro) => {
         .catch(() =>
           console.error("ForgIA: pulizia delle sessioni scadute non riuscita."),
         );
+      void cleanupDiagnostics(getRootDatabase()).catch(() =>
+        console.error("ForgIA: pulizia dei log tecnici non riuscita."),
+      );
     },
     60 * 60 * 1000,
   );

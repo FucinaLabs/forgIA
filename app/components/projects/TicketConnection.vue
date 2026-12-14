@@ -274,7 +274,7 @@ watch(
         <h3 class="ds-type-component ds-font-semibold">
           {{ tx("Ticket assegnati a me") }}
         </h3>
-        <AppSelect
+        <AppSelectMenu
           v-if="connection.hasCredential"
           v-model="statusId"
           :filter-label="tx('Stato')"
@@ -282,7 +282,7 @@ watch(
           :loading="statuses.isFetching.value"
           :disabled="!!statuses.error.value"
           :aria-label="tx('Stato del ticket')"
-          class="w-full sm:ds-w-filter"
+          class="w-full sm:w-fit sm:ds-max-w-filter"
         />
         <AppSearch
           v-if="connection.hasCredential"

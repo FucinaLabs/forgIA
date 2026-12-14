@@ -462,7 +462,7 @@ defineExpose({ openCreate });
                   />
                 </UFormField>
                 <UFormField name="category" :label="tx('Categoria')" required>
-                  <AppSelect
+                  <AppSelectMenu
                     v-model="form.category"
                     :items="categoryOptions"
                     :disabled="action.busy.value"

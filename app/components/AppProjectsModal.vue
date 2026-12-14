@@ -24,6 +24,7 @@ const columns = computed(() => [
     <AppSearch
       v-model="search"
       align="start"
+      class="w-full sm:!w-full"
       :aria-label="tx('Cerca progetti')"
       :placeholder="tx('Cerca nella tabella')"
       :maxlength="160"

@@ -371,7 +371,7 @@ const publishConfirmBody = computed(() => {
           }}
         </p>
         <UFormField :label="tx('Esito della verifica esterna')" required>
-          <AppSelect
+          <AppSelectMenu
             v-model="recoveryChoice"
             :disabled="busy"
             :items="[

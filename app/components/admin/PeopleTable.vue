@@ -10,6 +10,7 @@ const props = defineProps<{
   access: AccessOverview;
   searchQuery: string;
   loading?: boolean;
+  view?: "table" | "cards";
 }>();
 defineEmits<{
   permissions: [id: string];
@@ -59,7 +60,94 @@ const columns: TableColumn<Person>[] = [
 
 <template>
   <div class="min-w-0 ds-stack-section">
+    <div
+      v-if="view === 'cards'"
+      class="grid grid-cols-1 ds-gap-field sm:grid-cols-2 lg:grid-cols-3"
+      :aria-label="tx('Utenti')"
+    >
+      <p v-if="!people.length" class="ds-text-muted">
+        {{ tx("Nessuna persona corrisponde alla ricerca.") }}
+      </p>
+      <AppSection
+        v-for="person in people"
+        :key="person.id"
+        variant="surface"
+        class="ds-stack-field min-w-0"
+      >
+        <div class="flex items-center ds-gap-compact min-w-0">
+          <UAvatar :alt="person.name" size="sm" />
+          <div class="min-w-0">
+            <p class="ds-font-medium break-words">
+              {{ person.name }}
+              <span
+                v-if="person.id === viewerId"
+                class="ds-ml-micro ds-type-metadata ds-text-link"
+                >{{ tx("Tu") }}</span
+              >
+            </p>
+            <p class="ds-mt-micro ds-type-metadata ds-text-muted break-all">
+              {{ person.email }}
+            </p>
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center ds-gap-related">
+          <UBadge
+            :color="person.isAdmin ? 'primary' : 'neutral'"
+            variant="subtle"
+            >{{ roleNames(person) }}</UBadge
+          >
+          <AppStatusBadge
+            :icon="
+              person.twoFactorEnabled
+                ? 'i-lucide-shield-check'
+                : 'i-lucide-shield-alert'
+            "
+            :status="person.twoFactorEnabled ? 'success' : 'warning'"
+          >
+            {{ person.twoFactorEnabled ? tx("Attiva") : tx("Da configurare") }}
+          </AppStatusBadge>
+        </div>
+        <div class="flex flex-wrap items-center ds-gap-related">
+          <AppIconAction
+            icon="i-lucide-key-round"
+            @click="$emit('permissions', person.id)"
+            >{{ tx("Ruoli") }}</AppIconAction
+          >
+          <AppIconAction
+            v-if="
+              person.id !== viewerId &&
+              (!person.isInstallationAdmin ||
+                identity?.user?.isInstallationAdmin)
+            "
+            icon="i-lucide-eye"
+            @click="$emit('impersonate', person.id)"
+            >{{ tx("Impersona") }}</AppIconAction
+          >
+          <AppIconAction
+            v-if="
+              person.id !== viewerId &&
+              (!person.isInstallationAdmin ||
+                identity?.user?.isInstallationAdmin)
+            "
+            icon="i-lucide-life-buoy"
+            @click="$emit('recover', person.id)"
+            >{{ tx("Recupero accesso") }}</AppIconAction
+          >
+          <AppIconAction
+            v-if="
+              person.id !== viewerId &&
+              (!person.isInstallationAdmin ||
+                identity?.user?.isInstallationAdmin)
+            "
+            icon="i-lucide-trash-2"
+            @click="$emit('remove', person.id)"
+            >{{ tx("Rimuovi utente") }}</AppIconAction
+          >
+        </div>
+      </AppSection>
+    </div>
     <AppDataTable
+      v-else
       :caption="tx('Utenti')"
       :search="false"
       :search-query="searchQuery"

@@ -44,7 +44,11 @@ async function save() {
 }
 </script>
 <template>
-  <AppModal v-model:open="open" :title="tx('Chiave API personale')" :busy="busy"
+  <AppModal
+    size="sm"
+    v-model:open="open"
+    :title="tx('Chiave API personale')"
+    :busy="busy"
     ><template #body
       ><UForm
         :state="state"

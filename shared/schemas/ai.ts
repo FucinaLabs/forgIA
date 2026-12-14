@@ -5,10 +5,35 @@ export const subscriptionProviderSchema = z.enum([
   "github-copilot",
 ]);
 export type SubscriptionProvider = z.infer<typeof subscriptionProviderSchema>;
+const apiKeyProviderSchema = z.enum([
+  "openai",
+  "google",
+  "opencode",
+  "openai-compatible",
+]);
+export type ApiKeyProvider = z.infer<typeof apiKeyProviderSchema>;
+export const aiProviderSchema = z.enum([
+  "openai-codex",
+  "anthropic",
+  "github-copilot",
+  "openai",
+  "google",
+  "opencode",
+  "openai-compatible",
+]);
+export type AiProvider = z.infer<typeof aiProviderSchema>;
+
 export const subscriptionLabels: Record<SubscriptionProvider, string> = {
   "openai-codex": "ChatGPT",
   anthropic: "Claude",
   "github-copilot": "GitHub Copilot",
+};
+export const aiLabels: Record<AiProvider, string> = {
+  ...subscriptionLabels,
+  openai: "OpenAI",
+  google: "Gemini",
+  opencode: "OpenCode",
+  "openai-compatible": "OpenAI-compatible / Ollama",
 };
 // Internal transport only: never return this record to a browser.
 export const oauthCredentialSchema = z.looseObject({
@@ -24,7 +49,8 @@ const aiModelSchema = z.strictObject({
 });
 export const aiModelsSchema = z.array(aiModelSchema).max(500);
 export interface AiConnection {
-  provider: SubscriptionProvider;
+  provider: AiProvider;
+  baseUrl?: string;
   model: string;
   models: z.infer<typeof aiModelsSchema>;
   revision: number;
@@ -44,15 +70,22 @@ export const aiCommandSchema = z.discriminatedUnion("action", [
   }),
   z.strictObject({ action: z.literal("cancel"), id: z.uuid() }),
   z.strictObject({
+    action: z.literal("connectKey"),
+    provider: apiKeyProviderSchema,
+    apiKey: z.string().max(4096),
+    baseUrl: z.string().max(512).optional(),
+  }),
+  z.strictObject({
     action: z.literal("configure"),
-    provider: subscriptionProviderSchema,
+    provider: aiProviderSchema,
     revision: z.number().int().min(0),
     model: z.string().min(1).max(200),
+    baseUrl: z.string().max(512).optional(),
     isDefault: z.boolean(),
   }),
   z.strictObject({
     action: z.literal("disconnect"),
-    provider: subscriptionProviderSchema,
+    provider: aiProviderSchema,
     revision: z.number().int().min(0),
   }),
 ]);

@@ -8,6 +8,7 @@ import {
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { z } from "zod";
 import {
+  aiModelsSchema,
   subscriptionProviderSchema,
   oauthCredentialSchema,
   type AiLoginState,
@@ -96,8 +97,83 @@ export function createAuthService(build = memoryRuntime) {
           provider: subscriptionProviderSchema,
           credential: oauthCredentialSchema,
         }),
+        z.strictObject({
+          action: z.literal("models"),
+          provider: z.enum([
+            "openai",
+            "google",
+            "opencode",
+            "openai-compatible",
+          ]),
+          apiKey: z.string().max(4096),
+          baseUrl: z.string().max(512).optional(),
+        }),
       ])
       .parse(raw);
+    if (input.action === "models") {
+      if (input.provider === "openai-compatible") {
+        if (!input.baseUrl) return { models: [] };
+        try {
+          const response = await fetch(`${input.baseUrl}/models`, {
+            headers: input.apiKey
+              ? { Authorization: `Bearer ${input.apiKey}` }
+              : undefined,
+            signal: AbortSignal.timeout(8000),
+          });
+          if (!response.ok) return { models: [] };
+          const payload = (await response.json()) as {
+            data?: Array<{ id?: unknown }>;
+            models?: Array<{ id?: unknown; name?: unknown }>;
+          };
+          const list = Array.isArray(payload.data)
+            ? payload.data
+                .map((item) =>
+                  typeof item.id === "string" && item.id
+                    ? { id: item.id, name: item.id }
+                    : null,
+                )
+                .filter((item): item is { id: string; name: string } =>
+                  Boolean(item),
+                )
+            : Array.isArray(payload.models)
+              ? payload.models
+                  .map((item) => {
+                    const id =
+                      typeof item.id === "string"
+                        ? item.id
+                        : typeof item.name === "string"
+                          ? item.name
+                          : "";
+                    return id ? { id, name: id } : null;
+                  })
+                  .filter((item): item is { id: string; name: string } =>
+                    Boolean(item),
+                  )
+              : [];
+          return { models: aiModelsSchema.parse(list.slice(0, 500)) };
+        } catch {
+          return { models: [] };
+        }
+      }
+      const { runtime } = await build(input.provider);
+      await runtime.setRuntimeApiKey(input.provider, input.apiKey);
+      await runtime.refresh({
+        allowNetwork: true,
+        providers: [input.provider],
+        signal: AbortSignal.timeout(15000),
+      });
+      const available = (
+        await runtime.getAvailable(input.provider, {
+          signal: AbortSignal.timeout(15000),
+        })
+      ).map(({ id, name, input: modelInput }) => ({
+        id,
+        name,
+        supportsImages:
+          Array.isArray(modelInput) && modelInput.includes("image"),
+      }));
+      return { models: aiModelsSchema.parse(available.slice(0, 500)) };
+    }
     if (input.action === "resolve") {
       const context = await build(input.provider, input.credential);
       await context.runtime.getAuth(input.provider, {

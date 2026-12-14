@@ -3,7 +3,7 @@ import { localeOptions } from "#shared/i18n/messages";
 const { locale, tx } = useAppLocale();
 </script>
 <template>
-  <AppSelect
+  <AppSelectMenu
     v-model="locale"
     :aria-label="tx('Lingua')"
     :items="localeOptions"

@@ -417,6 +417,10 @@ summary:focus-visible {
   background: var(--forgia-sidebar);
   color: var(--forgia-sidebar-text);
 }
+.ds-tabs-equal [data-slot="list"] {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
 .ds-sidebar-section-label {
   font-size: 0.625rem;
   line-height: 0.875rem;

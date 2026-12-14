@@ -9,7 +9,6 @@ const ADMIN_PATHS = new Set([
   "/persone",
   "/impostazioni",
   "/accessi",
-  "/audit-log",
   "/monitor",
 ]);
 const SECTION_CAPABILITIES = {

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 const { tx } = useAppLocale();
 import { auditCapabilityLabel } from "~/utils/audit";
+import { useDiagnostics } from "~/composables/useDiagnostics";
 const { identity } = useIdentity();
 useHead({
   get title() {
@@ -16,6 +17,12 @@ watch(pageSize, () => {
 });
 const filters = ref<Record<string, string>>({});
 const search = ref("");
+const diagnosticSearch = ref("");
+const diagnosticPage = ref(1);
+const diagnosticPageSize = ref(50);
+watch([section, diagnosticPageSize, diagnosticSearch], () => {
+  diagnosticPage.value = 1;
+});
 watch(
   filters,
   () => {
@@ -36,6 +43,19 @@ watch(scope, () => {
 });
 const { data, error, isPending, isFetching, isPlaceholderData, refetch } =
   useAuditLog(scope, page, filters, pageSize);
+const technical = useDiagnostics(
+  computed(() => section.value === "technical"),
+  diagnosticPage,
+  diagnosticPageSize,
+  diagnosticSearch,
+);
+const diagnosticColumns = computed(() => [
+  { accessorKey: "createdAt", header: tx("Data (UTC)") },
+  { accessorKey: "source", header: tx("Origine") },
+  { accessorKey: "referenceId", header: tx("Codice di riferimento") },
+  { accessorKey: "event", header: tx("Evento") },
+  { accessorKey: "details", header: tx("Dettagli") },
+]);
 const scopes = computed(() => [
   { label: tx("Azienda selezionata"), value: "company" },
   ...(identity.value?.user?.isInstallationAdmin
@@ -46,22 +66,40 @@ const scopes = computed(() => [
 <template>
   <section>
     <AppPageHeading :title="tx('Monitor')">
-      <UButton :loading="isFetching" @click="refetch()"
+      <UButton
+        :loading="
+          section === 'technical' ? technical.isFetching.value : isFetching
+        "
+        @click="section === 'technical' ? technical.refetch() : refetch()"
         >{{ tx("Aggiorna log")
         }}<template #leading>
           <UIcon
             :name="
-              isFetching ? 'i-lucide-loader-circle' : 'i-lucide-refresh-cw'
+              (
+                section === 'technical'
+                  ? technical.isFetching.value
+                  : isFetching
+              )
+                ? 'i-lucide-loader-circle'
+                : 'i-lucide-refresh-cw'
             "
             class="ds-size-icon"
-            :class="isFetching ? 'motion-safe:animate-spin' : ''"
+            :class="
+              (
+                section === 'technical'
+                  ? technical.isFetching.value
+                  : isFetching
+              )
+                ? 'motion-safe:animate-spin'
+                : ''
+            "
             aria-hidden="true"
           /> </template
       ></UButton>
     </AppPageHeading>
     <AppSection class="ds-stack-section">
       <AppNotice
-        v-if="error"
+        v-if="section === 'logs' && error"
         :trigger="error"
         color="error"
         :title="tx('Impossibile caricare il registro.')"
@@ -69,23 +107,46 @@ const scopes = computed(() => [
           { label: tx('Riprova caricamento'), onClick: () => refetch() },
         ]"
       />
-      <p v-else-if="isPending" role="status">{{ tx("Caricamento…") }}</p>
-      <div class="min-w-0 ds-stack-section" :aria-busy="isFetching">
+      <AppNotice
+        v-if="section === 'technical' && technical.error.value"
+        :trigger="technical.error.value"
+        color="error"
+        :title="tx('Impossibile caricare il registro.')"
+      />
+      <p v-if="section === 'logs' && isPending" role="status">
+        {{ tx("Caricamento…") }}
+      </p>
+      <div
+        class="min-w-0 ds-stack-section"
+        :aria-busy="
+          section === 'technical' ? technical.isFetching.value : isFetching
+        "
+      >
         <AppToolbar>
           <UTabs
             v-model="section"
             :content="false"
             :items="[
               {
-                label: tx('Log'),
+                label: tx('Audit'),
                 value: 'logs',
                 icon: 'i-lucide-scroll-text',
                 badge: !error && !isPlaceholderData ? data?.total : undefined,
               },
+              ...(identity?.user?.isInstallationAdmin
+                ? [
+                    {
+                      label: tx('Log tecnici'),
+                      value: 'technical',
+                      icon: 'i-lucide-terminal',
+                    },
+                  ]
+                : []),
             ]"
             :aria-label="tx('Sezioni di Monitor')"
           />
-          <AppSelect
+          <AppSelectMenu
+            v-if="section === 'logs'"
             v-model="scope"
             :filter-label="tx('Ambito')"
             :items="scopes"
@@ -93,6 +154,7 @@ const scopes = computed(() => [
             class="w-full sm:ds-w-picker"
           />
           <AppSearch
+            v-if="section === 'logs'"
             class="sm:ml-auto"
             v-model="search"
             @search="filters = { ...filters, q: $event }"
@@ -100,8 +162,18 @@ const scopes = computed(() => [
             :placeholder="tx('Cerca nel registro')"
             :maxlength="160"
           />
+          <AppSearch
+            v-else
+            class="sm:ml-auto"
+            v-model="search"
+            @search="diagnosticSearch = $event"
+            :aria-label="tx('Cerca nel registro')"
+            :placeholder="tx('Cerca nel registro')"
+            :maxlength="160"
+          />
         </AppToolbar>
         <AppDataTable
+          v-if="section === 'logs'"
           :search="false"
           :paginate="false"
           :loading="isFetching"
@@ -136,7 +208,7 @@ const scopes = computed(() => [
           }}</template>
         </AppDataTable>
         <AppTableFooter
-          v-if="data"
+          v-if="section === 'logs' && data"
           :total="data.total"
           :page="page"
           :page-size="pageSize"
@@ -144,6 +216,44 @@ const scopes = computed(() => [
           @page="page = $event"
           @page-size="pageSize = $event"
         />
+        <template
+          v-if="section === 'technical' && identity?.user?.isInstallationAdmin"
+        >
+          <p class="ds-type-metadata ds-text-muted">
+            {{
+              tx(
+                "Eventi diagnostici registrati da ForgIA, conservati fino a 30 giorni. I log completi dei container restano disponibili a chi gestisce il server.",
+              )
+            }}
+          </p>
+          <AppDataTable
+            v-if="!technical.error.value"
+            :search="false"
+            :paginate="false"
+            :loading="technical.isFetching.value"
+            :data="technical.data.value?.items || []"
+            :columns="diagnosticColumns"
+            :caption="tx('Log tecnici')"
+          >
+            <template #createdAt-cell="{ row }">{{
+              formatDate(row.original.createdAt)
+            }}</template>
+            <template #details-cell="{ row }">
+              <div class="ds-markdown">
+                <code>{{ JSON.stringify(row.original.details) }}</code>
+              </div>
+            </template>
+          </AppDataTable>
+          <AppTableFooter
+            v-if="technical.data.value"
+            :total="technical.data.value.total"
+            :page="diagnosticPage"
+            :page-size="diagnosticPageSize"
+            :busy="technical.isFetching.value"
+            @page="diagnosticPage = $event"
+            @page-size="diagnosticPageSize = $event"
+          />
+        </template>
       </div>
     </AppSection>
   </section>

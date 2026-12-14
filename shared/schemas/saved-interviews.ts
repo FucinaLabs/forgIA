@@ -1,14 +1,15 @@
 import { z } from "zod";
-import { subscriptionProviderSchema } from "./ai";
+import { aiProviderSchema } from "./ai";
 import {
   interviewProposalSchema,
   type InterviewTurn,
   type InterviewOutput,
+  type InterviewUsage,
 } from "./interviews";
 
 const version = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const interviewAiSelectionSchema = z.strictObject({
-  provider: subscriptionProviderSchema,
+  provider: aiProviderSchema,
   model: z.string().min(1).max(200),
   revision: version,
 });
@@ -125,6 +126,7 @@ export interface SavedInterview {
     | "uncertain";
   revision: number;
   draftAnswer: string;
+  usage: InterviewUsage | null;
   history: {
     kind?: "note";
     question: string;

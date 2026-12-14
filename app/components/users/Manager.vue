@@ -213,16 +213,6 @@ async function savePerson(input: RoleAssignmentsInput) {
       />
       <AppToolbar>
         <div class="flex w-full min-w-0 flex-wrap items-center ds-gap-related">
-          <UButton
-            type="button"
-            color="neutral"
-            variant="outline"
-            :icon="view === 'table' ? 'i-lucide-layout-grid' : 'i-lucide-list'"
-            :aria-label="
-              view === 'table' ? tx('Mostra a schede') : tx('Mostra tabella')
-            "
-            @click="view = view === 'table' ? 'cards' : 'table'"
-          />
           <UTabs
             v-model="tab"
             :content="false"
@@ -262,10 +252,22 @@ async function savePerson(input: RoleAssignmentsInput) {
           />
           <AppSearch
             v-model="search"
+            class="sm:ml-0"
             :aria-label="
               tab === 'users' ? tx('Cerca utenti') : tx('Cerca ruoli')
             "
             @search="appliedSearch = $event"
+          />
+          <UButton
+            type="button"
+            color="neutral"
+            variant="outline"
+            :icon="view === 'table' ? 'i-lucide-layout-grid' : 'i-lucide-list'"
+            :aria-label="
+              view === 'table' ? tx('Mostra a schede') : tx('Mostra tabella')
+            "
+            class="ml-auto sm:ml-0"
+            @click="view = view === 'table' ? 'cards' : 'table'"
           />
         </div>
       </AppToolbar>

@@ -84,16 +84,6 @@ async function save(input: ClientFields, logo?: File | null) {
     >
     <AppSection class="ds-stack-section">
       <AppToolbar role="search">
-        <UButton
-          type="button"
-          color="neutral"
-          variant="outline"
-          :icon="view === 'table' ? 'i-lucide-layout-grid' : 'i-lucide-list'"
-          :aria-label="
-            view === 'table' ? tx('Mostra a schede') : tx('Mostra tabella')
-          "
-          @click="view = view === 'table' ? 'cards' : 'table'"
-        />
         <UTabs
           :model-value="filters.state"
           :content="false"
@@ -122,6 +112,17 @@ async function save(input: ClientFields, logo?: File | null) {
             :maxlength="160"
           />
         </div>
+        <UButton
+          type="button"
+          color="neutral"
+          variant="outline"
+          :icon="view === 'table' ? 'i-lucide-layout-grid' : 'i-lucide-list'"
+          :aria-label="
+            view === 'table' ? tx('Mostra a schede') : tx('Mostra tabella')
+          "
+          class="sm:ml-0"
+          @click="view = view === 'table' ? 'cards' : 'table'"
+        />
       </AppToolbar>
       <AppNotice
         v-if="error"

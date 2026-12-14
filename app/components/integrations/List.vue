@@ -259,16 +259,6 @@ async function remove() {
         color="error"
       />
       <AppToolbar>
-        <UButton
-          type="button"
-          color="neutral"
-          variant="outline"
-          :icon="view === 'table' ? 'i-lucide-layout-grid' : 'i-lucide-list'"
-          :aria-label="
-            view === 'table' ? tx('Mostra a schede') : tx('Mostra tabella')
-          "
-          @click="view = view === 'table' ? 'cards' : 'table'"
-        />
         <UTabs
           v-model="category"
           :content="false"
@@ -301,10 +291,21 @@ async function remove() {
         />
         <AppSearch
           v-model="search"
-          class="ml-auto"
+          class="sm:ml-0"
           :aria-label="tx('Cerca integrazioni')"
           :placeholder="tx('Cerca nella tabella')"
           @search="searchQuery = $event"
+        />
+        <UButton
+          type="button"
+          color="neutral"
+          variant="outline"
+          :icon="view === 'table' ? 'i-lucide-layout-grid' : 'i-lucide-list'"
+          :aria-label="
+            view === 'table' ? tx('Mostra a schede') : tx('Mostra tabella')
+          "
+          class="ml-auto sm:ml-0"
+          @click="view = view === 'table' ? 'cards' : 'table'"
         />
       </AppToolbar>
       <AppDataTable

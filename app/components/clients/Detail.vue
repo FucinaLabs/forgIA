@@ -298,16 +298,19 @@ useHead({
               :revision="data.revision"
               size="xl"
             />
-            <h2 class="ds-type-section ds-font-semibold break-words min-w-0">
-              {{ data.name }}
-            </h2>
-            <AppFavoriteButton
-              v-if="!data.deletedAt"
-              type="client"
-              :id="data.id"
-              :name="data.name"
-              class="shrink-0"
-            />
+            <div class="flex items-center ds-gap-micro min-w-0">
+              <h2 class="ds-type-section ds-font-semibold break-words min-w-0">
+                {{ data.name }}
+              </h2>
+              <AppFavoriteButton
+                v-if="!data.deletedAt"
+                type="client"
+                :id="data.id"
+                :name="data.name"
+                size="xs"
+                class="shrink-0"
+              />
+            </div>
           </div>
           <h2 class="ds-font-semibold">{{ tx("Descrizione") }}</h2>
           <p

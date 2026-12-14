@@ -32,9 +32,10 @@ const label = computed(() => {
 </script>
 <template>
   <UButton
-    :color="active ? 'primary' : 'neutral'"
+    color="neutral"
     variant="ghost"
     :size="size"
+    square
     :disabled="busy"
     :aria-pressed="active"
     :aria-label="label"
@@ -50,6 +51,7 @@ const label = computed(() => {
       stroke-linecap="round"
       stroke-linejoin="round"
       class="ds-size-icon"
+      :class="{ 'ds-text-warning': active }"
       aria-hidden="true"
     >
       <polygon

@@ -521,6 +521,43 @@ summary:focus-visible {
 .forgia-notification [data-slot="description"] {
   overflow-wrap: anywhere;
 }
+.forgia-notification-error {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  row-gap: 0;
+}
+.forgia-notification-error [data-slot="wrapper"] {
+  display: contents;
+}
+.forgia-notification-error [data-slot="icon"] {
+  grid-column: 1;
+  grid-row: 1;
+  align-self: center;
+}
+.forgia-notification-error [data-slot="title"] {
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
+  align-self: center;
+}
+.forgia-notification-error [data-slot="description"] {
+  grid-column: 2 / 4;
+  grid-row: 2;
+  min-width: 0;
+}
+.forgia-notification-error [data-slot="actions"] {
+  grid-column: 3;
+  grid-row: 1;
+  align-self: start;
+}
+.forgia-notification-error [data-slot="title"],
+.forgia-notification-error [data-slot="description"] {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
 .forgia-alert {
   background: var(--ds-status-bg, var(--forgia-panel));
   color: var(--ds-status-text, var(--forgia-text));

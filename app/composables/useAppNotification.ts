@@ -34,16 +34,38 @@ export function useAppNotification() {
           : options.color === "error"
             ? "i-lucide-circle-alert"
             : "i-lucide-info"),
-      duration: 6000,
+      duration: options.color === "error" ? 15000 : 6000,
       type: options.color === "error" ? "foreground" : "background",
-      actions: options.actions?.map((action) => ({
-        ...action,
-        color: "neutral",
-        variant: "soft",
-        closeOnClick: true,
-      })),
+      orientation: options.color === "error" ? "horizontal" : "vertical",
+      actions: [
+        ...(options.actions || []).map((action) => ({
+          ...action,
+          color: "neutral" as const,
+          variant: "soft" as const,
+          closeOnClick: true,
+        })),
+        ...(options.color === "error"
+          ? [
+              {
+                label: tx("Copia"),
+                icon: "i-lucide-copy",
+                color: "neutral" as const,
+                variant: "ghost" as const,
+                closeOnClick: false,
+                onClick: () => {
+                  void navigator.clipboard
+                    ?.writeText([title, description].filter(Boolean).join("\n"))
+                    .catch(() => {});
+                },
+              },
+            ]
+          : []),
+      ],
       close: { color: "neutral", variant: "ghost" },
-      class: "forgia-notification",
+      class:
+        options.color === "error"
+          ? "forgia-notification forgia-notification-error"
+          : "forgia-notification",
     });
   }
   return { show, clear: toast.clear };

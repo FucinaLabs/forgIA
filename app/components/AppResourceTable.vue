@@ -76,15 +76,11 @@ const columns = computed<TableColumn<Resource>[]>(() => [
         },
       ]
     : []),
-  ...(props.allowFavorite
-    ? [
-        {
-          id: "actions",
-          header: tx("Azioni"),
-          meta: { class: { th: "ds-column-count" } },
-        },
-      ]
-    : []),
+  {
+    id: "actions",
+    header: tx("Azioni"),
+    meta: { class: { th: "ds-column-count" } },
+  },
 ]);
 </script>
 <template>
@@ -134,15 +130,13 @@ const columns = computed<TableColumn<Resource>[]>(() => [
       >
         {{ item.clientName }}
       </p>
-      <UButton
+      <AppInlineLink
         v-if="
           kind === 'clients' && showProjectCount && item.projectCount != null
         "
-        color="neutral"
-        variant="link"
         :aria-label="`${tx('Progetti')} · ${item.name}: ${item.projectCount}`"
         @click="emit('projects', item)"
-        >{{ tx("Progetti") }}: {{ item.projectCount }}</UButton
+        >{{ tx("Progetti") }}: {{ item.projectCount }}</AppInlineLink
       >
     </AppSection>
   </div>
@@ -179,6 +173,11 @@ const columns = computed<TableColumn<Resource>[]>(() => [
         >
       </div></template
     >
+    <template #description-cell="{ row }">
+      <span :class="kind === 'clients' ? 'ds-clamp-2' : undefined">{{
+        row.original.description
+      }}</span>
+    </template>
     <template #actions-cell="{ row }">
       <AppFavoriteButton
         v-if="allowFavorite"
@@ -189,13 +188,11 @@ const columns = computed<TableColumn<Resource>[]>(() => [
       />
     </template>
     <template #projectCount-cell="{ row }">
-      <UButton
+      <AppInlineLink
         v-if="row.original.projectCount != null"
-        color="neutral"
-        variant="link"
         :aria-label="`${tx('Progetti')} · ${row.original.name}: ${row.original.projectCount}`"
         @click="emit('projects', row.original)"
-        >{{ row.original.projectCount }}</UButton
+        >{{ row.original.projectCount }}</AppInlineLink
       >
       <span v-else aria-hidden="true">—</span>
     </template>

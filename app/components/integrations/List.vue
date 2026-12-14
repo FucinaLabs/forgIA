@@ -351,21 +351,20 @@ async function remove() {
         <template #configuration-cell="{ row }">
           <div v-if="row.original.ticketing" class="min-w-0 ds-stack-micro">
             <div>
-              <a
+              <AppInlineLink
                 :href="row.original.url"
+                tone="link"
                 :title="row.original.url"
                 target="_blank"
                 rel="noopener noreferrer"
-                class="break-all ds-link ds-text-link"
-                >{{ formatUrl(row.original.url) }}</a
+                class="break-all"
+                >{{ formatUrl(row.original.url) }}</AppInlineLink
               >
             </div>
             <div>
-              <UButton
+              <AppInlineLink
                 v-if="row.original.connections > 0"
-                color="neutral"
-                variant="link"
-                class="ds-inline-link ds-type-metadata ds-text-muted text-left whitespace-normal"
+                class="ds-type-metadata text-left whitespace-normal"
                 :aria-label="`${tx('Progetti')} · ${row.original.name}: ${row.original.connections}`"
                 @click="selectedProjects = row.original.ticketing"
                 >{{ row.original.connections }}
@@ -375,7 +374,7 @@ async function remove() {
                       ? "progetto associato"
                       : "progetti associati",
                   )
-                }}</UButton
+                }}</AppInlineLink
               >
               <div v-else class="ds-type-metadata ds-text-muted">
                 {{ row.original.connections }} {{ tx("progetti associati") }}
@@ -503,22 +502,21 @@ async function remove() {
             <div v-if="row.ai" class="ds-text-primary break-words">
               {{ row.model }}
             </div>
-            <a
+            <AppInlineLink
               v-else-if="row.ticketing"
+              tone="link"
               :href="row.url"
               :title="row.url"
               target="_blank"
               rel="noopener noreferrer"
-              class="break-all ds-link ds-text-link"
-              >{{ formatUrl(row.url) }}</a
+              class="break-all"
+              >{{ formatUrl(row.url) }}</AppInlineLink
             >
           </div>
           <template v-if="row.ticketing">
-            <UButton
+            <AppInlineLink
               v-if="row.connections > 0"
-              color="neutral"
-              variant="link"
-              class="ds-inline-link ds-type-metadata ds-text-muted text-left whitespace-normal"
+              class="ds-type-metadata text-left whitespace-normal"
               :aria-label="`${tx('Progetti')} · ${row.name}: ${row.connections}`"
               @click="selectedProjects = row.ticketing"
               >{{ row.connections }}
@@ -528,7 +526,7 @@ async function remove() {
                     ? "progetto associato"
                     : "progetti associati",
                 )
-              }}</UButton
+              }}</AppInlineLink
             >
             <div v-else class="ds-type-metadata ds-text-muted">
               {{ row.connections }} {{ tx("progetti associati") }}

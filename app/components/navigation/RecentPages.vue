@@ -3,10 +3,21 @@ import type { DropdownMenuItem } from "@nuxt/ui";
 
 const { tx } = useAppLocale();
 const { designUi } = useDesignSystem();
-const { items } = useRecentPages();
+const { items, goBack, goForward } = useRecentPages();
 const route = useRoute();
 
 const currentTo = computed(() => `${route.path}${route.hash || ""}`);
+
+useAltShortcuts({
+  onKey: {
+    ArrowLeft: () => {
+      void goBack();
+    },
+    ArrowRight: () => {
+      void goForward();
+    },
+  },
+});
 
 const menuItems = computed<DropdownMenuItem[][]>(() => [
   [{ type: "label", label: tx("Pagine recenti") }],
@@ -32,6 +43,7 @@ const menuItems = computed<DropdownMenuItem[][]>(() => [
       color="neutral"
       variant="outline"
       size="sm"
+      square
       :aria-label="tx('Pagine recenti')"
       :title="tx('Pagine recenti')"
     >

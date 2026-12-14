@@ -5,6 +5,7 @@ export interface RecentPageItem {
 }
 
 const MAX_RECENT_PAGES = 8;
+const MAX_HISTORY_ENTRIES = 30;
 
 export function useRecentPages() {
   const { tx } = useAppLocale();
@@ -13,6 +14,12 @@ export function useRecentPages() {
   const { project, client } = useNavigationContext();
   const scope = useCompanyScope();
   const items = useState<RecentPageItem[]>("recent-pages", () => []);
+  const history = useState<string[]>("recent-history", () => []);
+  const cursor = useState<number>("recent-history-cursor", () => -1);
+  const pendingTarget = useState<string | null>(
+    "recent-history-pending",
+    () => null,
+  );
   const lastScope = useState<string>("recent-pages-scope", () => "");
 
   function resolvePage(): RecentPageItem | null {
@@ -77,18 +84,56 @@ export function useRecentPages() {
     return null;
   }
 
+  function resetState() {
+    items.value = [];
+    history.value = [];
+    cursor.value = -1;
+    pendingTarget.value = null;
+  }
+
   function recordCurrent() {
     if (identity.value?.state !== "authenticated") {
-      items.value = [];
+      resetState();
       return;
     }
-    if (lastScope.value && lastScope.value !== scope) items.value = [];
+    if (lastScope.value && lastScope.value !== scope) resetState();
     lastScope.value = scope;
 
     const entry = resolvePage();
     if (!entry) return;
     const filtered = items.value.filter((item) => item.to !== entry.to);
     items.value = [entry, ...filtered].slice(0, MAX_RECENT_PAGES);
+
+    if (pendingTarget.value === entry.to) {
+      pendingTarget.value = null;
+      return;
+    }
+    if (history.value[cursor.value] === entry.to) return;
+
+    const branch = history.value.slice(0, cursor.value + 1);
+    history.value = [...branch, entry.to].slice(-MAX_HISTORY_ENTRIES);
+    cursor.value = history.value.length - 1;
+  }
+
+  const canGoBack = computed(() => cursor.value > 0);
+  const canGoForward = computed(
+    () => cursor.value >= 0 && cursor.value < history.value.length - 1,
+  );
+
+  async function goBack() {
+    if (!canGoBack.value) return;
+    cursor.value -= 1;
+    const target = history.value[cursor.value]!;
+    pendingTarget.value = target;
+    await navigateTo(target);
+  }
+
+  async function goForward() {
+    if (!canGoForward.value) return;
+    cursor.value += 1;
+    const target = history.value[cursor.value]!;
+    pendingTarget.value = target;
+    await navigateTo(target);
   }
 
   if (import.meta.client) {
@@ -105,5 +150,11 @@ export function useRecentPages() {
     );
   }
 
-  return { items: readonly(items) };
+  return {
+    items: readonly(items),
+    canGoBack,
+    canGoForward,
+    goBack,
+    goForward,
+  };
 }

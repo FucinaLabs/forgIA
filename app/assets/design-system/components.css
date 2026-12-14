@@ -417,18 +417,35 @@ summary:focus-visible {
   background: var(--forgia-sidebar);
   color: var(--forgia-sidebar-text);
 }
+.ds-sidebar-section-label {
+  font-size: 0.625rem;
+  line-height: 0.875rem;
+}
 .ds-sidebar nav [aria-current="page"] {
+  background: transparent;
+  color: var(--forgia-selected-text);
+  font-weight: 600;
+}
+.ds-sidebar nav [aria-current="page"] [data-slot="leadingIcon"] {
   background: var(--forgia-selected);
+  box-shadow: 0 0 0 var(--ds-space-unit) var(--forgia-selected);
+  border-radius: var(--ds-radius-small);
   color: var(--forgia-selected-text);
 }
 .ds-sidebar nav [aria-current="page"]:focus-visible {
   outline-color: var(--forgia-selected-text);
 }
+.ds-sidebar nav [data-slot="base"]:not([aria-current="page"]) {
+  color: var(--forgia-muted);
+}
+.ds-sidebar nav [data-slot="base"]:not([aria-current="page"]):hover {
+  color: var(--forgia-sidebar-text);
+}
 .ds-sidebar [data-slot="base"]:hover {
   background: var(--ds-nav-hover);
 }
 .ds-sidebar nav [aria-current="page"]:hover {
-  background: var(--forgia-selected);
+  background: var(--ds-nav-hover);
 }
 .ds-sidebar [data-slot="base"] {
   min-height: var(--ds-control-height);

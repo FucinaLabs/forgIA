@@ -287,7 +287,7 @@ const { visible: shortcutsVisible } = useAltShortcuts({
             :class="
               collapsed
                 ? 'sr-only'
-                : 'block ds-px-related ds-pb-related ds-type-overline ds-font-medium ds-tracking-wider ds-nav-text uppercase ds-nav-muted'
+                : 'block ds-px-related ds-pb-related ds-sidebar-section-label ds-font-medium ds-tracking-wider uppercase ds-text-muted'
             "
             >{{ tx("Amministrazione") }}</span
           >
@@ -303,8 +303,6 @@ const { visible: shortcutsVisible } = useAltShortcuts({
             "
             color="neutral"
             variant="ghost"
-            active-color="primary"
-            active-variant="soft"
             :active="active(link.to)"
             class="shrink-0 justify-start"
             ><span v-if="!collapsed" class="min-w-0 flex-1 text-left">{{

@@ -1,4 +1,4 @@
-FROM node:26.13.1-bookworm-slim AS build
+FROM node:26.15.0-bookworm-slim AS build
 
 WORKDIR /app
 ENV NUXT_TELEMETRY_DISABLED=1
@@ -14,7 +14,7 @@ COPY shared ./shared
 COPY public ./public
 RUN npm run build
 
-FROM node:26.13.1-bookworm-slim AS runtime
+FROM node:26.15.0-bookworm-slim AS runtime
 
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
 

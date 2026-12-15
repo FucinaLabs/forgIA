@@ -254,14 +254,18 @@ async function savePerson(input: RoleAssignmentsInput) {
             value-key="value"
             class="w-full sm:ds-w-picker"
           />
-          <AppSearch
-            v-model="search"
-            align="none"
-            :aria-label="
-              tab === 'users' ? tx('Cerca utenti') : tx('Cerca ruoli')
-            "
-            @search="appliedSearch = $event"
-          />
+          <div
+            class="flex w-full min-w-0 items-center ds-gap-related sm:ml-auto sm:w-auto"
+          >
+            <AppSearch
+              v-model="search"
+              align="start"
+              :aria-label="
+                tab === 'users' ? tx('Cerca utenti') : tx('Cerca ruoli')
+              "
+              @search="appliedSearch = $event"
+            />
+          </div>
           <UButton
             type="button"
             color="neutral"

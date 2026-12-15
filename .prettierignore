@@ -1,0 +1,2 @@
+# Local generated hooks, already excluded from Git by their own ignore file.
+.github/modernize/.runtime/

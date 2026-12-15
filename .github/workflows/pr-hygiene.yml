@@ -1,0 +1,54 @@
+name: PR hygiene
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions: {}
+
+concurrency:
+  group: pr-hygiene-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Validate PR metadata
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    timeout-minutes: 5
+    steps:
+      - uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            const title = (pr.title || "").trim();
+            const body = (pr.body || "").trim();
+            const pattern = /^(feat|fix|docs|chore|refactor|test|ci|build|perf|style|revert)(\([a-z0-9._-]+\))?(!)?:\s+\S+/;
+            if (!pattern.test(title)) {
+              core.setFailed(
+                "PR title must follow Conventional Commits (e.g. 'fix(interviews): ...' or 'feat: ...')."
+              );
+            }
+            if (body.length < 20) {
+              core.setFailed(
+                "PR description is too short. Summarize what changed and how it was verified."
+              );
+            }
+            const maintainers = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+            if (!maintainers.has(pr.author_association)) {
+              const files = await github.paginate(github.rest.pulls.listFiles, {
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                pull_number: pr.number,
+              });
+              const protectedFiles = new Set(["LICENSE", "SECURITY.md"]);
+              const touched = files
+                .map((f) => f.filename)
+                .filter((name) => protectedFiles.has(name));
+              if (touched.length) {
+                core.setFailed(
+                  `External PRs cannot modify protected governance files (${touched.join(", ")}) without maintainer approval.`
+                );
+              }
+            }

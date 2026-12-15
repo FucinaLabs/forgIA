@@ -81,9 +81,10 @@ export async function jiraCredential(
   }
   if (credential.expiresAt < Date.now() + 120000) {
     const started = Date.now();
+    const jiraConfig = jiraConfiguration();
     try {
       const token = await jiraExchangeToken({
-        ...jiraConfiguration(),
+        ...jiraConfig,
         grant: "refresh_token",
         refreshToken: credential.refresh,
       });
@@ -128,7 +129,11 @@ export async function jiraCredential(
           fields: { systemId },
           omitted: [{ field: "refreshToken", reason: "sensitive-credential" }],
         },
-        extraSecrets: [credential.refresh, credential.access],
+        extraSecrets: [
+          credential.refresh,
+          credential.access,
+          jiraConfig.clientSecret,
+        ],
         error,
       });
       fail(

@@ -1,0 +1,65 @@
+# Ambiente isolato e temporaneo. Nessuna rete o credenziale della vera installazione.
+services:
+  forgia:
+    build: .
+    image: forgia:identity-test
+    init: true
+    ports:
+      - "127.0.0.1:${FORGIA_TEST_PORT:-4317}:3000"
+    environment:
+      NODE_EXTRA_CA_CERTS: /git-test/ca.pem
+      FORGIA_GIT_CA_FILE: /git-test/ca.pem
+      FORGIA_PI_COORDINATOR_URL: https://git-fixture:9443
+      FORGIA_PI_TOKEN_FILE: /git-test/pi-runtime-token
+      FORGIA_JIRA_TEST_FIXTURE: "1"
+      FORGIA_JIRA_CLIENT_ID: jira-fixture-client
+      FORGIA_JIRA_CLIENT_SECRET: jira-fixture-secret
+      NODE_ENV: production
+      PORT: "3000"
+      NITRO_HOST: 0.0.0.0
+      FORGIA_URL: http://127.0.0.1:${FORGIA_TEST_PORT:-4317}
+      DATABASE_URL: postgresql://forgia:integration-only@database:5432/forgia_test
+      BETTER_AUTH_SECRET: integration-only-auth-secret-32-characters-minimum
+      FORGIA_BOOTSTRAP_TOKEN: integration-only-bootstrap-token-32-characters
+    volumes:
+      - ./.data/git-test:/git-test:ro
+    depends_on:
+      git-fixture:
+        condition: service_healthy
+      database:
+        condition: service_healthy
+  git-fixture:
+    image: forgia:identity-test
+    init: true
+    command: ["node", "/git-fixture.mjs"]
+    volumes:
+      - ./tests/fixtures/git-fixture.mjs:/git-fixture.mjs:ro
+      - ./tests/fixtures/jira-fixture.mjs:/jira-fixture.mjs:ro
+      - ./.data/git-test:/git-test:ro
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "--input-type=module",
+          "-e",
+          "import https from 'node:https'; https.get('https://localhost:9443/health',{rejectUnauthorized:false},r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))",
+        ]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  database:
+    image: postgres:17-bookworm@sha256:1eff563f6c868b9b433566e9f3cf6e5c79fbd3b95bf70ec7277d376cdbfc50d7
+    environment:
+      POSTGRES_DB: forgia_test
+      POSTGRES_USER: forgia
+      POSTGRES_PASSWORD: integration-only
+    ports:
+      - "127.0.0.1:${FORGIA_TEST_DB_PORT:-4318}:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U forgia -d forgia_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 30

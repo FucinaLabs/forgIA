@@ -107,6 +107,22 @@ export async function aiRuntime(
       extraSecrets: [
         typeof payload.apiKey === "string" ? payload.apiKey : "",
         typeof payload.baseUrl === "string" ? payload.baseUrl : "",
+        ...(payload.credential &&
+        typeof payload.credential === "object" &&
+        !Array.isArray(payload.credential)
+          ? [
+              typeof (payload.credential as Record<string, unknown>).access ===
+              "string"
+                ? ((payload.credential as Record<string, unknown>)
+                    .access as string)
+                : "",
+              typeof (payload.credential as Record<string, unknown>).refresh ===
+              "string"
+                ? ((payload.credential as Record<string, unknown>)
+                    .refresh as string)
+                : "",
+            ]
+          : []),
       ],
       error,
       details: {

@@ -1,0 +1,375 @@
+{
+  "admin/access/capability-people.get.ts": {
+    "policy": "company-admin"
+  },
+  "admin/access/index.get.ts": {
+    "policy": "company-admin"
+  },
+  "admin/access/people/[id].get.ts": {
+    "policy": "company-admin"
+  },
+  "admin/access/people/[id].put.ts": {
+    "policy": "company-admin"
+  },
+  "admin/access/profiles/[id].put.ts": {
+    "policy": "company-admin"
+  },
+  "admin/audit.get.ts": {
+    "policy": "company-admin"
+  },
+  "admin/diagnostics.get.ts": {
+    "policy": "company-admin"
+  },
+  "admin/invitations/[id]/revoke.post.ts": {
+    "policy": "company-admin"
+  },
+  "admin/invitations/index.post.ts": {
+    "policy": "delegated",
+    "target": "../../../domains/invitations/create"
+  },
+  "admin/overview.get.ts": {
+    "policy": "company-admin"
+  },
+  "admin/people/[id]/admin.post.ts": {
+    "policy": "installation-admin"
+  },
+  "admin/people/[id]/index.delete.ts": {
+    "policy": "company-admin"
+  },
+  "admin/people/[id]/recovery.post.ts": {
+    "policy": "company-admin"
+  },
+  "admin/people/[id]/roles.get.ts": {
+    "policy": "company-admin"
+  },
+  "admin/people/[id]/roles.put.ts": {
+    "policy": "company-admin"
+  },
+  "admin/project-profiles/[id].put.ts": {
+    "policy": "company-admin"
+  },
+  "admin/roles/[scope]/[id]/people.get.ts": {
+    "policy": "company-admin"
+  },
+  "admin/roles/[scope]/[id].put.ts": {
+    "policy": "company-admin"
+  },
+  "admin/roles/index.get.ts": {
+    "policy": "company-admin"
+  },
+  "admin/roles/index.post.ts": {
+    "policy": "company-admin"
+  },
+  "admin/roles/system/[id].put.ts": {
+    "policy": "company-admin"
+  },
+  "admin/settings.patch.ts": {
+    "policy": "company-admin"
+  },
+  "admin/smtp.get.ts": {
+    "policy": "company-admin"
+  },
+  "admin/smtp.put.ts": {
+    "policy": "company-admin"
+  },
+  "ai/index.get.ts": {
+    "policy": "member"
+  },
+  "ai/index.post.ts": {
+    "policy": "member"
+  },
+  "auth/[...all].ts": {
+    "policy": "auth-handler"
+  },
+  "clients/[id]/access.get.ts": {
+    "policy": "member"
+  },
+  "clients/[id]/delete.post.ts": {
+    "policy": "member"
+  },
+  "clients/[id]/index.get.ts": {
+    "policy": "member"
+  },
+  "clients/[id]/index.patch.ts": {
+    "policy": "member"
+  },
+  "clients/[id]/people/[personId].delete.ts": {
+    "policy": "member"
+  },
+  "clients/[id]/people/[personId].put.ts": {
+    "policy": "member"
+  },
+  "clients/[id]/people/lookup.post.ts": {
+    "policy": "member"
+  },
+  "clients/[id]/people/search.post.ts": {
+    "policy": "member"
+  },
+  "clients/[id]/photo.delete.ts": {
+    "policy": "member"
+  },
+  "clients/[id]/photo.get.ts": {
+    "policy": "member"
+  },
+  "clients/[id]/photo.put.ts": {
+    "policy": "member"
+  },
+  "clients/[id]/purge.post.ts": {
+    "policy": "member"
+  },
+  "clients/[id]/restore.post.ts": {
+    "policy": "member"
+  },
+  "clients/index.get.ts": {
+    "policy": "member"
+  },
+  "clients/index.post.ts": {
+    "policy": "member"
+  },
+  "companies/[id]/members.get.ts": {
+    "policy": "delegated",
+    "target": "../../organizations/[id]/members.get"
+  },
+  "companies/[id]/members.post.ts": {
+    "policy": "delegated",
+    "target": "../../organizations/[id]/members.post"
+  },
+  "companies/[id]/photo.delete.ts": {
+    "policy": "delegated",
+    "target": "../../organizations/[id]/photo.delete"
+  },
+  "companies/[id]/photo.get.ts": {
+    "policy": "delegated",
+    "target": "../../organizations/[id]/photo.get"
+  },
+  "companies/[id]/photo.put.ts": {
+    "policy": "delegated",
+    "target": "../../organizations/[id]/photo.put"
+  },
+  "companies/index.get.ts": {
+    "policy": "delegated",
+    "target": "../organizations/index.get"
+  },
+  "companies/index.post.ts": {
+    "policy": "delegated",
+    "target": "../organizations/index.post"
+  },
+  "favorites/index.get.ts": {
+    "policy": "member"
+  },
+  "favorites/index.put.ts": {
+    "policy": "member"
+  },
+  "health.ts": {
+    "policy": "public"
+  },
+  "identity.get.ts": {
+    "policy": "session-optional"
+  },
+  "impersonation/role.post.ts": {
+    "policy": "raw-session-admin"
+  },
+  "impersonation/start.post.ts": {
+    "policy": "raw-session-admin"
+  },
+  "impersonation/stop.post.ts": {
+    "policy": "raw-session-admin"
+  },
+  "invitations/accept.post.ts": {
+    "policy": "invitation-token"
+  },
+  "invitations/index.post.ts": {
+    "policy": "delegated",
+    "target": "../../domains/invitations/create"
+  },
+  "invitations/preview.post.ts": {
+    "policy": "invitation-token"
+  },
+  "invitations/settings.get.ts": {
+    "policy": "capability"
+  },
+  "navigation/resolve.get.ts": {
+    "policy": "member"
+  },
+  "organizations/[id]/members.get.ts": {
+    "policy": "installation-admin"
+  },
+  "organizations/[id]/members.post.ts": {
+    "policy": "installation-admin"
+  },
+  "organizations/[id]/photo.delete.ts": {
+    "policy": "member"
+  },
+  "organizations/[id]/photo.get.ts": {
+    "policy": "member"
+  },
+  "organizations/[id]/photo.put.ts": {
+    "policy": "member"
+  },
+  "organizations/index.get.ts": {
+    "policy": "member"
+  },
+  "organizations/index.post.ts": {
+    "policy": "delegated-domain",
+    "symbol": "createOrganization"
+  },
+  "projects/[id]/access.get.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/admin.post.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/archive.post.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/delete.post.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/index.get.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/index.patch.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/interviews/[interviewId]/attachments/[attachmentId].delete.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/interviews/[interviewId]/attachments/[attachmentId].get.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/interviews/[interviewId]/attachments.post.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/interviews/[interviewId]/index.get.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/interviews/[interviewId]/index.post.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/interviews/index.get.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/interviews/index.post.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/interviews/preview.post.ts": {
+    "policy": "installation-admin"
+  },
+  "projects/[id]/knowledge/[knowledgeId].delete.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/knowledge/[knowledgeId].patch.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/knowledge/index.get.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/knowledge/index.post.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/participants.get.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/people/[personId].put.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/people/add.post.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/people/exclude.post.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/people/lookup.post.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/photo.delete.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/photo.get.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/photo.put.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/purge.post.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/reactivate.post.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/repositories/[repositoryId]/credential.delete.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/repositories/[repositoryId]/index.delete.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/repositories/[repositoryId]/index.put.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/repositories/[repositoryId]/probe.post.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/repositories/[repositoryId]/sync.post.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/repositories/index.get.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/repositories/index.post.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/repositories/probe.post.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/restore.post.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/self-reset.post.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/ticketing/[connectionId]/index.post.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/ticketing/index.get.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/ticketing/index.post.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/transfer.post.ts": {
+    "policy": "member"
+  },
+  "projects/clients.get.ts": {
+    "policy": "member"
+  },
+  "projects/index.get.ts": {
+    "policy": "member"
+  },
+  "projects/index.post.ts": {
+    "policy": "member"
+  },
+  "recovery/complete.post.ts": {
+    "policy": "recovery-rate-limited"
+  },
+  "recovery/preview.post.ts": {
+    "policy": "recovery-rate-limited"
+  },
+  "recovery/request.post.ts": {
+    "policy": "recovery-rate-limited"
+  },
+  "setup.post.ts": {
+    "policy": "bootstrap-token"
+  },
+  "ticketing/jira/callback.get.ts": {
+    "policy": "oauth-callback-session"
+  },
+  "ticketing/systems/[systemId]/index.post.ts": {
+    "policy": "member"
+  },
+  "ticketing/systems/index.get.ts": {
+    "policy": "member"
+  },
+  "ticketing/systems/index.post.ts": {
+    "policy": "member"
+  }
+}

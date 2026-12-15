@@ -1,0 +1,286 @@
+import { randomUUID } from "node:crypto";
+import { encryptValue } from "../../../server/lib/encryption";
+import assert from "node:assert/strict";
+import { readFile, readdir } from "node:fs/promises";
+import type pg from "pg";
+import type { APIRequestContext, APIResponse } from "@playwright/test";
+import {
+  configureOrganizationMigrations,
+  verifyOrganizationSchemas,
+} from "../../../server/domains/organizations/schema";
+export async function verifyCompanies(input: {
+  db: pg.Pool;
+  admin: APIRequestContext;
+  member: APIRequestContext;
+  anonymous: APIRequestContext;
+  stale: APIRequestContext;
+  memberId: string;
+}) {
+  const { db, admin, member, anonymous, stale, memberId } = input;
+  const json = async (response: APIResponse, status = 200) => {
+    assert.equal(response.status(), status, await response.text());
+    return response.json();
+  };
+  const first = (await json(await admin.get("/api/identity"))).companyId;
+  const company = await json(
+    await admin.post("/api/companies", {
+      data: { name: "Organization roles fixture" },
+    }),
+    201,
+  );
+  const upgrade = await db.connect();
+  try {
+    await upgrade.query("BEGIN");
+    const schemas = (
+      await upgrade.query<{ id: string; schema_name: string }>(
+        "SELECT id,schema_name FROM public.forgia_organization ORDER BY id",
+      )
+    ).rows;
+    await upgrade.query(
+      "ALTER TABLE public.forgia_organization DROP CONSTRAINT forgia_organization_schema_name_check",
+    );
+    for (const item of schemas) {
+      assert.match(item.schema_name, /^organization_[a-z0-9_]+$/);
+      const previous = item.schema_name.replace(/^organization_/, "company_");
+      await upgrade.query(
+        `ALTER SCHEMA "${item.schema_name}" RENAME TO "${previous}"`,
+      );
+      await upgrade.query(
+        "UPDATE public.forgia_organization SET schema_name=$2 WHERE id=$1",
+        [item.id, previous],
+      );
+    }
+    await upgrade.query(
+      "ALTER TABLE public.forgia_organization ADD CONSTRAINT forgia_company_schema_name_check CHECK (schema_name ~ '^company_[a-z0-9_]+$')",
+    );
+    const migration = await readFile(
+      "server/database/migrations/045_organization_schemas.sql",
+      "utf8",
+    );
+    await upgrade.query(migration);
+    const after = (
+      await upgrade.query(
+        "SELECT id,schema_name FROM public.forgia_organization ORDER BY id",
+      )
+    ).rows;
+    assert.deepEqual(after, schemas);
+  } finally {
+    await upgrade.query("ROLLBACK");
+    upgrade.release();
+  }
+  const headers = { "x-forgia-company": company.id };
+  const client = await json(
+    await admin.post("/api/clients", {
+      headers,
+      data: { name: "Isolated company client", description: "" },
+    }),
+    201,
+  );
+  assert.equal(
+    (await anonymous.get("/api/clients", { headers })).status(),
+    401,
+  );
+  assert.equal((await stale.get("/api/clients", { headers })).status(), 403);
+  assert.equal((await member.get("/api/clients", { headers })).status(), 403);
+  assert.equal(
+    (
+      await admin.get(`/api/clients/${client.id}`, {
+        headers: { "x-forgia-company": first },
+      })
+    ).status(),
+    404,
+  );
+  await json(
+    await admin.post(`/api/companies/${company.id}/members`, {
+      data: { email: "luca@example.test", isAdmin: true },
+    }),
+  );
+  assert.equal(
+    (await member.get(`/api/clients/${client.id}`, { headers })).status(),
+    200,
+  );
+  assert.equal(
+    (
+      await member.post("/api/companies", {
+        headers,
+        data: { name: "Not installation admin" },
+      })
+    ).status(),
+    403,
+  );
+  assert.equal(
+    (
+      await member.get("/api/admin/audit?scope=installation", { headers })
+    ).status(),
+    403,
+  );
+  const diagnosticMarker = randomUUID();
+  for (const scope of [first, company.id, null]) {
+    await db.query(
+      "INSERT INTO public.forgia_diagnostic(source,event,organization_id,details_encrypted) VALUES ('server',$1,$2,$3)",
+      [
+        diagnosticMarker,
+        scope,
+        encryptValue(
+          JSON.stringify({
+            schemaVersion: 2,
+            kind: "handled",
+            summary: `Scoped diagnostic ${scope || "global"}`,
+            category: "connection",
+            value: scope || "global",
+          }),
+          "diagnostic",
+          scope || "installation",
+        ),
+      ],
+    );
+  }
+  const organizationLogs = await json(
+    await member.get(`/api/admin/diagnostics?q=${diagnosticMarker}`, {
+      headers,
+    }),
+  );
+  assert.equal(organizationLogs.total, 1);
+  assert.equal(organizationLogs.items[0].details.value, company.id);
+  assert.equal(organizationLogs.items[0].normalized.kind, "handled");
+  const installationLogs = await json(
+    await admin.get(`/api/admin/diagnostics?q=${diagnosticMarker}`, {
+      headers,
+    }),
+  );
+  assert.equal(installationLogs.total, 3);
+  const filteredKind = await json(
+    await admin.get(
+      `/api/admin/diagnostics?q=${diagnosticMarker}&kind=unexpected`,
+      { headers },
+    ),
+  );
+  assert.equal(filteredKind.total, 0);
+  const filteredSource = await json(
+    await admin.get(
+      `/api/admin/diagnostics?q=${diagnosticMarker}&source=interview`,
+      { headers },
+    ),
+  );
+  assert.equal(filteredSource.total, 0);
+  assert.equal(
+    (await anonymous.get("/api/admin/diagnostics", { headers })).status(),
+    401,
+  );
+  assert.equal(
+    (await stale.get("/api/admin/diagnostics", { headers })).status(),
+    403,
+  );
+  const project = await json(
+    await member.post("/api/projects", {
+      headers,
+      data: {
+        clientId: client.id,
+        name: "Organization project",
+        description: "",
+      },
+    }),
+    201,
+  );
+  assert.equal(
+    (
+      await member.get(`/api/projects/${project.id}`, {
+        headers: { "x-forgia-company": first },
+      })
+    ).status(),
+    404,
+  );
+  const resolve = `/api/navigation/resolve?kind=project&id=${project.id}`;
+  assert.equal(
+    (
+      await json(
+        await member.get(resolve, { headers: { "x-forgia-company": first } }),
+      )
+    ).companyId,
+    company.id,
+  );
+  const lock = await db.connect();
+  try {
+    await lock.query("BEGIN");
+    await lock.query("SELECT pg_advisory_xact_lock(50481501)");
+    const pending = member.post("/api/clients", {
+      headers,
+      data: {
+        name: "Must not be created after company revocation",
+        description: "",
+      },
+    });
+    let waiting = false;
+    for (let attempt = 0; attempt < 100; attempt++) {
+      if (
+        (
+          await db.query(
+            "SELECT 1 FROM pg_locks WHERE locktype='advisory' AND objid=50481501 AND NOT granted",
+          )
+        ).rowCount
+      ) {
+        waiting = true;
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.ok(waiting);
+    await lock.query(
+      "UPDATE public.forgia_organization_member SET is_admin=false WHERE organization_id=$1 AND person_id=$2",
+      [company.id, memberId],
+    );
+    await lock.query("COMMIT");
+    assert.equal((await pending).status(), 403);
+  } finally {
+    await lock.query("ROLLBACK");
+    lock.release();
+  }
+  // The creator remains administrator of the explicitly created project only.
+  assert.equal(
+    (await member.get(`/api/projects/${project.id}`, { headers })).status(),
+    200,
+  );
+  assert.equal(
+    (await member.get("/api/admin/overview", { headers })).status(),
+    403,
+  );
+  await db.query(
+    "DELETE FROM public.forgia_organization_member WHERE organization_id=$1 AND person_id=$2",
+    [company.id, memberId],
+  );
+  assert.equal(
+    (await member.get(`/api/projects/${project.id}`, { headers })).status(),
+    403,
+  );
+  const names = (await readdir("server/database/migrations")).filter((name) =>
+    name.endsWith(".sql"),
+  );
+  configureOrganizationMigrations(
+    await Promise.all(
+      names.map(async (name) => ({
+        name,
+        sql: await readFile(`server/database/migrations/${name}`, "utf8"),
+      })),
+    ),
+  );
+  await verifyOrganizationSchemas();
+  await verifyOrganizationSchemas();
+  assert.equal(
+    (await admin.get(`/api/clients/${client.id}`, { headers })).status(),
+    200,
+  );
+  const schema = (
+    await db.query(
+      "SELECT schema_name FROM public.forgia_organization WHERE id=$1",
+      [company.id],
+    )
+  ).rows[0].schema_name;
+  assert.equal(
+    (
+      await db.query(
+        `SELECT 1 FROM "${schema}".forgia_migration WHERE name='029_fixed_roles.sql'`,
+      )
+    ).rowCount,
+    1,
+  );
+}

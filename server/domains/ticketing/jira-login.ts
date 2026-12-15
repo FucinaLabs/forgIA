@@ -94,8 +94,9 @@ export async function finishJiraLogin(
       throw new Error("changed");
     if (!code) throw new Error("denied");
     step = "exchange-token";
+    const jiraConfig = jiraConfiguration();
     const token = await jiraExchangeToken({
-      ...jiraConfiguration(),
+      ...jiraConfig,
       grant: "authorization_code",
       code,
     });
@@ -162,7 +163,10 @@ export async function finishJiraLogin(
           { field: "oauthCode/tokens", reason: "sensitive-credential" },
         ],
       },
-      extraSecrets: code ? [code] : [],
+      extraSecrets: [
+        ...(code ? [code] : []),
+        process.env.FORGIA_JIRA_CLIENT_SECRET || "",
+      ],
       error,
     });
     await database.query(

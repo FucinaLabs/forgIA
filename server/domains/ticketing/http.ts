@@ -200,7 +200,6 @@ export async function ticketingRequest<T>(
       input: {
         fields: {
           provider,
-          ...(Object.keys(query).length ? {} : {}),
         },
         omitted: [
           { field: "credentials/headers", reason: "sensitive-credential" },

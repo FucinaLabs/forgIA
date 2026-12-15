@@ -1,0 +1,16 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "rules": {
+    "cycles": "error"
+  },
+  "entry": ["scripts/*.{mjs,ts}", "tests/fixtures/git-fixture.mjs"],
+  "project": [
+    "app/**/*.{ts,vue,css}",
+    "server/**/*.ts",
+    "shared/**/*.ts",
+    "scripts/**/*.{ts,mjs}",
+    "tests/**/*.{ts,mjs}"
+  ],
+  "ignoreDependencies": ["@iconify-json/lucide", "vue-tsc"],
+  "ignoreBinaries": ["openssl"]
+}

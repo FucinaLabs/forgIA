@@ -1,0 +1,594 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import {
+  gitFailureReason,
+  gitFailureMessages,
+} from "../../../server/domains/repositories/diagnostics";
+import type pg from "pg";
+import type { APIRequestContext, APIResponse } from "@playwright/test";
+import type {
+  RepositoryInput,
+  RepositoryRecord,
+} from "../../../shared/schemas/repositories";
+export async function verifyRepositories(
+  db: pg.Pool,
+  admin: APIRequestContext,
+  member: APIRequestContext,
+  anonymous: APIRequestContext,
+  stale: APIRequestContext,
+  memberId: string,
+) {
+  for (const [diagnostic, expected] of [
+    [
+      "fatal: Authentication failed for https://secret@example.test",
+      "authentication",
+    ],
+    ["fatal: unable to access: Could not resolve host: example.test", "dns"],
+    ["SSL certificate problem: secret", "tls"],
+    ["The requested URL returned error: 403", "access"],
+    ["fatal: repository secret not found", "access"],
+    ["Failed to connect to example.test", "connection"],
+    ["unexpected remote text with secret", "unknown"],
+  ] as const) {
+    assert.equal(gitFailureReason(diagnostic), expected);
+    assert.ok(!gitFailureMessages[expected].includes("secret"));
+  }
+  async function json(response: APIResponse, status = 200) {
+    assert.equal(response.status(), status, await response.text());
+    return response.json();
+  }
+  const client = await json(
+    await admin.post("/api/clients", {
+      data: { name: "Git fixtures", description: "" },
+    }),
+    201,
+  );
+  const project = await json(
+    await admin.post("/api/projects", {
+      data: { clientId: client.id, name: "Git fixtures", description: "" },
+    }),
+    201,
+  );
+  const id = project.id,
+    base = `/api/projects/${id}/repositories`;
+  const input: RepositoryInput = {
+    name: "Public fixture",
+    url: "https://git-fixture:9443/public.git",
+    visibility: "public",
+    username: "oauth2",
+    token: "",
+    credentialMode: "temporary",
+    referenceBranch: "",
+  };
+  const interview = `/api/projects/${id}/interviews/preview`;
+  const interviewInput = {
+    topic: "Fixture interview",
+    mode: "new",
+    history: [],
+    provider: "openai",
+    model: "fixture-not-a-model",
+    apiKey: "fixture-only-key",
+  };
+  for (const [actor, status] of [
+    [anonymous, 401],
+    [stale, 403],
+    [member, 403],
+  ] as const)
+    assert.equal(
+      (await actor.post(interview, { data: interviewInput })).status(),
+      status,
+    );
+  assert.equal(
+    (await admin.post(interview, { data: interviewInput })).status(),
+    422,
+  );
+  const list = async () =>
+    (await json(await admin.get(base))).items as RepositoryRecord[];
+  for (const [actor, status] of [
+    [anonymous, 401],
+    [stale, 403],
+    [member, 404],
+  ] as const) {
+    assert.equal((await actor.get(base)).status(), status);
+    assert.equal((await actor.post(base, { data: input })).status(), status);
+  }
+  const detail = await json(await admin.get(`/api/projects/${id}`));
+  await json(
+    await admin.post(`/api/projects/${id}/people/add`, {
+      data: { revision: detail.revision, personId: memberId },
+    }),
+  );
+  assert.equal((await member.get(base)).status(), 200);
+  assert.equal((await member.post(base, { data: input })).status(), 403);
+  async function delegation(enabled: boolean) {
+    const project = await json(await admin.get(`/api/projects/${id}`));
+    await json(
+      await admin.post(`/api/projects/${id}/admin`, {
+        data: {
+          revision: project.accessRevision,
+          personId: memberId,
+          isProjectAdmin: enabled,
+        },
+      }),
+    );
+  }
+  await delegation(true);
+  assert.equal(
+    (await member.post(base + "/probe", { data: input })).status(),
+    200,
+  );
+  const pending = member.post(base + "/probe", {
+    data: { ...input, url: "https://git-fixture:9443/slow.git" },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  await delegation(false);
+  assert.equal(
+    (await pending).status(),
+    403,
+    "Revocation is checked again after the remote operation",
+  );
+  for (const url of [
+    "http://git-fixture/public.git",
+    "file:///tmp/repo",
+    "ssh://git-fixture/repo.git",
+    "-invalid",
+    "https://git-fixture/repo.git?token=secret",
+  ])
+    assert.equal(
+      (await admin.post(base, { data: { ...input, url } })).status(),
+      400,
+    );
+  const probe = await json(await admin.post(base + "/probe", { data: input }));
+  assert.deepEqual(probe.branches, ["develop", "main"]);
+  assert.equal(probe.defaultBranch, "main");
+  const copy = async (repoId: string) =>
+    (
+      await db.query(
+        "SELECT content FROM public.forgia_repository_snapshot WHERE repository_id=$1",
+        [repoId],
+      )
+    ).rows[0]?.content as Buffer | undefined;
+  const failedInput = {
+    ...input,
+    url: "https://git-fixture:9443/clone-fails.git",
+  };
+  assert.equal(
+    (await admin.post(base + "/probe", { data: failedInput })).status(),
+    200,
+  );
+  const failedConnection = await admin.post(base, { data: failedInput });
+  assert.equal(failedConnection.status(), 422);
+  assert.ok(!(await failedConnection.text()).includes("fixture-remote-secret"));
+  assert.deepEqual(await list(), [], "A failed clone cannot publish a link");
+  const rejectedIdentity = await db.query(
+    "SELECT count(*)::int AS count FROM public.forgia_repository_key",
+  );
+  assert.equal(rejectedIdentity.rows[0].count, 0);
+  await delegation(true);
+  const revokedConnection = member.post(base, {
+    data: { ...input, url: "https://git-fixture:9443/slow.git" },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  await delegation(false);
+  assert.equal((await revokedConnection).status(), 403);
+  assert.deepEqual(await list(), [], "Revocation prevents publishing the copy");
+  const publicRepo = await json(await admin.post(base, { data: input }));
+  const connected = (await list())[0]!;
+  assert.equal(connected.referenceBranch, "main");
+  assert.match(connected.headOid!, /^[a-f0-9]{40,64}$/);
+  assert.ok(connected.syncedAt);
+  const preview = await json(
+    await admin.post(interview, { data: interviewInput }),
+  );
+  assert.equal(preview.reply.kind, "question");
+  assert.deepEqual(preview.consulted, [
+    { repositoryId: publicRepo.id, commit: connected.headOid },
+  ]);
+  assert.ok(!JSON.stringify(preview).includes(interviewInput.apiKey));
+  const previewError = await admin.post(interview, {
+    data: { ...interviewInput, topic: "__runtime_error__" },
+  });
+  assert.equal(previewError.status(), 502);
+  assert.ok(!(await previewError.text()).includes("fixture-key-must-not-leak"));
+  const pendingPreview = admin.post(interview, {
+    data: { ...interviewInput, topic: "__runtime_slow__" },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  const changing = await json(await admin.get(`/api/projects/${id}`));
+  await json(
+    await admin.patch(`/api/projects/${id}`, {
+      data: {
+        revision: changing.revision,
+        name: "Git fixtures revised",
+        description: "",
+      },
+    }),
+  );
+  assert.equal(
+    (await pendingPreview).status(),
+    409,
+    "A changed project invalidates the remote result",
+  );
+  const firstCopy = (await copy(publicRepo.id))!;
+  assert.ok(firstCopy.includes(Buffer.from("Fixture only")));
+  assert.equal(
+    (
+      await admin.post(base, { data: { ...input, url: input.url + "/" } })
+    ).status(),
+    409,
+  );
+  async function sync(
+    repoId: string,
+    supplied = "",
+    actor = admin,
+    status = 200,
+  ) {
+    const current = (await list()).find((r) => r.id === repoId)!;
+    return json(
+      await actor.post(`${base}/${repoId}/sync`, {
+        data: { revision: current.revision, token: supplied },
+      }),
+      status,
+    );
+  }
+  await sync(publicRepo.id, "", member, 403);
+  const firstSync = await sync(publicRepo.id);
+  assert.equal(firstSync.updated, false);
+  assert.match(firstSync.headOid, /^[a-f0-9]{40,64}$/);
+  assert.equal(firstSync.headOid, connected.headOid);
+  assert.deepEqual(await copy(publicRepo.id), firstCopy);
+  assert.equal((await sync(publicRepo.id)).updated, false);
+  execFileSync(
+    "docker",
+    [
+      "compose",
+      "--project-directory",
+      ".",
+      "-p",
+      "forgia-identity-test",
+      "-f",
+      "tests/compose/integration.yaml",
+      "exec",
+      "-T",
+      "git-fixture",
+      "git",
+      "--git-dir=/tmp/git-fixtures/public.git",
+      "fetch",
+      "/tmp/git-work",
+      "main:main",
+    ],
+    { stdio: "ignore" },
+  );
+  const nextSync = await sync(publicRepo.id);
+  assert.equal(nextSync.updated, true);
+  assert.notEqual(nextSync.headOid, firstSync.headOid);
+  assert.ok(
+    (await copy(publicRepo.id))!.includes(
+      Buffer.from("Updated fixture content"),
+    ),
+  );
+  assert.ok(
+    !(await copy(publicRepo.id))!.includes(Buffer.from("git-fixture:9443")),
+  );
+  let publicRow = (await list()).find((r) => r.id === publicRepo.id)!;
+  await json(
+    await admin.put(`${base}/${publicRepo.id}`, {
+      data: {
+        ...input,
+        referenceBranch: "develop",
+        revision: publicRow.revision,
+      },
+    }),
+  );
+  assert.ok((await copy(publicRepo.id))!.includes(Buffer.from("Fixture only")));
+  assert.ok(
+    !(await copy(publicRepo.id))!.includes(
+      Buffer.from("Updated fixture content"),
+    ),
+  );
+  publicRow = (await list()).find((r) => r.id === publicRepo.id)!;
+  await json(
+    await admin.put(`${base}/${publicRepo.id}`, {
+      data: { ...input, referenceBranch: "main", revision: publicRow.revision },
+    }),
+  );
+  assert.ok(
+    (await copy(publicRepo.id))!.includes(
+      Buffer.from("Updated fixture content"),
+    ),
+  );
+  const token = "fixture-git-token";
+  const privateInput: RepositoryInput = {
+    ...input,
+    name: "Private fixture",
+    url: "https://git-fixture:9443/private.git",
+    visibility: "private",
+    token,
+  };
+  const privateRepo = await json(
+    await admin.post(base, { data: privateInput }),
+  );
+  let row = (await list()).find((r) => r.id === privateRepo.id)!;
+  assert.equal(row.hasCredential, false);
+  await sync(row.id, "", admin, 422);
+  assert.ok(row.syncedAt);
+  assert.ok(await copy(row.id));
+  assert.equal((await sync(row.id, token)).updated, false);
+  const successfulCopy = (await copy(row.id))!;
+  await sync(row.id, "invalid-fixture-token", admin, 422);
+  assert.deepEqual(await copy(row.id), successfulCopy);
+  row = (await list()).find((r) => r.id === privateRepo.id)!;
+  let stored = (
+    await db.query(
+      "SELECT url_encrypted,token_encrypted FROM public.forgia_repository WHERE id=$1",
+      [row.id],
+    )
+  ).rows[0];
+  assert.equal(stored.token_encrypted, null);
+  assert.ok(!stored.url_encrypted.includes(Buffer.from("private.git")));
+  assert.equal(
+    (
+      await admin.post(`${base}/${row.id}/probe`, {
+        data: { ...privateInput, token: "", revision: row.revision },
+      })
+    ).status(),
+    422,
+  );
+  const bad = await admin.post(`${base}/${row.id}/probe`, {
+    data: {
+      ...privateInput,
+      token: "invalid-fixture-token",
+      revision: row.revision,
+    },
+  });
+  assert.equal(bad.status(), 422);
+  const badText = await bad.text();
+  assert.ok(!badText.includes("invalid-fixture-token"));
+  assert.ok(badText.includes("Il server Git ha rifiutato l’autenticazione"));
+  await json(
+    await admin.put(`${base}/${row.id}`, {
+      data: {
+        ...privateInput,
+        credentialMode: "saved",
+        revision: row.revision,
+      },
+    }),
+  );
+  row = (await list()).find((r) => r.id === privateRepo.id)!;
+  assert.equal(row.hasCredential, true);
+  assert.equal((await sync(row.id)).updated, false);
+  row = (await list()).find((r) => r.id === privateRepo.id)!;
+  stored = (
+    await db.query(
+      "SELECT token_encrypted FROM public.forgia_repository WHERE id=$1",
+      [row.id],
+    )
+  ).rows[0];
+  assert.ok(!stored.token_encrypted.includes(Buffer.from(token)));
+  await json(
+    await admin.post(`${base}/${row.id}/probe`, {
+      data: {
+        ...privateInput,
+        credentialMode: "saved",
+        token: "",
+        revision: row.revision,
+      },
+    }),
+  );
+  await json(
+    await admin.put(`${base}/${row.id}`, {
+      data: {
+        ...privateInput,
+        url: `https://oauth2:${token}@git-fixture:9443/private.git`,
+        token: "",
+        credentialMode: "saved",
+        revision: row.revision,
+      },
+    }),
+  );
+  row = (await list()).find((r) => r.id === privateRepo.id)!;
+  assert.equal(row.url, privateInput.url);
+  assert.ok(!JSON.stringify(row).includes(token));
+  const failed = await admin.put(`${base}/${row.id}`, {
+    data: {
+      ...privateInput,
+      url: "https://git-fixture:9443/missing.git",
+      credentialMode: "saved",
+      revision: row.revision,
+    },
+  });
+  assert.equal(failed.status(), 422);
+  assert.equal(
+    (await list()).find((r) => r.id === row.id)!.url,
+    privateInput.url,
+  );
+  const previous = (await list()).find((r) => r.id === row.id)!;
+  const previousCopy = (await copy(row.id))!;
+  assert.equal(
+    (
+      await admin.put(`${base}/${row.id}`, {
+        data: { ...failedInput, revision: row.revision },
+      })
+    ).status(),
+    422,
+  );
+  assert.deepEqual(
+    (await list()).find((r) => r.id === row.id),
+    previous,
+  );
+  assert.deepEqual(await copy(row.id), previousCopy);
+  await db.query(
+    "INSERT INTO public.forgia_repository_activity VALUES($1,'00000000-0000-4000-8000-000000000999',now()+interval '1 minute')",
+    [row.id],
+  );
+  assert.equal(
+    (
+      await admin.delete(`${base}/${row.id}`, {
+        data: { revision: row.revision },
+      })
+    ).status(),
+    409,
+  );
+  assert.equal(
+    (
+      await admin.put(`${base}/${row.id}`, {
+        data: { ...privateInput, revision: row.revision },
+      })
+    ).status(),
+    409,
+  );
+  await sync(row.id, "", admin, 409);
+  await db.query(
+    "DELETE FROM public.forgia_repository_activity WHERE repository_id=$1",
+    [row.id],
+  );
+  await json(
+    await admin.put(`${base}/${row.id}`, {
+      data: {
+        ...privateInput,
+        url: "https://git-fixture:9443/migrated.git",
+        credentialMode: "saved",
+        referenceBranch: "develop",
+        revision: row.revision,
+      },
+    }),
+  );
+  row = (await list()).find((r) => r.id === privateRepo.id)!;
+  assert.ok(row.syncedAt);
+  assert.match(row.headOid!, /^[a-f0-9]{40,64}$/);
+  assert.ok((await copy(row.id))!.includes(Buffer.from("Fixture only")));
+  assert.equal(row.referenceBranch, "develop");
+  assert.equal(row.id, privateRepo.id);
+  await json(
+    await admin.delete(`${base}/${row.id}/credential`, {
+      data: { revision: row.revision },
+    }),
+  );
+  assert.equal(
+    (await list()).find((r) => r.id === row.id)!.hasCredential,
+    false,
+  );
+  await json(
+    await admin.post(base, {
+      data: {
+        ...input,
+        name: "Empty fixture",
+        url: "https://git-fixture:9443/empty.git",
+      },
+    }),
+    422,
+  );
+  assert.ok(!(await list()).some((r) => r.name === "Empty fixture"));
+  const company = await json(
+    await admin.post("/api/companies", {
+      data: { name: "Git isolated company" },
+    }),
+    201,
+  );
+  const headers = { "x-forgia-company": company.id };
+  assert.equal(
+    (
+      await admin.post(`${base}/${publicRepo.id}/sync`, {
+        headers,
+        data: { revision: 0 },
+      })
+    ).status(),
+    404,
+  );
+  assert.equal((await admin.get(base, { headers })).status(), 404);
+  const otherClient = await json(
+    await admin.post("/api/clients", {
+      headers,
+      data: { name: "Git isolated client", description: "" },
+    }),
+    201,
+  );
+  const otherProject = await json(
+    await admin.post("/api/projects", {
+      headers,
+      data: {
+        clientId: otherClient.id,
+        name: "Git isolated project",
+        description: "",
+      },
+    }),
+    201,
+  );
+  assert.equal(
+    (
+      await admin.post(`/api/projects/${otherProject.id}/repositories`, {
+        headers,
+        data: input,
+      })
+    ).status(),
+    409,
+    "Uniqueness is enforced across companies",
+  );
+  const ssr = await admin.get(`/progetti/${id}`);
+  assert.ok(!(await ssr.text()).includes(token));
+  const events = (
+    await db.query(
+      "SELECT details FROM public.forgia_audit WHERE action LIKE 'project.repository.%'",
+    )
+  ).rows;
+  assert.ok(events.length >= 5);
+  assert.ok(!JSON.stringify(events).includes(token));
+  assert.ok(!JSON.stringify(events).includes("git-fixture"));
+  // Purging a project removes only its internal registrations; the remote remains usable.
+  const current = await json(await admin.get(`/api/projects/${id}`));
+  await json(
+    await admin.post(`/api/projects/${id}/delete`, {
+      data: { revision: current.revision },
+    }),
+  );
+  const trash = await json(await admin.get(`/api/projects/${id}`));
+  await json(
+    await admin.post(`/api/projects/${id}/purge`, {
+      data: { revision: trash.revision },
+    }),
+  );
+  assert.equal(
+    (
+      await db.query("SELECT 1 FROM public.forgia_repository_key WHERE id=$1", [
+        publicRepo.id,
+      ])
+    ).rowCount,
+    0,
+  );
+  assert.equal(
+    (
+      await db.query(
+        "SELECT 1 FROM public.forgia_repository_snapshot WHERE repository_id=$1",
+        [publicRepo.id],
+      )
+    ).rowCount,
+    0,
+  );
+  const again = await admin.post(
+    `/api/projects/${otherProject.id}/repositories`,
+    { headers, data: input },
+  );
+  assert.equal(
+    again.status(),
+    200,
+    "Remote was not deleted and global registration was released",
+  );
+  const otherCurrent = await json(
+    await admin.get(`/api/projects/${otherProject.id}`, { headers }),
+  );
+  await json(
+    await admin.post(`/api/projects/${otherProject.id}/delete`, {
+      headers,
+      data: { revision: otherCurrent.revision },
+    }),
+  );
+  const otherTrash = await json(
+    await admin.get(`/api/projects/${otherProject.id}`, { headers }),
+  );
+  await json(
+    await admin.post(`/api/projects/${otherProject.id}/purge`, {
+      headers,
+      data: { revision: otherTrash.revision },
+    }),
+  );
+}

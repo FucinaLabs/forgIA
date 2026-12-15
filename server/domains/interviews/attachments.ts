@@ -73,16 +73,40 @@ export function extractLinkText(
   };
 }
 
+function isBlockedLinkHost(rawUrl: string): boolean {
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    return (
+      host === "localhost" ||
+      host.endsWith(".localhost") ||
+      host === "0.0.0.0" ||
+      host === "::1" ||
+      host.startsWith("127.") ||
+      host.startsWith("169.254.") ||
+      host.startsWith("fe80:") ||
+      host === "metadata.google.internal" ||
+      host === "pi-coordinator" ||
+      host === "ai-worker" ||
+      host === "database"
+    );
+  } catch {
+    return true;
+  }
+}
+
 async function fetchLinkContext(
   url: string,
   interviewId: string,
 ): Promise<string> {
   const started = Date.now();
+  if (isBlockedLinkHost(url)) {
+    return "Contenuto non leggibile pubblicamente (host locale o interno non consentito).";
+  }
   try {
     const response = await fetch(url, {
       method: "GET",
       credentials: "omit",
-      redirect: "follow",
+      redirect: "error",
       headers: {
         Accept: "text/markdown, text/plain, application/json, text/html;q=0.9",
         "User-Agent": "ForgIA/1.0",

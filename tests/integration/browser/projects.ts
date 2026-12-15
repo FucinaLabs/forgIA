@@ -1,0 +1,242 @@
+import type { BrowserDiagnostics } from "../../support/browser-diagnostics";
+import { verifyInterviewsBrowser } from "./interviews";
+import { verifyRepositoriesBrowser } from "./repositories";
+import { verifyTicketingBrowser } from "./ticketing";
+import assert from "node:assert/strict";
+import { expect, type Page } from "@playwright/test";
+import { setColorMode } from "../../support/color-mode";
+export async function verifyProjectsBrowser(
+  admin: Page,
+  member: Page,
+  base: string,
+  diagnostics: BrowserDiagnostics,
+) {
+  const api = admin.context().request;
+  const headers = { Origin: base };
+  const user = (
+    await (await member.context().request.get(base + "/api/identity")).json()
+  ).user;
+  const client = await (
+    await api.post(base + "/api/clients", {
+      headers,
+      data: { name: "Project roles browser", description: "" },
+    })
+  ).json();
+  await admin.goto(base + `/clienti/${client.id}#progetti`);
+  await expect(
+    admin.getByRole("table", { name: "Elenco progetti" }),
+  ).toBeVisible();
+  await expect(
+    admin.getByRole("button", { name: "Cambia progetto", exact: true }),
+  ).toHaveCount(0);
+  const project = await (
+    await api.post(base + "/api/projects", {
+      headers,
+      data: {
+        clientId: client.id,
+        name: "Project roles browser",
+        description: "",
+      },
+    })
+  ).json();
+  await admin.reload();
+  await expect(
+    admin.getByRole("button", { name: "Cambia progetto", exact: true }),
+  ).toHaveCount(0);
+  // Return follows the list used to open the project, including refresh and new tabs.
+  await admin.goto(base + "/progetti");
+  await admin
+    .getByRole("table", { name: "Elenco progetti", exact: true })
+    .getByRole("link", { name: "Project roles browser", exact: true })
+    .and(admin.locator('a[href^="/progetti/"]'))
+    .click();
+  await expect(
+    admin.getByRole("button", { name: "Cambia progetto", exact: true }),
+  ).toBeVisible();
+  await expect(
+    admin.getByRole("link", { name: "Torna ai progetti", exact: true }),
+  ).toHaveAttribute("href", "/progetti");
+  await admin
+    .getByRole("navigation", { name: "Navigazione principale", exact: true })
+    .getByRole("link", { name: "Repository", exact: true })
+    .click();
+  await admin.reload();
+  await admin
+    .getByRole("link", { name: "Torna ai progetti", exact: true })
+    .click();
+  await expect(admin).toHaveURL(base + "/progetti");
+  await setColorMode(admin, "dark");
+  await admin.setViewportSize({ width: 390, height: 900 });
+  await admin.goto(base + `/clienti/${client.id}#progetti`);
+  await admin
+    .getByRole("table", { name: "Elenco progetti", exact: true })
+    .getByRole("link", { name: "Project roles browser", exact: true })
+    .and(admin.locator('a[href^="/progetti/"]'))
+    .click();
+  await expect(admin).toHaveURL(base + `/progetti/${project.id}?from=client`);
+  await admin
+    .getByRole("navigation", { name: "Navigazione principale", exact: true })
+    .getByRole("link", { name: "Repository", exact: true })
+    .click();
+  await admin.reload();
+  await expect(
+    admin.getByRole("link", { name: "Torna al cliente", exact: true }),
+  ).toHaveAttribute("href", `/clienti/${client.id}#progetti`);
+  const tab = await admin.context().newPage();
+  await tab.goto(admin.url());
+  await expect(
+    tab.getByRole("link", { name: "Torna al cliente", exact: true }),
+  ).toHaveAttribute("href", `/clienti/${client.id}#progetti`);
+  await tab.goto(base + `/progetti/${project.id}`);
+  await expect(
+    tab.getByRole("link", { name: "Torna ai progetti", exact: true }),
+  ).toHaveAttribute("href", "/progetti");
+  await tab.close();
+  await admin
+    .getByRole("link", { name: "Torna al cliente", exact: true })
+    .click();
+  await expect(admin).toHaveURL(base + `/clienti/${client.id}#progetti`);
+  await admin.goBack();
+  await expect(
+    admin.getByRole("link", { name: "Torna al cliente", exact: true }),
+  ).toBeVisible();
+  assert.ok(
+    await admin.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
+  await admin.screenshot({
+    path: ".data/test-artifacts/project-return-client-dark.png",
+    fullPage: true,
+  });
+  await admin.setViewportSize({ width: 1440, height: 1050 });
+  await setColorMode(admin, "light");
+  await admin.goto(base + "/progetti");
+  const projectTable = admin.getByRole("table", { name: "Elenco progetti" });
+  await projectTable
+    .getByRole("link", { name: "Project roles browser", exact: true })
+    .and(admin.locator('a[href^="/progetti/"]'))
+    .waitFor();
+  const widths = async () =>
+    projectTable
+      .getByRole("columnheader")
+      .evaluateAll((headers) =>
+        headers.map((header) => header.getBoundingClientRect().width),
+      );
+  const activeWidths = await widths();
+  for (const state of ["Archiviati", "Cestino", "Attivi"]) {
+    await admin
+      .getByRole("tab", { name: new RegExp(`^${state}\\s+\\d+$`) })
+      .click();
+    const actualWidths = await widths();
+    assert.equal(actualWidths.length, activeWidths.length);
+    actualWidths.forEach((width, index) =>
+      assert.ok(Math.abs(width - activeWidths[index]!) < 1),
+    );
+  }
+  const detail = await (
+    await api.get(base + `/api/projects/${project.id}`)
+  ).json();
+  assert.equal(
+    (
+      await api.post(base + `/api/projects/${project.id}/people/add`, {
+        headers,
+        data: { revision: detail.revision, personId: user.id },
+      })
+    ).status(),
+    200,
+  );
+  await admin.goto(base + `/progetti/${project.id}#partecipanti`);
+  const row = admin.getByRole("row").filter({ hasText: user.email });
+  await row.getByText("Partecipante", { exact: true }).waitFor();
+  assert.equal(
+    await admin
+      .getByRole("columnheader", { name: "Accesso", exact: true })
+      .count(),
+    0,
+  );
+  assert.equal(
+    await admin
+      .getByRole("heading", { name: "Permessi del progetto", exact: true })
+      .count(),
+    0,
+  );
+  await member.goto(base + `/progetti/${project.id}`);
+  await member
+    .getByRole("heading", { name: "Panoramica", exact: true, level: 1 })
+    .waitFor();
+  assert.equal(
+    await member
+      .getByRole("button", { name: "Modifica dati", exact: true })
+      .count(),
+    0,
+  );
+  await row
+    .getByRole("button", {
+      name: `Nomina amministratore ${user.name}`,
+      exact: true,
+    })
+    .click();
+  const modal = admin.getByRole("dialog", {
+    name: "Nomina amministratore del progetto",
+    exact: true,
+  });
+  await modal
+    .getByRole("button", {
+      name: "Nomina amministratore del progetto",
+      exact: true,
+    })
+    .click();
+  await modal.waitFor({ state: "hidden" });
+  await row.getByText("Amministratore del progetto", { exact: true }).waitFor();
+  await member.reload();
+  assert.ok(
+    (
+      await (
+        await member.context().request.get(base + `/api/projects/${project.id}`)
+      ).json()
+    ).capabilities.includes("project.update"),
+  );
+  await admin.goto(base + `/progetti/${project.id}`);
+  await verifyRepositoriesBrowser(admin, base, project.id);
+  await admin.goto(base + `/progetti/${project.id}#knowledge`);
+  await expect(
+    admin.getByRole("heading", { name: "Knowledge", exact: true, level: 1 }),
+  ).toBeVisible();
+  await admin
+    .getByRole("button", { name: "Aggiungi documento", exact: true })
+    .click();
+  const knowledgeDialog = admin.getByRole("dialog", {
+    name: "Nuovo documento",
+    exact: true,
+  });
+  await expect(knowledgeDialog).toBeVisible();
+  await knowledgeDialog.getByLabel("Categoria", { exact: true }).click();
+  await expect(
+    admin.getByRole("option", { name: "Architettura", exact: true }),
+  ).toBeVisible();
+  await admin.keyboard.press("Escape");
+  await knowledgeDialog
+    .getByRole("button", { name: "Annulla", exact: true })
+    .click();
+  await knowledgeDialog.waitFor({ state: "hidden" });
+  await verifyTicketingBrowser(admin, base, project.id, diagnostics);
+  const state = await (
+    await api.get(base + `/api/admin/people/${user.id}/roles`)
+  ).json();
+  assert.equal(
+    (
+      await api.put(base + `/api/admin/people/${user.id}/roles`, {
+        headers,
+        data: {
+          ...state.assignments,
+          projectAdminIds: [],
+          projectParticipantIds: [],
+        },
+      })
+    ).status(),
+    200,
+  );
+  await admin.goto(base + "/utenti");
+  await verifyInterviewsBrowser(admin, base);
+}

@@ -1,0 +1,4 @@
+# Grandfathered tests that read internal app/server/shared source files directly.
+# This list can only shrink: fix a file and remove its line; never add new entries.
+tests/unit/ai-errors.test.mjs
+tests/unit/query-isolation.test.mjs

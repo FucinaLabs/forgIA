@@ -1,0 +1,135 @@
+[
+  {
+    "method": "GET",
+    "path": "/api/health",
+    "expected": { "anonymous": 200, "stale": 200, "member": 200, "admin": 200 }
+  },
+  {
+    "method": "GET",
+    "path": "/api/identity",
+    "expected": { "anonymous": 200, "stale": 200, "member": 200, "admin": 200 }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/overview",
+    "expected": { "anonymous": 401, "stale": 403, "member": 403, "admin": 200 }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/audit?page=1&pageSize=10",
+    "expected": { "anonymous": 401, "stale": 403, "member": 403, "admin": 200 }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/diagnostics?page=1&pageSize=10",
+    "expected": { "anonymous": 401, "stale": 403, "member": 403, "admin": 200 }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/smtp",
+    "expected": { "anonymous": 401, "stale": 403, "member": 403, "admin": 200 }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/roles",
+    "expected": { "anonymous": 401, "stale": 403, "member": 403, "admin": 200 }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/access",
+    "expected": { "anonymous": 401, "stale": 403, "member": 403, "admin": 200 }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/access/capability-people?id=clients.view",
+    "expected": { "anonymous": 401, "stale": 403, "member": 403, "admin": 200 }
+  },
+  {
+    "method": "GET",
+    "path": "/api/invitations/settings",
+    "expected": { "anonymous": 401, "stale": 403, "member": 403, "admin": 200 }
+  },
+  {
+    "method": "GET",
+    "path": "/api/organizations",
+    "expected": { "anonymous": 401, "stale": 403, "member": 200, "admin": 200 }
+  },
+  {
+    "method": "GET",
+    "path": "/api/companies",
+    "expected": { "anonymous": 401, "stale": 403, "member": 200, "admin": 200 }
+  },
+  {
+    "method": "GET",
+    "path": "/api/organizations/00000000-0000-4000-8000-000000000001/members",
+    "expected": { "anonymous": 401, "stale": 403, "member": 403, "admin": 200 }
+  },
+  {
+    "method": "GET",
+    "path": "/api/companies/00000000-0000-4000-8000-000000000001/members",
+    "expected": { "anonymous": 401, "stale": 403, "member": 403, "admin": 200 }
+  },
+  {
+    "method": "GET",
+    "path": "/api/ai",
+    "expected": { "anonymous": 401, "stale": 403, "member": 200, "admin": 200 }
+  },
+  {
+    "method": "GET",
+    "path": "/api/favorites",
+    "expected": { "anonymous": 401, "stale": 403, "member": 200, "admin": 200 }
+  },
+  {
+    "method": "GET",
+    "path": "/api/clients",
+    "expected": { "anonymous": 401, "stale": 403, "member": 403, "admin": 200 }
+  },
+  {
+    "method": "GET",
+    "path": "/api/projects",
+    "expected": { "anonymous": 401, "stale": 403, "member": 403, "admin": 200 }
+  },
+  {
+    "method": "GET",
+    "path": "/api/projects/clients",
+    "expected": { "anonymous": 401, "stale": 403, "member": 403, "admin": 200 }
+  },
+  {
+    "method": "GET",
+    "path": "/api/ticketing/systems",
+    "expected": { "anonymous": 401, "stale": 403, "member": 403, "admin": 200 }
+  },
+  {
+    "method": "GET",
+    "path": "/api/navigation/resolve?kind=client&id=00000000-0000-4000-8000-000000000099",
+    "expected": { "anonymous": 401, "stale": 403, "member": 404, "admin": 404 }
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/admin/settings",
+    "data": { "name": "Unauthorized", "invitationTtlHours": 24 },
+    "expected": { "anonymous": 401, "stale": 403, "member": 403 }
+  },
+  {
+    "method": "POST",
+    "path": "/api/organizations",
+    "data": { "name": "Unauthorized organization" },
+    "expected": { "anonymous": 401, "stale": 403, "member": 403 }
+  },
+  {
+    "method": "POST",
+    "path": "/api/clients",
+    "data": { "name": "Unauthorized client", "description": "" },
+    "expected": { "anonymous": 401, "stale": 403, "member": 403 }
+  },
+  {
+    "method": "POST",
+    "path": "/api/projects",
+    "data": {
+      "clientId": "00000000-0000-4000-8000-000000000099",
+      "name": "Unauthorized project",
+      "description": ""
+    },
+    "expected": { "anonymous": 401, "stale": 403, "member": 403 }
+  }
+]

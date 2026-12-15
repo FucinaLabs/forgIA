@@ -69,7 +69,9 @@
   }
 
   .ds-sidebar
-    .forgia-action:not(.ds-link):not(:disabled):not([aria-disabled="true"]):hover {
+    .forgia-action:not(.ds-link):not(:disabled):not(
+      [aria-disabled="true"]
+    ):hover {
     box-shadow: none;
   }
 

@@ -545,13 +545,18 @@ export async function turnInterview(
     }, database);
   } catch (error) {
     // Release only this generation. Keep the question and submitted answer available for an explicit retry.
-    await database.query(
-      "UPDATE forgia_interview SET state=$3,execution_id=NULL,expires_at=NULL,checked_at=NULL,revision=revision+1,updated_at=now() WHERE id=$1 AND execution_id=$2 AND state='running'",
-      [id, execution, context.row.state],
-    );
+    await database
+      .query(
+        "UPDATE forgia_interview SET state=$3,execution_id=NULL,expires_at=NULL,checked_at=NULL,revision=revision+1,updated_at=now() WHERE id=$1 AND execution_id=$2 AND state='running'",
+        [id, execution, context.row.state],
+      )
+      .catch(() => undefined);
     throw error;
   } finally {
-    if (ai) await releaseAi(actor, context.row.provider, ai.lease);
+    if (ai)
+      await releaseAi(actor, context.row.provider, ai.lease).catch(
+        () => undefined,
+      );
   }
   return getInterview(actor, projectId, id);
 }

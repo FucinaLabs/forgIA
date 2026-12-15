@@ -213,8 +213,7 @@ function items(row: RepositoryRecord) {
         :data="data?.items || []"
         :aria-label="tx('Repository del progetto')"
         :columns="[
-          { accessorKey: 'name', header: tx('Nome') },
-          { accessorKey: 'url', header: tx('URL Git') },
+          { accessorKey: 'name', header: tx('Repository') },
           {
             accessorKey: 'referenceBranch',
             header: tx('Branch di riferimento'),
@@ -226,6 +225,16 @@ function items(row: RepositoryRecord) {
           { id: 'actions', header: tx('Azioni') },
         ]"
       >
+        <template #name-cell="{ row }">
+          <div class="min-w-0 ds-stack-micro">
+            <div class="ds-font-semibold break-words">
+              {{ row.original.name }}
+            </div>
+            <div class="ds-type-metadata ds-text-muted break-all">
+              {{ row.original.url }}
+            </div>
+          </div>
+        </template>
         <template #referenceBranch-cell="{ row }">{{
           row.original.referenceBranch || tx("Repository vuoto")
         }}</template>

@@ -111,6 +111,7 @@ const enumFields: Record<string, readonly string[]> = {
     "check",
     "answer",
     "turn",
+    "propose",
     "editAnswer",
     "model",
     "credential",

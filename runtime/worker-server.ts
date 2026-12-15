@@ -14,10 +14,32 @@ const token = (
 if (token.length < 32) throw new Error("runtime-token-required");
 const digest = (value: string) => createHash("sha256").update(value).digest();
 const expected = digest(`Bearer ${token}`);
-const timeout = Number(process.env.FORGIA_PI_TIMEOUT_MS || 110000);
-if (!Number.isInteger(timeout) || timeout < 1000 || timeout > 120000)
+const timeout = Number(process.env.FORGIA_PI_TIMEOUT_MS || 180000);
+const rawMaxToolCalls = process.env.FORGIA_AI_MAX_TOOL_CALLS?.trim();
+const maxToolCalls = Number(rawMaxToolCalls ? rawMaxToolCalls : 100);
+if (
+  !Number.isInteger(timeout) ||
+  timeout < 1000 ||
+  timeout > 600000 ||
+  !Number.isInteger(maxToolCalls) ||
+  maxToolCalls < 0 ||
+  maxToolCalls > 500
+)
   throw new Error("runtime-config-invalid");
+function parseJsonLine(rawLine: string): Record<string, unknown> | null {
+  if (!rawLine.trim()) return null;
+  try {
+    const parsed: unknown = JSON.parse(rawLine);
+    return parsed && typeof parsed === "object"
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 let busy = false;
+let stage: "starting" | "thinking" = "starting";
 let child: ChildProcess | undefined;
 async function handleRequest(
   request: http.IncomingMessage,
@@ -34,13 +56,14 @@ async function handleRequest(
   if (!timingSafeEqual(expected, digest(request.headers.authorization || "")))
     return send(401, { error: "unauthorized" });
   if (request.method === "GET" && request.url === "/health")
-    return send(200, { status: "ok", busy });
+    return send(200, { status: "ok", busy, ...(busy ? { stage } : {}) });
   if (request.method !== "POST" || request.url !== "/turn")
     return send(404, { error: "not-found" });
   if (busy) return send(429, { error: "runtime-busy" });
   if (!request.headers["content-type"]?.startsWith("application/json"))
     return send(415, { error: "json-required" });
   busy = true;
+  stage = "starting";
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const cancel = () => {
@@ -72,6 +95,15 @@ async function handleRequest(
           NODE_ENV: "production",
           HOME: "/tmp",
           PI_CODING_AGENT_DIR: "/tmp/pi",
+          PI_OFFLINE: process.env.PI_OFFLINE || "1",
+          FORGIA_PI_TIMEOUT_MS: String(timeout),
+          FORGIA_AI_MAX_TOOL_CALLS: String(maxToolCalls),
+          ...(process.env.FORGIA_REPOS_DIR
+            ? { FORGIA_REPOS_DIR: process.env.FORGIA_REPOS_DIR }
+            : {}),
+          ...(process.env.FORGIA_SESSIONS_DIR
+            ? { FORGIA_SESSIONS_DIR: process.env.FORGIA_SESSIONS_DIR }
+            : {}),
           ...(process.env.FORGIA_SKILLS_DIR
             ? { FORGIA_SKILLS_DIR: process.env.FORGIA_SKILLS_DIR }
             : {}),
@@ -82,15 +114,47 @@ async function handleRequest(
       },
     );
     child = processChild;
-    const chunks: Buffer[] = [];
-    let size = 0;
+    response.writeHead(200, {
+      "content-type": "application/x-ndjson",
+      "cache-control": "no-store",
+    });
+    const trace: unknown[] = [];
+    let finalPayload: Record<string, unknown> | undefined;
+    let nonStreamSize = 0;
     let exceeded = false;
+    let lineBuffer = "";
     processChild.stdout.on("data", (chunk: Buffer) => {
-      size += chunk.length;
-      if (size > 256 * 1024) {
-        exceeded = true;
-        processChild.kill("SIGKILL");
-      } else chunks.push(chunk);
+      lineBuffer += chunk.toString("utf8");
+      const parts = lineBuffer.split("\n");
+      lineBuffer = parts.pop() || "";
+      for (const rawLine of parts) {
+        const parsedLine = parseJsonLine(rawLine);
+        if (!parsedLine) continue;
+        if ("stream" in parsedLine) {
+          const streamObj = (parsedLine as { stream?: { stage?: string } })
+            .stream;
+          if (streamObj?.stage === "thinking") stage = "thinking";
+          if (!response.destroyed && response.writable)
+            response.write(rawLine + "\n");
+          continue;
+        }
+        nonStreamSize += Buffer.byteLength(rawLine, "utf8");
+        if (nonStreamSize > 512 * 1024) {
+          exceeded = true;
+          processChild.kill("SIGKILL");
+          return;
+        }
+        if ("trace" in parsedLine) {
+          if (trace.length < 128) trace.push(parsedLine.trace);
+          if (
+            rawLine.includes('"turn-start"') ||
+            rawLine.includes('"tool-start"')
+          )
+            stage = "thinking";
+        } else {
+          finalPayload = parsedLine;
+        }
+      }
     });
     processChild.stdin.on("error", () => {});
     const exit = new Promise<{
@@ -102,15 +166,17 @@ async function handleRequest(
     });
     processChild.stdin.end(JSON.stringify(parsed.data) + "\n");
     const { code, signal } = await exit;
-    const lines = Buffer.concat(chunks).toString("utf8").trim().split("\n");
-    const trace: unknown[] = [];
-    for (const line of lines) {
+    if (lineBuffer.trim()) {
       try {
-        const entry: unknown = JSON.parse(line);
-        if (entry && typeof entry === "object" && "trace" in entry)
-          trace.push(entry.trace);
+        const tail: unknown = JSON.parse(lineBuffer);
+        if (tail && typeof tail === "object" && !("stream" in tail)) {
+          if ("trace" in tail && trace.length < 128)
+            trace.push((tail as { trace: unknown }).trace);
+          else if (!("trace" in tail))
+            finalPayload = tail as Record<string, unknown>;
+        }
       } catch {
-        /* malformed worker output is not logged */
+        /* malformed trailing line */
       }
     }
     const diagnostics = {
@@ -127,16 +193,14 @@ async function handleRequest(
         : {}),
       ...(exceeded ? { outputExceeded: true } : {}),
     };
+    const endNdjson = (payload: unknown) => {
+      if (!response.destroyed) response.end(JSON.stringify(payload) + "\n");
+    };
     if (stopped || code !== 0 || exceeded) {
-      let workerErr: unknown;
-      if (!exceeded) {
-        try {
-          const lastLine = lines.at(-1);
-          if (lastLine) workerErr = JSON.parse(lastLine);
-        } catch {
-          // ignore non-JSON stdout
-        }
-      }
+      const workerErr =
+        !exceeded && finalPayload && "failure" in finalPayload
+          ? finalPayload.failure
+          : undefined;
       const failure = runtimeFailureSchema.safeParse(workerErr);
       const missingRepository = trace.some(
         (item) =>
@@ -159,21 +223,36 @@ async function handleRequest(
           ...diagnostics,
         },
       });
-      return send(
-        stopped ? 504 : 502,
-        combined.success
-          ? combined.data
-          : { error: stopped ? "runtime-timeout" : "runtime-failed" },
+      const responseFailure = combined.success ? combined.data : undefined;
+      return endNdjson({
+        status:
+          stopped || responseFailure?.error === "runtime-timeout" ? 504 : 502,
+        failure: responseFailure ?? {
+          error: stopped ? "runtime-timeout" : "runtime-failed",
+        },
+      });
+    }
+    const result = interviewOutput.parse(
+      finalPayload && "result" in finalPayload ? finalPayload.result : {},
+    );
+    endNdjson({ result });
+  } catch {
+    if (!response.headersSent) {
+      send(stopped ? 504 : 502, {
+        error: stopped ? "runtime-timeout" : "runtime-failed",
+      });
+    } else if (!response.destroyed) {
+      response.end(
+        JSON.stringify({
+          status: stopped ? 504 : 502,
+          failure: { error: stopped ? "runtime-timeout" : "runtime-failed" },
+        }) + "\n",
       );
     }
-    send(200, interviewOutput.parse(JSON.parse(lines.at(-1) || "")));
-  } catch {
-    send(stopped ? 504 : 502, {
-      error: stopped ? "runtime-timeout" : "runtime-failed",
-    });
   } finally {
     if (timer) clearTimeout(timer);
     child = undefined;
+    stage = "starting";
     busy = false;
   }
 }

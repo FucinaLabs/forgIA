@@ -387,9 +387,11 @@ watch(
             >
           </div></template
         >
-        <template #updatedAt-cell="{ row }">{{
-          formatDate(row.original.updatedAt)
-        }}</template>
+        <template #updatedAt-cell="{ row }"
+          ><span class="ds-type-metadata ds-text-muted">{{
+            formatDate(row.original.updatedAt)
+          }}</span></template
+        >
       </AppDataTable>
       <AppTableFooter
         v-if="connection.hasCredential"

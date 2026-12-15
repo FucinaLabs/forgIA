@@ -39,7 +39,7 @@ export const interviewCommandSchema = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("editAnswer"),
     revision: version,
-    index: z.number().int().min(0).max(39),
+    index: z.number().int().min(0).max(99),
     answer: z.string().trim().min(1).max(12000),
   }),
   z.strictObject({
@@ -48,6 +48,11 @@ export const interviewCommandSchema = z.discriminatedUnion("action", [
     revision: version,
     answer: z.string().trim().max(12000).default(""),
     contextOnly: z.boolean().default(false),
+    acceptAvailableCopy: z.boolean().default(false),
+  }),
+  z.strictObject({
+    action: z.literal("propose"),
+    revision: version,
     acceptAvailableCopy: z.boolean().default(false),
   }),
   z.strictObject({
@@ -71,27 +76,6 @@ export const interviewCommandSchema = z.discriminatedUnion("action", [
 ]);
 export type InterviewCreate = z.infer<typeof interviewCreateSchema>;
 export type InterviewCommand = z.infer<typeof interviewCommandSchema>;
-export const interviewLinkAttachmentSchema = z.strictObject({
-  kind: z.literal("link"),
-  url: z
-    .string()
-    .trim()
-    .min(1)
-    .max(2048)
-    .refine((value) => {
-      try {
-        const parsed = new URL(value);
-        return (
-          (parsed.protocol === "http:" || parsed.protocol === "https:") &&
-          !parsed.username &&
-          !parsed.password
-        );
-      } catch {
-        return false;
-      }
-    }, "Inserisci un URL http o https valido senza credenziali."),
-  name: z.string().trim().max(240).optional(),
-});
 export interface InterviewAttachment {
   id: string;
   kind: "image" | "text" | "link";
@@ -110,6 +94,8 @@ export interface InterviewSource {
 }
 export interface SavedInterview {
   progress?: string;
+  queuePosition?: number;
+  queueLength?: number;
   id: string;
   connectionId: string | null;
   mode: "new" | "existing";

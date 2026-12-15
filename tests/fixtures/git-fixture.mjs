@@ -106,6 +106,31 @@ https
         );
         return;
       }
+      if (url.pathname.startsWith("/stream/")) {
+        if (
+          req.method !== "GET" ||
+          req.headers.authorization !==
+            "Bearer runtime-http-only-fixture-token-32-characters"
+        ) {
+          res.writeHead(401);
+          res.end("{}");
+          return;
+        }
+        res.writeHead(200, {
+          "content-type": "text/event-stream; charset=utf-8",
+          "cache-control": "no-store",
+        });
+        res.write(
+          'data: {"type":"stage","stage":"thinking"}\n\ndata: {"type":"tool","tool":"read","detail":"README.md"}\n\ndata: {"type":"text","delta":"Domanda in streaming…"}\n\ndata: {"type":"done"}\n\n',
+        );
+        res.end();
+        return;
+      }
+      if (url.pathname.startsWith("/release/")) {
+        res.setHeader("content-type", "application/json");
+        res.end('{"ok":true}');
+        return;
+      }
       // Transport fixture for the web adapter; the separate Pi test runs the real SDK.
       if (url.pathname === "/interview-turn") {
         res.setHeader("content-type", "application/json");
@@ -141,7 +166,9 @@ https
             executionId: "00000000-0000-4000-8000-000000000123",
             usage: { input: 100, output: 20, cacheRead: 30, cacheWrite: 10 },
             reply:
-              input.history?.length || input.topic.includes("__clear__")
+              input.forceProposal ||
+              input.history?.length ||
+              input.topic.includes("__clear__")
                 ? {
                     kind: "proposal",
                     title: input.history?.some(

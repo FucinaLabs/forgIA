@@ -144,6 +144,10 @@ test("Public guidance accepts fixed codes only, is translated, and dashboards co
     interviewErrorMessages.busy,
   );
   assert.equal(
+    interviewErrorMessage("reply-missing"),
+    interviewErrorMessages.replyMissing,
+  );
+  assert.equal(
     runtimeFailureSchema.safeParse({ error: "untrusted-message" }).success,
     false,
   );
@@ -172,7 +176,7 @@ test("Internal failure transport retains allowlisted trace and drops unexpected 
       trace: [
         {
           event: "tool-end",
-          tool: "interview_reply",
+          tool: "propose_ticket",
           failed: true,
           reason: "reply-not-ready",
           args: "private-conversation",
@@ -186,7 +190,7 @@ test("Internal failure transport retains allowlisted trace and drops unexpected 
   assert.equal(
     runtimeErrorResponseSchema.safeParse({
       error: "runtime-failed",
-      diagnostics: { trace: Array(65).fill({ event: "agent-start" }) },
+      diagnostics: { trace: Array(129).fill({ event: "agent-start" }) },
     }).success,
     false,
   );
@@ -224,7 +228,9 @@ test("Interview transport maps failures without exposing provider bodies and cor
     }
     await rm(directory, { recursive: true, force: true });
   });
-  const { executeInterview } =
+  const { isDiagnosticErrorRecorded } =
+    await import("../../server/domains/audit/diagnostics.ts");
+  const { executeInterview, runtimeProgress } =
     await import("../../server/domains/interviews/preview.ts");
   const input = {
     topic: "private topic",
@@ -264,6 +270,14 @@ test("Interview transport maps failures without exposing provider bodies and cor
       502,
       {
         error: "runtime-failed",
+        code: "reply-missing",
+      },
+      interviewErrorMessages.replyMissing,
+    ],
+    [
+      502,
+      {
+        error: "runtime-failed",
         code: "unknown",
         detail: "private provider message",
       },
@@ -276,10 +290,31 @@ test("Interview transport maps failures without exposing provider bodies and cor
     await assert.rejects(executeInterview(input, []), (error) => {
       assert.equal(error.statusCode, status);
       assert.equal(error.message, expected);
+      assert.equal(isDiagnosticErrorRecorded(error), true);
+      assert.equal(
+        error.data?.code,
+        status === 429 ? "runtime-busy" : undefined,
+      );
       assert.ok(!JSON.stringify(error).includes("private provider message"));
       return true;
     });
   }
+  globalThis.fetch = async () =>
+    Response.json({ stage: "queued", queuePosition: 2, queueLength: 3 });
+  assert.deepEqual(await runtimeProgress(input.jobId), {
+    progress: "queued",
+    queuePosition: 2,
+    queueLength: 3,
+  });
+  globalThis.fetch = async () =>
+    Response.json({ stage: "queued", queuePosition: 0, queueLength: 999 });
+  assert.deepEqual(await runtimeProgress(input.jobId), {
+    progress: "queued",
+  });
+  globalThis.fetch = async () => Response.json({}, { status: 500 });
+  assert.deepEqual(await runtimeProgress(input.jobId), {
+    progress: "preparing",
+  });
   globalThis.fetch = async () => {
     throw new DOMException("timeout with private data", "TimeoutError");
   };

@@ -1,8 +1,14 @@
 import { createAuthService } from "./auth.ts";
 import http from "node:http";
-import { readFile } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
+import { join } from "node:path";
 import { createHash, timingSafeEqual } from "node:crypto";
-import { interviewInput, readJson, type InterviewInput } from "./contract.ts";
+import {
+  interviewInput,
+  readJson,
+  type InterviewInput,
+  type RuntimeStreamEvent,
+} from "./contract.ts";
 import { runtimeFailureCodeSchema } from "../shared/schemas/ai-errors.ts";
 import { RuntimeTurnError, sanitizeDiagnostic } from "./errors.ts";
 import { runInterview, cleanAbandoned, releaseSession } from "./pool.ts";
@@ -16,22 +22,166 @@ const token = (
 if (token.length < 32) throw new Error("runtime-token-required");
 const digest = (value: string) => createHash("sha256").update(value).digest();
 const expected = digest(`Bearer ${token}`);
+interface QueuedTurn {
+  controller: AbortController;
+  jobId?: string;
+  settle: (outcome: "acquired" | "busy" | "aborted") => void;
+}
+interface StreamChannel {
+  backlog: RuntimeStreamEvent[];
+  listeners: Set<(event: RuntimeStreamEvent) => void>;
+  closed: boolean;
+}
 const active = new Set<AbortController>();
+const reading = new Set<AbortController>();
+const queue: QueuedTurn[] = [];
 const stages = new Map<string, string>();
+const streams = new Map<string, StreamChannel>();
 const authService = createAuthService();
 const concurrency = Number(
   process.env.FORGIA_AI_WORKERS || process.env.FORGIA_PI_CONCURRENCY || 2,
 );
-const timeout = Number(process.env.FORGIA_PI_TIMEOUT_MS || 110000);
+const rawQueueLimit = process.env.FORGIA_AI_QUEUE_LIMIT?.trim();
+const queueLimit = Number(rawQueueLimit ? rawQueueLimit : 4);
+const rawQueueTimeout = process.env.FORGIA_AI_QUEUE_TIMEOUT_MS?.trim();
+const queueTimeout = Number(rawQueueTimeout ? rawQueueTimeout : 20000);
+const timeout = Number(process.env.FORGIA_PI_TIMEOUT_MS || 180000);
 if (
   !Number.isInteger(concurrency) ||
   concurrency < 1 ||
   concurrency > 100 ||
+  !Number.isInteger(queueLimit) ||
+  queueLimit < 0 ||
+  queueLimit > 20 ||
+  !Number.isInteger(queueTimeout) ||
+  queueTimeout < 500 ||
+  queueTimeout > 120000 ||
   !Number.isInteger(timeout) ||
   timeout < 1000 ||
-  timeout > 120000
+  timeout > 600000
 )
   throw new Error("runtime-config-invalid");
+
+function publishStream(jobId: string | undefined, event: RuntimeStreamEvent) {
+  if (!jobId) return;
+  if (event.type === "stage") stages.set(jobId, event.stage);
+  let channel = streams.get(jobId);
+  if (!channel) {
+    channel = { backlog: [], listeners: new Set(), closed: false };
+    streams.set(jobId, channel);
+  }
+  if (channel.backlog.length < 500) channel.backlog.push(event);
+  for (const listener of channel.listeners) listener(event);
+  if (event.type === "done" || event.type === "error") {
+    channel.closed = true;
+    const expiry = setTimeout(() => streams.delete(jobId), 60000);
+    expiry.unref();
+  }
+}
+
+function handleStreamSse(
+  jobId: string,
+  request: http.IncomingMessage,
+  response: http.ServerResponse,
+) {
+  response.writeHead(200, {
+    "content-type": "text/event-stream",
+    "cache-control": "no-store",
+    connection: "keep-alive",
+  });
+  const writeEvent = (event: RuntimeStreamEvent) => {
+    if (!response.destroyed && response.writable)
+      response.write(`data: ${JSON.stringify(event)}\n\n`);
+  };
+  let channel = streams.get(jobId);
+  if (!channel) {
+    channel = { backlog: [], listeners: new Set(), closed: false };
+    streams.set(jobId, channel);
+    const queueIndex = queue.findIndex((entry) => entry.jobId === jobId);
+    if (queueIndex !== -1)
+      writeEvent({
+        type: "stage",
+        stage: "queued",
+        queuePosition: queueIndex + 1,
+        queueLength: queue.length,
+      });
+    else {
+      const stage = stages.get(jobId);
+      if (stage === "preparing" || stage === "starting" || stage === "thinking")
+        writeEvent({ type: "stage", stage });
+    }
+  } else {
+    for (const event of channel.backlog) writeEvent(event);
+  }
+  if (channel.closed) {
+    response.end();
+    return;
+  }
+  const listener = (event: RuntimeStreamEvent) => {
+    writeEvent(event);
+    if (event.type === "done" || event.type === "error") {
+      channel.listeners.delete(listener);
+      if (!response.destroyed) response.end();
+    }
+  };
+  channel.listeners.add(listener);
+  request.on("close", () => channel.listeners.delete(listener));
+}
+
+function pumpQueue() {
+  while (active.size < concurrency && queue.length > 0) {
+    const next = queue.shift()!;
+    if (next.controller.signal.aborted) continue;
+    active.add(next.controller);
+    publishStream(next.jobId, { type: "stage", stage: "preparing" });
+    next.settle("acquired");
+  }
+}
+
+function acquireTurnSlot(
+  controller: AbortController,
+  jobId?: string,
+): Promise<"acquired" | "busy" | "aborted"> {
+  if (controller.signal.aborted) return Promise.resolve("aborted");
+  if (active.size < concurrency && queue.length === 0) {
+    active.add(controller);
+    return Promise.resolve("acquired");
+  }
+  if (queue.length >= queueLimit) return Promise.resolve("busy");
+  publishStream(jobId, {
+    type: "stage",
+    stage: "queued",
+    queuePosition: queue.length + 1,
+    queueLength: queue.length + 1,
+  });
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (outcome: "acquired" | "busy" | "aborted") => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(queueTimer);
+      controller.signal.removeEventListener("abort", onAbort);
+      resolve(outcome);
+    };
+    const entry: QueuedTurn = { controller, jobId, settle: finish };
+    const removeFromQueue = () => {
+      const index = queue.indexOf(entry);
+      if (index !== -1) queue.splice(index, 1);
+    };
+    const onAbort = () => {
+      removeFromQueue();
+      finish("aborted");
+    };
+    const waitLimit = Math.min(queueTimeout, Math.max(250, timeout - 250));
+    const queueTimer = setTimeout(() => {
+      removeFromQueue();
+      finish("busy");
+    }, waitLimit);
+    queue.push(entry);
+    controller.signal.addEventListener("abort", onAbort, { once: true });
+    pumpQueue();
+  });
+}
 
 await cleanAbandoned();
 async function handleRequest(
@@ -56,12 +206,33 @@ async function handleRequest(
   }
   const job = request.url?.match(/^\/progress\/([a-f0-9-]{36})$/);
   if (request.method === "GET" && job) {
-    send(200, { stage: stages.get(job[1]!) || "preparing" });
+    const jobId = job[1]!;
+    const queueIndex = queue.findIndex((entry) => entry.jobId === jobId);
+    if (queueIndex !== -1) {
+      send(200, {
+        stage: "queued",
+        queuePosition: queueIndex + 1,
+        queueLength: queue.length,
+      });
+      return;
+    }
+    send(200, { stage: stages.get(jobId) || "preparing" });
+    return;
+  }
+  const streamJob = request.url?.match(/^\/stream\/([a-f0-9-]{36})$/);
+  if (request.method === "GET" && streamJob) {
+    handleStreamSse(streamJob[1]!, request, response);
     return;
   }
   const release = request.url?.match(/^\/release\/([a-f0-9-]{36})$/);
   if (request.method === "POST" && release) {
     await releaseSession(release[1]!).catch(() => {});
+    const sessionsDir = process.env.FORGIA_SESSIONS_DIR;
+    if (sessionsDir)
+      await rm(join(sessionsDir, release[1]!), {
+        recursive: true,
+        force: true,
+      }).catch(() => {});
     send(200, { ok: true });
     return;
   }
@@ -77,18 +248,26 @@ async function handleRequest(
     send(404, { error: "not-found" });
     return;
   }
-  if (active.size >= concurrency) {
-    send(429, { error: "runtime-busy" });
+  if (active.size + reading.size + queue.length >= concurrency + queueLimit) {
+    send(429, { error: "runtime-busy", code: "runtime-busy" });
     return;
   }
   const controller = new AbortController();
-  active.add(controller);
+  reading.add(controller);
   const timer = setTimeout(() => controller.abort(), timeout);
-  request.on("aborted", () => controller.abort());
+  let clientClosed = false;
+  request.on("aborted", () => {
+    clientClosed = true;
+    controller.abort();
+  });
   response.on("close", () => {
-    if (!response.writableEnded) controller.abort();
+    if (!response.writableEnded) {
+      clientClosed = true;
+      controller.abort();
+    }
   });
   let turn: InterviewInput | undefined;
+  let ranTurn = false;
   try {
     if (!request.headers["content-type"]?.startsWith("application/json")) {
       send(415, { error: "json-required" });
@@ -104,14 +283,28 @@ async function handleRequest(
       return;
     }
     turn = parsed.data;
+    reading.delete(controller);
+    const slot = await acquireTurnSlot(controller, parsed.data.jobId);
+    if (slot === "aborted") {
+      if (!clientClosed && !response.destroyed) throw new Error("runtime-busy");
+      return;
+    }
+    if (slot === "busy") throw new Error("runtime-busy");
+    ranTurn = true;
     const started = Date.now();
     try {
-      send(
-        200,
-        await runInterview(parsed.data, controller.signal, (stage) => {
+      const result = await runInterview(
+        parsed.data,
+        controller.signal,
+        (stage) => {
           if (parsed.data.jobId) stages.set(parsed.data.jobId, stage);
-        }),
+        },
+        (event) => {
+          publishStream(parsed.data.jobId, event);
+        },
       );
+      publishStream(parsed.data.jobId, { type: "done" });
+      send(200, result);
     } finally {
       console.info(
         JSON.stringify({
@@ -121,11 +314,6 @@ async function handleRequest(
           aborted: controller.signal.aborted,
         }),
       );
-      if (parsed.data.jobId) {
-        const key = parsed.data.jobId;
-        const expiry = setTimeout(() => stages.delete(key), 60000);
-        expiry.unref();
-      }
     }
   } catch (error) {
     const known = runtimeFailureCodeSchema.safeParse(
@@ -154,6 +342,7 @@ async function handleRequest(
       }),
     );
     // Keep provider diagnostics in the operator log. Only fixed codes leave the runtime.
+    publishStream(turn?.jobId, { type: "error", code });
     send(
       code === "runtime-timeout" ? 504 : code === "runtime-busy" ? 429 : 502,
       {
@@ -172,7 +361,15 @@ async function handleRequest(
     );
   } finally {
     clearTimeout(timer);
-    active.delete(controller);
+    reading.delete(controller);
+    if (turn?.jobId) {
+      const key = turn.jobId;
+      if (ranTurn) {
+        const expiry = setTimeout(() => stages.delete(key), 60000);
+        expiry.unref();
+      } else stages.delete(key);
+    }
+    if (active.delete(controller)) pumpQueue();
   }
 }
 const server = http.createServer((request, response) => {
@@ -191,6 +388,8 @@ server.headersTimeout = 10000;
 server.listen(4319, "0.0.0.0");
 process.on("SIGTERM", () => {
   authService.stop();
+  for (const controller of reading) controller.abort();
+  for (const entry of [...queue]) entry.controller.abort();
   for (const controller of active) controller.abort();
   server.close(() => process.exit(0));
 });

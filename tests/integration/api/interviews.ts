@@ -480,11 +480,14 @@ export async function verifyInterviews(
       assert.equal(
         (
           await member.post(`${base}/${attachments.id}/attachments`, {
-            data: {
-              kind: "link",
-              revision: beforeUpload,
+            multipart: {
+              revision: String(beforeUpload),
               requestId,
-              url: "https://fixture.invalid/spec",
+              file: {
+                name: "spec.txt",
+                mimeType: "text/plain",
+                buffer: Buffer.from("additional specification"),
+              },
             },
           })
         ).status(),
@@ -960,6 +963,99 @@ export async function verifyInterviews(
         [crashed.id],
       );
       assert.equal((await get(crashed)).state, "uncertain");
+      // Same user + same OAuth provider can run concurrent checks and turns on distinct interviews of the same project.
+      const [parallelA, parallelB] = await Promise.all([
+        command(await create("__runtime_slow__"), { action: "check" }),
+        command(await create("__runtime_slow__"), { action: "check" }),
+      ]);
+      const turnA = admin.post(`${base}/${parallelA.id}`, {
+        data: { action: "turn", revision: parallelA.revision, answer: "" },
+      });
+      const turnB = admin.post(`${base}/${parallelB.id}`, {
+        data: { action: "turn", revision: parallelB.revision, answer: "" },
+      });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const repoRecord = (await json(await admin.get(`${root}/repositories`)))
+        .items[0];
+      assert.equal(
+        (
+          await admin.post(`${root}/repositories/${repoRecord.id}/sync`, {
+            data: { revision: repoRecord.revision, token: "" },
+          })
+        ).status(),
+        409,
+        "Repository sync cannot replace checkout while an interview is running",
+      );
+      const [resA, resB] = await Promise.all([turnA, turnB]);
+      assert.equal(resA.status(), 200, await resA.text());
+      assert.equal(resB.status(), 200, await resB.text());
+      // Same user + two distinct interviews on the same existing ticketId cannot run simultaneously.
+      let ticketInterviewA = await create("", "1");
+      await db.query("UPDATE forgia_interview SET topic=$2 WHERE id=$1", [
+        ticketInterviewA.id,
+        "__runtime_slow__",
+      ]);
+      ticketInterviewA = await command(ticketInterviewA, { action: "check" });
+      const ticketInterviewB = await command(await create("", "1"), {
+        action: "check",
+      });
+      const ticketTurnA = admin.post(`${base}/${ticketInterviewA.id}`, {
+        data: {
+          action: "turn",
+          revision: ticketInterviewA.revision,
+          answer: "",
+        },
+      });
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      await json(
+        await admin.post(`${base}/${ticketInterviewB.id}`, {
+          data: {
+            action: "turn",
+            revision: ticketInterviewB.revision,
+            answer: "",
+          },
+        }),
+        409,
+      );
+      await json(await ticketTurnA, 200);
+      await json(
+        await admin.post(`${base}/${ticketInterviewB.id}`, {
+          data: {
+            action: "turn",
+            revision: ticketInterviewB.revision,
+            answer: "",
+          },
+        }),
+        200,
+      );
+      let proposeInterview = await command(await create("Ready to propose"), {
+        action: "check",
+      });
+      proposeInterview = await command(proposeInterview, {
+        action: "turn",
+        answer: "",
+      });
+      assert.equal(proposeInterview.state, "question");
+      for (const [actor, status] of [
+        [anonymous, 401],
+        [stale, 403],
+        [member, 404],
+      ] as const)
+        assert.equal(
+          (await actor.get(`${base}/${proposeInterview.id}/stream`)).status(),
+          status,
+        );
+      const streamIdle = await admin.get(
+        `${base}/${proposeInterview.id}/stream`,
+      );
+      assert.equal(streamIdle.status(), 200);
+      assert.match(await streamIdle.text(), /"type":"done"/);
+      proposeInterview = await command(proposeInterview, { action: "check" });
+      proposeInterview = await command(proposeInterview, {
+        action: "propose",
+      });
+      assert.equal(proposeInterview.state, "proposal");
+      assert.equal(proposeInterview.output?.reply.kind, "proposal");
     }
   }
   const audit = (

@@ -5,7 +5,10 @@ import { readFile } from "node:fs/promises";
 import { transaction } from "../../lib/database";
 import { fail } from "../../lib/security";
 import { getConfig } from "../../lib/config";
-import { recordDiagnostic } from "../audit/diagnostics";
+import {
+  markDiagnosticErrorRecorded,
+  recordDiagnostic,
+} from "../audit/diagnostics";
 import {
   interviewErrorMessage,
   runtimeErrorResponseSchema,
@@ -21,6 +24,7 @@ import {
   interviewOutputSchema,
   type InterviewTurn,
 } from "../../../shared/schemas/interviews";
+import { repositoryRefs } from "./repositories";
 
 // First technical integration: one bounded turn, no transcript or credential persistence.
 export async function previewInterview(
@@ -33,52 +37,21 @@ export async function previewInterview(
     await db.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
     const project = await readProject(db, actor, projectId);
     assertProjectEditable(project);
-    const metadata = (
-      await db.query<{
-        id: string;
-        name: string;
-        head_oid: string | null;
-        size: number | null;
-      }>(
-        "SELECT r.id,r.name,r.head_oid,octet_length(s.content) AS size FROM forgia_repository r LEFT JOIN forgia_repository_snapshot s ON s.repository_id=r.id WHERE r.project_id=$1 ORDER BY r.id",
-        [projectId],
-      )
-    ).rows;
-    if (!metadata.length)
+    if (!config.piCoordinatorUrl || !config.piTokenFile)
+      fail(503, "Il runtime Pi non è configurato.");
+    const repositories = await repositoryRefs(db, projectId);
+    if (!repositories.length)
       fail(422, "Collega un repository prima di avviare l’intervista.");
-    if (metadata.some((row) => !row.size || !row.head_oid))
+    if (repositories.length > 50)
+      fail(413, "I repository superano il limite della prova di intervista.");
+    if (repositories.some((row) => !row.commit))
       fail(
         409,
         "Sincronizza tutti i repository prima di provare l’intervista.",
       );
-    if (
-      metadata.length > 20 ||
-      metadata.reduce((size, row) => size + (row.size || 0), 0) >
-        32 * 1024 * 1024
-    )
-      fail(413, "I repository superano il limite della prova di intervista.");
-    if (!config.piCoordinatorUrl || !config.piTokenFile)
-      fail(503, "Il runtime Pi non è configurato.");
-    // Bound the transfer using metadata before loading any bytea into the web process.
-    const rows = (
-      await db.query<{
-        id: string;
-        name: string;
-        head_oid: string;
-        content: Buffer;
-      }>(
-        "SELECT r.id,r.name,r.head_oid,s.content FROM forgia_repository r JOIN forgia_repository_snapshot s ON s.repository_id=r.id WHERE r.project_id=$1 ORDER BY r.id",
-        [projectId],
-      )
-    ).rows;
     return {
       revision: project.revision,
-      repositories: rows.map((row) => ({
-        id: row.id,
-        name: row.name,
-        commit: row.head_oid,
-        archive: row.content.toString("base64"),
-      })),
+      repositories,
     };
   });
   const output = await executeInterview(input, context.repositories);
@@ -106,6 +79,8 @@ export async function executeInterview(
     apiKey: string;
     credential?: z.infer<typeof oauthCredentialSchema>;
     sessionKey?: string;
+    sessionEpoch?: number;
+    forceProposal?: boolean;
     jobId?: string;
     attachments?: {
       images: { name: string; mimeType: string; data: string }[];
@@ -122,7 +97,7 @@ export async function executeInterview(
       content: string;
     }[];
   },
-  repositories: { id: string; name: string; commit: string; archive: string }[],
+  repositories: { id: string; name: string; commit: string; path: string }[],
 ) {
   const started = Date.now();
   const config = getConfig();
@@ -145,7 +120,7 @@ export async function executeInterview(
         },
         body: JSON.stringify({ ...input, repositories: repositories }),
         redirect: "error",
-        signal: AbortSignal.timeout(115000),
+        signal: AbortSignal.timeout(config.piTimeoutMs + 10000),
       },
     );
     coordinatorStatus = response.status;
@@ -278,39 +253,48 @@ export async function executeInterview(
           : {}),
       },
     });
-    throw createError({
+    const clientError = createError({
       statusCode:
         code === "runtime-timeout" ? 504 : code === "runtime-busy" ? 429 : 502,
       message: interviewErrorMessage(code),
-      data: { referenceId: input.jobId },
+      data: {
+        referenceId: input.jobId,
+        ...(code === "runtime-busy" ? { code } : {}),
+      },
     });
+    markDiagnosticErrorRecorded(clientError);
+    throw clientError;
   }
   return output;
 }
 
-export async function runtimeStatus(
-  id: string,
-  release = false,
-): Promise<string> {
+export async function runtimeProgress(id: string): Promise<{
+  progress: string;
+  queuePosition?: number;
+  queueLength?: number;
+}> {
   const config = getConfig();
-  if (!config.piCoordinatorUrl || !config.piTokenFile) return "preparing";
+  if (!config.piCoordinatorUrl || !config.piTokenFile)
+    return { progress: "preparing" };
   try {
     const token = (await readFile(config.piTokenFile, "utf8")).trim();
     const response = await fetch(
-      new URL(
-        `/${release ? "release" : "progress"}/${id}`,
-        config.piCoordinatorUrl,
-      ),
+      new URL(`/progress/${id}`, config.piCoordinatorUrl),
       {
-        method: release ? "POST" : "GET",
+        method: "GET",
         headers: { authorization: `Bearer ${token}` },
         redirect: "error",
         signal: AbortSignal.timeout(2000),
       },
     );
-    if (!response.ok) return "preparing";
-    const value = (await response.json()) as { stage?: string };
-    return [
+    if (!response.ok) return { progress: "preparing" };
+    const value = (await response.json()) as {
+      stage?: string;
+      queuePosition?: unknown;
+      queueLength?: unknown;
+    };
+    const progress = [
+      "queued",
       "creating",
       "reusing",
       "starting",
@@ -319,7 +303,68 @@ export async function runtimeStatus(
     ].includes(value.stage || "")
       ? value.stage!
       : "preparing";
+    if (
+      progress === "queued" &&
+      typeof value.queuePosition === "number" &&
+      Number.isInteger(value.queuePosition) &&
+      value.queuePosition >= 1 &&
+      value.queuePosition <= 100
+    ) {
+      return {
+        progress,
+        queuePosition: value.queuePosition,
+        ...(typeof value.queueLength === "number" &&
+        Number.isInteger(value.queueLength) &&
+        value.queueLength >= value.queuePosition &&
+        value.queueLength <= 100
+          ? { queueLength: value.queueLength }
+          : {}),
+      };
+    }
+    return { progress };
   } catch {
-    return "preparing";
+    return { progress: "preparing" };
+  }
+}
+
+export async function releaseRuntimeSession(id: string): Promise<void> {
+  const config = getConfig();
+  if (!config.piCoordinatorUrl || !config.piTokenFile) return;
+  try {
+    const token = (await readFile(config.piTokenFile, "utf8")).trim();
+    await fetch(new URL(`/release/${id}`, config.piCoordinatorUrl), {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}` },
+      redirect: "error",
+      signal: AbortSignal.timeout(2000),
+    });
+  } catch {
+    // Best-effort session release.
+  }
+}
+
+export async function openRuntimeStream(
+  jobId: string,
+  signal: AbortSignal,
+): Promise<Response | null> {
+  const config = getConfig();
+  if (!config.piCoordinatorUrl || !config.piTokenFile) return null;
+  try {
+    const token = (await readFile(config.piTokenFile, "utf8")).trim();
+    const response = await fetch(
+      new URL(`/stream/${jobId}`, config.piCoordinatorUrl),
+      {
+        method: "GET",
+        headers: {
+          authorization: `Bearer ${token}`,
+          accept: "text/event-stream",
+        },
+        redirect: "error",
+        signal,
+      },
+    );
+    return response.ok && response.body ? response : null;
+  } catch {
+    return null;
   }
 }

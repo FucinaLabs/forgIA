@@ -60,6 +60,9 @@ const workers = () =>
   docker([...compose, "ps", "-q", "ai-worker"])
     .split("\n")
     .filter(Boolean);
+const forgiaContainer = () => docker([...compose, "ps", "-q", "forgia"]);
+const coordinatorContainer = () =>
+  docker([...compose, "ps", "-q", "pi-coordinator"]);
 const workerBusy = () =>
   workers().map(
     (id) =>
@@ -74,38 +77,25 @@ const workerBusy = () =>
         ]),
       ).busy,
   );
+const orgId = "00000000-0000-4000-8000-000000000001";
+const projectId = "00000000-0000-4000-8000-000000000099";
 function repository(index) {
-  const cwd = join(directory, `repository-${index}`);
-  mkdirSync(cwd);
-  const git = (args) =>
-    execFileSync("git", args, {
-      cwd,
-      env: {
-        PATH: process.env.PATH,
-        GIT_CONFIG_GLOBAL: "/dev/null",
-        GIT_CONFIG_NOSYSTEM: "1",
-      },
-    });
-  git(["init", "-b", "main"]);
-  writeFileSync(
-    join(cwd, "payment.ts"),
-    `export const fixtureMethod${index} = 'card-${index}';\n`,
-  );
-  git(["add", "payment.ts"]);
-  git([
-    "-c",
-    "user.name=Fixture",
-    "-c",
-    "user.email=fixture@example.test",
-    "commit",
-    "-m",
-    "Fixture",
+  const id = randomUUID();
+  const commit = String(index).repeat(40).slice(0, 40);
+  const path = `${orgId}/${projectId}/${id}`;
+  docker([
+    "exec",
+    forgiaContainer(),
+    "node",
+    "--input-type=module",
+    "-e",
+    `import{mkdirSync,writeFileSync}from'node:fs';mkdirSync('/var/lib/forgia/repos/${path}',{recursive:true});writeFileSync('/var/lib/forgia/repos/${path}/payment.ts',"export const fixtureMethod${index} = 'card-${index}';\\n");`,
   ]);
   return {
-    id: randomUUID(),
+    id,
     name: `Fixture ${index}`,
-    commit: git(["rev-parse", "HEAD"]).toString().trim(),
-    archive: git(["archive", "--format=tar", "HEAD"]).toString("base64"),
+    commit,
+    path,
   };
 }
 try {
@@ -121,8 +111,18 @@ try {
     assert.equal(inspected.HostConfig.ReadonlyRootfs, true);
     assert.equal(inspected.Config.User, "1000:1000");
     assert.deepEqual(inspected.HostConfig.CapDrop, ["ALL"]);
-    assert.equal(inspected.HostConfig.Memory, 512 * 1024 * 1024);
-    assert.ok(inspected.Mounts.every((m) => m.Destination === "/run/secrets"));
+    assert.equal(inspected.HostConfig.Memory, 1024 * 1024 * 1024);
+    assert.ok(
+      inspected.Mounts.every((m) =>
+        ["/run/secrets", "/repos", "/sessions"].includes(m.Destination),
+      ),
+    );
+    const secretsMount = inspected.Mounts.find(
+      (m) => m.Destination === "/run/secrets",
+    );
+    const reposMount = inspected.Mounts.find((m) => m.Destination === "/repos");
+    assert.equal(secretsMount?.RW, false);
+    assert.equal(reposMount?.RW, false);
   }
   const input = {
     topic: "Aggiungere il pagamento a rate",
@@ -134,15 +134,30 @@ try {
     repositories: [repository(1), repository(2)],
   };
   assert.equal((await turn({ ...input, repositories: [] })).status, 400);
-  const first = await turn(input);
+  const sessionKey = randomUUID();
+  const streamJobId = randomUUID();
+  const firstPromise = turn({ ...input, sessionKey, jobId: streamJobId });
+  const streamRes = await fetch(`${base}/stream/${streamJobId}`, {
+    headers: { authorization: `Bearer ${token}` },
+  });
+  assert.equal(streamRes.status, 200);
+  const streamText = await streamRes.text();
+  assert.match(streamText, /"type":"text"/);
+  assert.match(streamText, /"type":"done"/);
+  const first = await firstPromise;
   const question = await first.json();
   assert.equal(first.status, 200, JSON.stringify(question));
   assert.equal(question.reply.kind, "question");
   assert.ok(question.usage.input > 0);
   assert.ok(question.usage.output > 0);
-  assert.equal(question.consulted.length, 2);
+  assert.equal(
+    question.consulted.length,
+    2,
+    JSON.stringify({ question, streamText }),
+  );
   const second = await turn({
     ...input,
+    sessionKey,
     history: [
       {
         question: question.reply.question,
@@ -156,6 +171,50 @@ try {
   assert.ok(proposal.usage.input > 0);
   assert.ok(proposal.usage.output > 0);
   assert.notEqual(proposal.executionId, question.executionId);
+  const forcedProposal = await turn({
+    ...input,
+    forceProposal: true,
+  });
+  assert.equal(forcedProposal.status, 200);
+  assert.equal((await forcedProposal.json()).reply.kind, "proposal");
+  const naturalQuestion = await turn({
+    ...input,
+    topic: "fixture-natural-question",
+  });
+  assert.equal(naturalQuestion.status, 200);
+  assert.deepEqual((await naturalQuestion.json()).reply, {
+    kind: "question",
+    question: "Domanda naturale in Markdown senza tool?",
+  });
+  const sessionFileCount = Number(
+    docker([
+      "exec",
+      coordinatorContainer(),
+      "node",
+      "--input-type=module",
+      "-e",
+      `import{readdirSync}from'node:fs';console.log(readdirSync('/sessions/${sessionKey}').length)`,
+    ]),
+  );
+  assert.ok(sessionFileCount >= 1);
+  assert.equal(
+    (
+      await fetch(`${base}/release/${sessionKey}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}` },
+      })
+    ).status,
+    200,
+  );
+  const afterReleaseExists = docker([
+    "exec",
+    coordinatorContainer(),
+    "node",
+    "--input-type=module",
+    "-e",
+    `import{existsSync}from'node:fs';console.log(existsSync('/sessions/${sessionKey}'))`,
+  ]);
+  assert.equal(afterReleaseExists, "false");
   assert.equal(
     (
       await turn({
@@ -163,7 +222,7 @@ try {
         repositories: [
           {
             ...input.repositories[0],
-            archive: Buffer.from("invalid").toString("base64"),
+            path: `${orgId}/${projectId}/00000000-0000-4000-8000-000000000999`,
           },
         ],
       })
@@ -226,9 +285,71 @@ try {
   const a = turn({ ...input, topic: "fixture-hang" });
   const b = turn({ ...input, topic: "fixture-hang" });
   await until(() => workerBusy().filter(Boolean).length === 2);
+  const queuedJobId = randomUUID();
+  const queued = turn({ ...input, jobId: queuedJobId });
+  await until(async () => {
+    const progress = await (
+      await fetch(`${base}/progress/${queuedJobId}`, { headers })
+    ).json();
+    return (
+      progress.stage === "queued" &&
+      progress.queuePosition === 1 &&
+      progress.queueLength === 1
+    );
+  });
   assert.equal((await turn(input)).status, 429);
+  assert.equal((await queued).status, 429);
   assert.equal((await a).status, 504);
   assert.equal((await b).status, 504);
+  await until(() => workerBusy().every((x) => !x));
+  const abortableA = new AbortController();
+  const hangingA = turn(
+    { ...input, topic: "fixture-hang" },
+    { signal: abortableA.signal },
+  ).catch(() => undefined);
+  const hangingB = turn({ ...input, topic: "fixture-hang" });
+  await until(() => workerBusy().filter(Boolean).length === 2);
+  const drainedJobId = randomUUID();
+  const drained = turn({ ...input, jobId: drainedJobId });
+  await until(async () => {
+    const progress = await (
+      await fetch(`${base}/progress/${drainedJobId}`, { headers })
+    ).json();
+    return progress.stage === "queued" && progress.queuePosition === 1;
+  });
+  abortableA.abort();
+  await hangingA;
+  assert.equal((await drained).status, 200);
+  assert.equal((await hangingB).status, 504);
+  await until(() => workerBusy().every((x) => !x));
+  const queuedAbort = new AbortController();
+  const busyA = turn({ ...input, topic: "fixture-hang" });
+  const busyB = turn({ ...input, topic: "fixture-hang" });
+  await until(() => workerBusy().filter(Boolean).length === 2);
+  const cancelledJobId = randomUUID();
+  const cancelledQueued = turn(
+    { ...input, jobId: cancelledJobId },
+    { signal: queuedAbort.signal },
+  ).catch(() => undefined);
+  await until(async () => {
+    const progress = await (
+      await fetch(`${base}/progress/${cancelledJobId}`, { headers })
+    ).json();
+    return progress.stage === "queued";
+  });
+  queuedAbort.abort();
+  await cancelledQueued;
+  const replacementJobId = randomUUID();
+  const replacement = turn({ ...input, jobId: replacementJobId });
+  await until(async () => {
+    const progress = await (
+      await fetch(`${base}/progress/${replacementJobId}`, { headers })
+    ).json();
+    return progress.stage === "queued" && progress.queuePosition === 1;
+  });
+  assert.equal((await replacement).status, 429);
+  assert.equal((await busyA).status, 504);
+  assert.equal((await busyB).status, 504);
   await until(() => workerBusy().every((x) => !x));
   const controller = new AbortController();
   const disconnected = turn(

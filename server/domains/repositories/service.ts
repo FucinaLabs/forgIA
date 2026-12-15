@@ -22,7 +22,12 @@ import type {
   RepositoryRecord,
 } from "../../../shared/schemas/repositories";
 import { repositoryUrl } from "./url";
-import { remoteGit } from "./git";
+import {
+  hasRepositoryCheckout,
+  remoteGit,
+  removeRepositoryCheckout,
+  repositoryCheckoutPath,
+} from "./git";
 type Stored = {
   id: string;
   project_id: string;
@@ -89,11 +94,24 @@ export function listRepositories(actor: string, projectId: string) {
     return { items: rows.map((row) => record(row, company)) };
   });
 }
+async function assertNoRunningInterview(db: pg.PoolClient, projectId: string) {
+  const running = await db.query(
+    "SELECT 1 FROM forgia_interview WHERE project_id=$1 AND state='running' AND (expires_at IS NULL OR expires_at>now()) LIMIT 1",
+    [projectId],
+  );
+  if (running.rowCount)
+    fail(
+      409,
+      "Attendi il completamento dell’intervista in corso sul progetto prima di modificare o sincronizzare il repository.",
+    );
+}
+
 async function acquire(
   actor: string,
   projectId: string,
   id: string | undefined,
   revision: number | undefined,
+  checkRunningInterview = false,
 ) {
   return transaction(async (db) => {
     await lockProjects(db);
@@ -108,6 +126,7 @@ async function acquire(
       };
     const row = await stored(db, projectId, id);
     assertProjectRevision(row.revision, revision ?? -1);
+    if (checkRunningInterview) await assertNoRunningInterview(db, projectId);
     await db.query(
       "DELETE FROM forgia_repository_activity WHERE repository_id=$1 AND expires_at<now()",
       [id],
@@ -207,7 +226,7 @@ export async function saveRepository(
     targetType: "repository",
     targetId: id,
   });
-  const lock = await acquire(actor, projectId, id, input.revision),
+  const lock = await acquire(actor, projectId, id, input.revision, !!id),
     repositoryId = id || randomUUID();
   try {
     const connection = credentials(input, lock.company, repositoryId, lock.row);
@@ -253,6 +272,11 @@ export async function saveRepository(
           {
             branch: branch!,
             previousOid: null,
+            checkoutDir: repositoryCheckoutPath(
+              lock.company,
+              projectId,
+              repositoryId,
+            ),
           },
           {
             operation: id ? "update" : "create",
@@ -261,13 +285,14 @@ export async function saveRepository(
           },
         )
       : undefined;
-    if (needsCopy && (!copy?.snapshot || !copy.headOid))
+    if (needsCopy && (!copy?.checkoutUpdated || !copy.headOid))
       fail(422, "Impossibile acquisire la copia del repository. Riprova.");
     return await transaction(async (db) => {
       await lockProjects(db);
       const project = await manager(db, actor, projectId);
       assertProjectRevision(project.revision, lock.projectRevision);
       if (id) {
+        if (needsCopy) await assertNoRunningInterview(db, projectId);
         const current = await stored(db, projectId, id);
         assertProjectRevision(current.revision, input.revision ?? -1);
         if (
@@ -331,11 +356,7 @@ export async function saveRepository(
             branch,
           ],
         );
-      if (copy?.snapshot) {
-        await db.query(
-          "INSERT INTO forgia_repository_snapshot(repository_id,content) VALUES($1,$2) ON CONFLICT(repository_id) DO UPDATE SET content=excluded.content",
-          [repositoryId, copy.snapshot],
-        );
+      if (copy?.checkoutUpdated) {
         await db.query(
           "UPDATE forgia_repository SET synced_at=now(),head_oid=$1 WHERE id=$2",
           [copy.headOid, repositoryId],
@@ -359,17 +380,18 @@ export async function saveRepository(
     await release(id, lock.lease);
   }
 }
-export function disconnectRepository(
+export async function disconnectRepository(
   actor: string,
   projectId: string,
   id: string,
   revision: number,
 ) {
-  return transaction(async (db) => {
+  const company = await transaction(async (db) => {
     await lockProjects(db);
     await manager(db, actor, projectId);
     const row = await stored(db, projectId, id);
     assertProjectRevision(row.revision, revision);
+    await assertNoRunningInterview(db, projectId);
     if (
       (
         await db.query(
@@ -388,8 +410,10 @@ export function disconnectRepository(
       projectId,
       { repositoryId: id },
     );
-    return { updated: true };
+    return companyScope(db);
   });
+  await removeRepositoryCheckout(company, projectId, id).catch(() => undefined);
+  return { updated: true };
 }
 export function removeRepositoryCredential(
   actor: string,
@@ -439,7 +463,7 @@ export async function synchronizeRepository(
     targetType: "repository",
     targetId: id,
   });
-  const lock = await acquire(actor, projectId, id, input.revision);
+  const lock = await acquire(actor, projectId, id, input.revision, true);
   try {
     const row = lock.row!;
     if (!row.reference_branch)
@@ -458,13 +482,19 @@ export async function synchronizeRepository(
       id,
       row,
     );
+    const hasCheckout = await hasRepositoryCheckout(
+      lock.company,
+      projectId,
+      id,
+    );
     const result = await remoteGit(
       connection.url,
       connection.username,
       connection.token,
       {
         branch: row.reference_branch,
-        previousOid: row.synced_at ? row.head_oid : null,
+        previousOid: row.synced_at && hasCheckout ? row.head_oid : null,
+        checkoutDir: repositoryCheckoutPath(lock.company, projectId, id),
       },
       { operation: "synchronize", projectId, repositoryId: id },
     );
@@ -472,6 +502,7 @@ export async function synchronizeRepository(
       await lockProjects(db);
       const project = await manager(db, actor, projectId);
       assertProjectRevision(project.revision, lock.projectRevision);
+      await assertNoRunningInterview(db, projectId);
       const current = await stored(db, projectId, id);
       assertProjectRevision(current.revision, input.revision);
       if (
@@ -483,11 +514,6 @@ export async function synchronizeRepository(
         ).rowCount
       )
         fail(409, "La verifica è scaduta. Riprova.");
-      if (result.snapshot)
-        await db.query(
-          "INSERT INTO forgia_repository_snapshot(repository_id,content) VALUES($1,$2) ON CONFLICT(repository_id) DO UPDATE SET content=excluded.content",
-          [id, result.snapshot],
-        );
       await db.query(
         "UPDATE forgia_repository SET synced_at=now(),checked_at=now(),head_oid=$1,revision=revision+1 WHERE id=$2",
         [result.headOid, id],
@@ -500,61 +526,67 @@ export async function synchronizeRepository(
         projectId,
         { repositoryId: id },
       );
-      return { updated: !!result.snapshot, headOid: result.headOid };
+      return { updated: !!result.checkoutUpdated, headOid: result.headOid };
     });
   } finally {
     await release(id, lock.lease);
   }
 }
 
-/** Read-only remote HEAD check for an interview; never downloads or updates a snapshot. */
+/** Read-only remote HEAD check for an interview; allows parallel checks across interviews on the same project. */
 export async function checkInterviewRepository(
   actor: string,
   projectId: string,
   id: string,
   revision: number,
 ) {
-  const lock = await acquire(actor, projectId, id, revision);
-  try {
-    const row = lock.row!;
-    let freshness: "current" | "stale" | "unknown" = "unknown";
+  const { row, company } = await transaction(async (db) => {
+    await db.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
+    await manager(db, actor, projectId);
+    const company = await companyScope(db);
+    const row = await stored(db, projectId, id);
+    assertProjectRevision(row.revision, revision);
     if (
-      row.reference_branch &&
-      (row.visibility === "public" || row.token_encrypted)
-    ) {
-      try {
-        const result = await remoteGit(
-          decryptValue(row.url_encrypted, "git-url", aad(lock.company, id)),
-          row.username,
-          row.token_encrypted
-            ? decryptValue(
-                row.token_encrypted,
-                "git-token",
-                aad(lock.company, id),
-              )
-            : "",
-          {
-            branch: row.reference_branch,
-            previousOid: row.head_oid,
-            checkOnly: true,
-          },
-          { operation: "check", projectId, repositoryId: id },
-        );
-        freshness = result.headOid === row.head_oid ? "current" : "stale";
-      } catch {
-        freshness = "unknown";
-      }
-    }
-    await transaction(async (db) => {
-      await lockProjects(db);
-      await manager(db, actor, projectId);
-      assertProjectRevision(
-        (await stored(db, projectId, id)).revision,
-        revision,
+      (
+        await db.query(
+          "SELECT 1 FROM forgia_repository_activity WHERE repository_id=$1 AND expires_at>now()",
+          [id],
+        )
+      ).rowCount
+    )
+      fail(409, "Il repository ha un’attività in corso. Riprova al termine.");
+    return { row, company };
+  });
+  let freshness: "current" | "stale" | "unknown" = "unknown";
+  const hasCheckout = await hasRepositoryCheckout(company, projectId, id);
+  if (!hasCheckout) freshness = "stale";
+  else if (
+    row.reference_branch &&
+    (row.visibility === "public" || row.token_encrypted)
+  ) {
+    try {
+      const result = await remoteGit(
+        decryptValue(row.url_encrypted, "git-url", aad(company, id)),
+        row.username,
+        row.token_encrypted
+          ? decryptValue(row.token_encrypted, "git-token", aad(company, id))
+          : "",
+        {
+          branch: row.reference_branch,
+          previousOid: row.head_oid,
+          checkOnly: true,
+        },
+        { operation: "check", projectId, repositoryId: id },
       );
-    });
-    return freshness;
-  } finally {
-    await release(id, lock.lease);
+      freshness = result.headOid === row.head_oid ? "current" : "stale";
+    } catch {
+      freshness = "unknown";
+    }
   }
+  await transaction(async (db) => {
+    await db.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
+    await manager(db, actor, projectId);
+    assertProjectRevision((await stored(db, projectId, id)).revision, revision);
+  });
+  return freshness;
 }

@@ -11,6 +11,7 @@ services:
       FORGIA_GIT_CA_FILE: /git-test/ca.pem
       FORGIA_PI_COORDINATOR_URL: https://git-fixture:9443
       FORGIA_PI_TOKEN_FILE: /git-test/pi-runtime-token
+      FORGIA_REPOS_DIR: /var/lib/forgia/repos
       FORGIA_JIRA_TEST_FIXTURE: "1"
       FORGIA_JIRA_CLIENT_ID: jira-fixture-client
       FORGIA_JIRA_CLIENT_SECRET: jira-fixture-secret
@@ -23,6 +24,7 @@ services:
       FORGIA_BOOTSTRAP_TOKEN: integration-only-bootstrap-token-32-characters
     volumes:
       - ./.data/git-test:/git-test:ro
+      - ./.data/git-test-repos:/var/lib/forgia/repos
     depends_on:
       git-fixture:
         condition: service_healthy

@@ -13,12 +13,12 @@ const emit = defineEmits<{
 }>();
 
 const { tx, formatDate } = useAppLocale();
-const copied = ref(false);
+const copied = ref<"json" | "issue" | null>(null);
 
 watch(
   () => props.entry?.id,
   () => {
-    copied.value = false;
+    copied.value = null;
   },
 );
 
@@ -104,9 +104,50 @@ async function copySummary() {
         2,
       ),
     );
-    copied.value = true;
+    copied.value = "json";
   } catch {
-    copied.value = false;
+    copied.value = null;
+  }
+}
+
+async function copyIssueReport() {
+  if (!props.entry || !normalized.value) return;
+  const n = normalized.value;
+  const lines = [
+    `### ${n.summary}`,
+    `- **Event:** \`${props.entry.event}\` (\`${n.kind}\` / \`${n.category}\`)`,
+    `- **Version:** \`v${n.appVersion || "?"}\` (${n.environment || "unknown"})`,
+    `- **Timestamp (UTC):** ${props.entry.createdAt}`,
+    `- **Reference ID:** \`${props.entry.referenceId || n.correlationId || "none"}\``,
+    ...(n.request
+      ? [
+          `- **Request:** \`${n.request.method || "—"} ${n.request.path || n.request.route || "—"}\``,
+        ]
+      : []),
+    ...(appFrames.value.length
+      ? [
+          "",
+          "**App stack frames:**",
+          "```",
+          ...appFrames.value.map(
+            (f) => `${f.fn ? `${f.fn} ` : ""}${f.location}`,
+          ),
+          "```",
+        ]
+      : []),
+    "",
+    "<details><summary>Sanitized diagnostic JSON</summary>",
+    "",
+    "```json",
+    rawSanitizedJson.value,
+    "```",
+    "</details>",
+  ];
+  try {
+    await navigator.clipboard.writeText(lines.join("\n"));
+    copied.value = "issue";
+  } catch {
+    copied.value = null;
   }
 }
 
@@ -162,15 +203,32 @@ function correlateBy(id: string) {
               }}
             </span>
           </div>
-          <UButton
-            color="neutral"
-            variant="outline"
-            size="sm"
-            icon="i-lucide-copy"
-            @click="copySummary"
-          >
-            {{ copied ? tx("Dettagli copiati") : tx("Copia JSON") }}
-          </UButton>
+          <div class="flex flex-wrap items-center ds-gap-related">
+            <UButton
+              color="neutral"
+              variant="outline"
+              size="sm"
+              icon="i-lucide-bug"
+              @click="copyIssueReport"
+            >
+              {{
+                copied === "issue"
+                  ? tx("Report copiato")
+                  : tx("Copia report issue")
+              }}
+            </UButton>
+            <UButton
+              color="neutral"
+              variant="outline"
+              size="sm"
+              icon="i-lucide-copy"
+              @click="copySummary"
+            >
+              {{
+                copied === "json" ? tx("Dettagli copiati") : tx("Copia JSON")
+              }}
+            </UButton>
+          </div>
         </div>
 
         <div class="ds-stack-compact">
@@ -436,6 +494,22 @@ function correlateBy(id: string) {
                     .join(" · ")
                 }}
               </dd>
+              <template v-if="normalized.runtime.toolCalls?.length">
+                <dt class="ds-text-muted">{{ tx("Tool invocati") }}</dt>
+                <dd class="ds-font-mono break-words">
+                  {{ normalized.runtime.toolCalls.join(" → ") }}
+                </dd>
+              </template>
+              <template v-if="normalized.runtime.trace?.length">
+                <dt class="ds-text-muted">{{ tx("Traccia runtime") }}</dt>
+                <dd>
+                  <div class="ds-markdown">
+                    <pre class="ds-font-mono ds-type-metadata">{{
+                      JSON.stringify(normalized.runtime.trace, null, 2)
+                    }}</pre>
+                  </div>
+                </dd>
+              </template>
             </template>
             <template v-if="normalized.logging">
               <dt class="ds-text-muted">{{ tx("Stato registrazione") }}</dt>

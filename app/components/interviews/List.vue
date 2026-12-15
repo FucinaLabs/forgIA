@@ -10,7 +10,6 @@ import { useQuery } from "@tanstack/vue-query";
 import { interviewListOptions, interviewKeys } from "~/queries/interviews";
 import {
   interviewCreateSchema,
-  interviewLinkAttachmentSchema,
   type InterviewAttachment,
   type SavedInterview,
   type InterviewSummary,
@@ -116,10 +115,6 @@ const creating = ref(false),
     attachments: InterviewAttachment[];
   } | null>(null),
   stagedFiles = ref<{ id: string; file: File; kind: "image" | "text" }[]>([]),
-  stagedLinks = ref<{ id: string; url: string; name?: string }[]>([]),
-  addingCreateLink = ref(false),
-  createLinkUrl = ref(""),
-  createLinkName = ref(""),
   createAttachmentError = ref("");
 const createAttachmentPicker = useTemplateRef<HTMLInputElement>(
   "createAttachmentPicker",
@@ -137,10 +132,6 @@ function resetCreateDrafts() {
   startAfterCreate.value = true;
   createdInterview.value = null;
   stagedFiles.value = [];
-  stagedLinks.value = [];
-  addingCreateLink.value = false;
-  createLinkUrl.value = "";
-  createLinkName.value = "";
   createAttachmentError.value = "";
 }
 watch(creating, (isOpen) => {
@@ -259,7 +250,6 @@ const createAttachmentAccept = computed(() =>
 const stagedCount = computed(
   () =>
     stagedFiles.value.length +
-    stagedLinks.value.length +
     (createdInterview.value?.attachments.length ?? 0),
 );
 const hasUnsupportedStagedImages = computed(
@@ -294,7 +284,6 @@ async function stageCreateFile(file: File) {
         kind: item.kind,
         sizeBytes: item.file.size,
       })),
-      ...stagedLinks.value.map(() => ({ kind: "link", sizeBytes: 0 })),
     ];
     const error = validateAttachmentSelection(
       data,
@@ -339,29 +328,6 @@ function onCreateTopicPaste(event: ClipboardEvent) {
       "Impossibile leggere il file selezionato.",
     );
   });
-}
-function addCreateLink() {
-  createAttachmentError.value = "";
-  if (stagedCount.value >= 10) return;
-  const result = interviewLinkAttachmentSchema.safeParse({
-    kind: "link",
-    url: createLinkUrl.value,
-    name: createLinkName.value.trim() || undefined,
-  });
-  if (!result.success) {
-    createAttachmentError.value = tx(
-      "Inserisci un URL http o https valido senza credenziali.",
-    );
-    return;
-  }
-  stagedLinks.value.push({
-    id: crypto.randomUUID(),
-    url: result.data.url,
-    ...(result.data.name ? { name: result.data.name } : {}),
-  });
-  createLinkUrl.value = "";
-  createLinkName.value = "";
-  addingCreateLink.value = false;
 }
 function defaultCreateModelChoice() {
   if (selectedAi.value)
@@ -458,29 +424,6 @@ async function create() {
         draft.revision = uploaded.revision;
         draft.attachments = uploaded.attachments;
         stagedFiles.value.shift();
-      }
-      while (!disposed && stagedLinks.value.length) {
-        const item = stagedLinks.value[0]!;
-        const uploaded = await request<{
-          revision: number;
-          attachments: InterviewAttachment[];
-        }>(
-          `/api/projects/${props.projectId}/interviews/${draft.id}/attachments`,
-          {
-            method: "POST",
-            body: {
-              revision: draft.revision,
-              requestId: item.id,
-              kind: "link",
-              url: item.url,
-              ...(item.name ? { name: item.name } : {}),
-            },
-            retry: 0,
-          },
-        );
-        draft.revision = uploaded.revision;
-        draft.attachments = uploaded.attachments;
-        stagedLinks.value.shift();
       }
       if (disposed) return;
       completed = {
@@ -773,9 +716,11 @@ async function create() {
             },
           ]"
       /></template>
-      <template #updatedAt-cell="{ row }">{{
-        formatDate(row.original.updatedAt)
-      }}</template>
+      <template #updatedAt-cell="{ row }"
+        ><span class="ds-type-metadata ds-text-muted">{{
+          formatDate(row.original.updatedAt)
+        }}</span></template
+      >
     </AppDataTable>
     <AppModal
       v-model:open="creating"
@@ -864,24 +809,13 @@ async function create() {
                 @click="createAttachmentPicker?.click()"
                 >{{ tx("Allega file") }}</AppIconAction
               >
-              <AppIconAction
-                icon="i-lucide-link"
-                small-icon
-                color="neutral"
-                :disabled="action.busy.value || stagedCount >= 10"
-                @click="
-                  addingCreateLink = !addingCreateLink;
-                  createAttachmentError = '';
-                "
-                >{{ tx("Aggiungi link") }}</AppIconAction
-              >
               <span
                 v-if="!createModelSupportsImages"
                 class="ds-type-metadata ds-text-muted"
               >
                 {{
                   tx(
-                    "Il modello selezionato non supporta immagini: puoi allegare file testuali e link.",
+                    "Il modello selezionato non supporta immagini: puoi allegare file testuali.",
                   )
                 }}
               </span>
@@ -893,46 +827,6 @@ async function create() {
             >
               {{ tx("Il modello selezionato non supporta immagini.") }}
             </p>
-            <div
-              v-if="addingCreateLink"
-              class="ds-stack-field ds-radius-container ds-outline ds-border ds-p-field"
-            >
-              <UFormField :label="tx('URL del riferimento')" required>
-                <AppInput
-                  v-model="createLinkUrl"
-                  type="url"
-                  :placeholder="tx('https://esempio.it/specifica')"
-                  :disabled="action.busy.value"
-                  class="w-full"
-                />
-              </UFormField>
-              <UFormField :label="tx('Etichetta facoltativa')">
-                <AppInput
-                  v-model="createLinkName"
-                  :placeholder="tx('Mockup o documentazione')"
-                  :disabled="action.busy.value"
-                  class="w-full"
-                />
-              </UFormField>
-              <AppFormActions>
-                <UButton
-                  type="button"
-                  color="neutral"
-                  variant="outline"
-                  size="sm"
-                  :disabled="action.busy.value"
-                  @click="addingCreateLink = false"
-                  >{{ tx("Annulla") }}</UButton
-                >
-                <UButton
-                  type="button"
-                  size="sm"
-                  :disabled="action.busy.value"
-                  @click="addCreateLink"
-                  >{{ tx("Salva link") }}</UButton
-                >
-              </AppFormActions>
-            </div>
             <div
               v-for="(item, index) in stagedFiles"
               :key="item.id"
@@ -961,30 +855,6 @@ async function create() {
                 color="neutral"
                 :disabled="action.busy.value"
                 @click="stagedFiles.splice(index, 1)"
-                >{{ tx("Rimuovi allegato") }}</AppIconAction
-              >
-            </div>
-            <div
-              v-for="(item, index) in stagedLinks"
-              :key="item.id"
-              class="flex items-center justify-between ds-gap-related"
-            >
-              <div class="flex min-w-0 items-center ds-gap-related">
-                <UIcon
-                  name="i-lucide-link"
-                  class="ds-size-icon-small shrink-0 ds-text-muted"
-                  aria-hidden="true"
-                />
-                <span class="ds-type-metadata truncate">{{
-                  item.name || item.url
-                }}</span>
-              </div>
-              <AppIconAction
-                icon="i-lucide-trash-2"
-                small-icon
-                color="neutral"
-                :disabled="action.busy.value"
-                @click="stagedLinks.splice(index, 1)"
                 >{{ tx("Rimuovi allegato") }}</AppIconAction
               >
             </div>

@@ -37,8 +37,8 @@ export const runtimeFailureDiagnosticsSchema = z.object({
     .max(3)
     .optional(),
   toolCalls: z
-    .array(z.enum(["repository_files", "interview_reply"]))
-    .max(32)
+    .array(z.enum(["read", "grep", "find", "ls", "propose_ticket"]))
+    .max(512)
     .optional(),
   trace: z
     .array(
@@ -52,7 +52,7 @@ export const runtimeFailureDiagnosticsSchema = z.object({
           "tool-end",
         ]),
         tool: z
-          .enum(["repository_files", "interview_reply", "other"])
+          .enum(["read", "grep", "find", "ls", "propose_ticket", "other"])
           .optional(),
         failed: z.boolean().optional(),
         reason: z
@@ -65,7 +65,7 @@ export const runtimeFailureDiagnosticsSchema = z.object({
             "unknown",
           ])
           .optional(),
-        durationMs: z.number().int().nonnegative().max(120000).optional(),
+        durationMs: z.number().int().nonnegative().max(600000).optional(),
         stopReason: z
           .enum([
             "pending",
@@ -83,7 +83,7 @@ export const runtimeFailureDiagnosticsSchema = z.object({
           .optional(),
       }),
     )
-    .max(64)
+    .max(128)
     .optional(),
   exitCode: z.number().int().min(0).max(255).nullable().optional(),
   signal: z
@@ -120,9 +120,11 @@ export const interviewErrorMessages = {
     "Il provider AI non è raggiungibile o è temporaneamente indisponibile. Verifica la connessione e riprova; se il problema persiste consulta i log di ForgIA.",
   repositoryRequired:
     "Pi non ha consultato il repository prima di rispondere. Riprova il turno; se il problema persiste, contatta l’amministratore di ForgIA.",
+  replyMissing:
+    "Il modello AI non ha restituito la risposta nel formato strutturato richiesto. Riprova oppure scegli un altro modello.",
   timeout:
     "Pi ha superato il tempo disponibile. La risposta è conservata: riprova.",
-  busy: "Il runtime Pi è occupato. Riprova tra poco.",
+  busy: "Tutti gli agenti AI sono occupati in questo momento. Riprova tra poco.",
 };
 
 export function interviewErrorMessage(code: unknown): string {
@@ -139,6 +141,8 @@ export function interviewErrorMessage(code: unknown): string {
       return interviewErrorMessages.unavailable;
     case "reply-repository-required":
       return interviewErrorMessages.repositoryRequired;
+    case "reply-missing":
+      return interviewErrorMessages.replyMissing;
     case "runtime-timeout":
       return interviewErrorMessages.timeout;
     case "runtime-busy":

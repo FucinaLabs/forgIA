@@ -429,6 +429,13 @@ export async function verifyInterviewsBrowser(page: Page, base: string) {
   let turnInFlight = false;
   const pendingRoute = async (route: Route) => {
     const request = route.request();
+    if (request.method() === "GET" && request.url().endsWith("/stream")) {
+      return route.fulfill({
+        status: 200,
+        contentType: "text/event-stream; charset=utf-8",
+        body: 'data: {"type":"stage","stage":"queued","queuePosition":2}\n\ndata: {"type":"text","delta":"Testo in streaming…"}\n\n',
+      });
+    }
     if (
       request.method() === "POST" &&
       request.postDataJSON()?.action === "check"
@@ -452,6 +459,8 @@ export async function verifyInterviewsBrowser(page: Page, base: string) {
         json: {
           ...body,
           state: "running",
+          progress: "queued",
+          queuePosition: 2,
           draftAnswer: "All supported browser methods",
           output: { ...body.output, pendingContext: false },
         },
@@ -459,7 +468,7 @@ export async function verifyInterviewsBrowser(page: Page, base: string) {
     }
     return route.continue();
   };
-  await page.route("**/api/projects/*/interviews/*", pendingRoute);
+  await page.route("**/api/projects/*/interviews/**", pendingRoute);
   await page
     .getByRole("button", { name: "Invia risposta", exact: true })
     .click();
@@ -477,6 +486,12 @@ export async function verifyInterviewsBrowser(page: Page, base: string) {
   const progress = chat.getByTestId("interview-progress");
   await expect(progress).toBeVisible();
   await expect(progress).toHaveCount(1);
+  await expect(progress).toContainText(
+    "Tutti gli agenti AI sono occupati. Richiesta in coda (posizione 2)…",
+  );
+  await expect(chat.getByTestId("interview-stream")).toContainText(
+    "Testo in streaming…",
+  );
   const progressBox = await progress.boundingBox();
   const answerBox = await chat
     .getByText("All supported browser methods", { exact: true })
@@ -517,7 +532,7 @@ export async function verifyInterviewsBrowser(page: Page, base: string) {
   turnInFlight = false;
   releaseTurn();
   assert.equal((await completedTurn).status(), 200);
-  await page.unroute("**/api/projects/*/interviews/*", pendingRoute);
+  await page.unroute("**/api/projects/*/interviews/**", pendingRoute);
   await page.getByLabel("Titolo proposto", { exact: true }).waitFor();
   await expect(
     chat.getByLabel("Descrizione proposta", { exact: true }),
@@ -742,16 +757,52 @@ export async function verifyInterviewsBrowser(page: Page, base: string) {
     name: "Intervista sul ticket",
     exact: true,
   });
+  let failBusyOnce = true;
+  const busyOnceRoute = async (route: Route) => {
+    const request = route.request();
+    if (
+      failBusyOnce &&
+      request.method() === "POST" &&
+      request.postDataJSON()?.action === "turn"
+    ) {
+      failBusyOnce = false;
+      return route.fulfill({
+        status: 429,
+        json: {
+          statusCode: 429,
+          message:
+            "Tutti gli agenti AI sono occupati in questo momento. Riprova tra poco.",
+          data: {
+            code: "runtime-busy",
+            referenceId: "00000000-0000-4000-8000-000000000099",
+          },
+        },
+      });
+    }
+    return route.continue();
+  };
+  await page.route("**/api/projects/*/interviews/*", busyOnceRoute);
   await existing
     .getByRole("button", { name: "Avvia intervista", exact: true })
     .click();
   await existing.waitFor({ state: "hidden" });
   await expect(
+    page.getByText("Agenti AI occupati", { exact: true }).first(),
+  ).toBeVisible();
+  await expect(
+    chat.getByText(
+      "Tutti gli agenti AI sono occupati. Puoi riprovare ad avviare l’intervista.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await page.unroute("**/api/projects/*/interviews/*", busyOnceRoute);
+  await chat.getByRole("button", { name: "Riprova", exact: true }).click();
+  await expect(
     page.getByText("Quale comportamento è richiesto?", { exact: true }),
   ).toBeVisible();
-  await page
-    .getByLabel("La tua risposta", { exact: true })
-    .fill("Clarify the existing ticket");
+  await expect(
+    chat.getByRole("button", { name: "Genera proposta", exact: true }),
+  ).toBeVisible();
   await expect(
     chat.getByText("Richiesta iniziale: Updated fixture", { exact: true }),
   ).toBeVisible();
@@ -771,8 +822,9 @@ export async function verifyInterviewsBrowser(page: Page, base: string) {
     ),
   ).toBeVisible();
   await page
-    .getByRole("button", { name: "Invia risposta", exact: true })
+    .getByRole("button", { name: "Genera proposta", exact: true })
     .click();
+  await expect(chat.getByLabel("Titolo proposto")).toBeVisible();
   await page
     .getByText("Contenuto originale del ticket", { exact: true })
     .click();
@@ -805,7 +857,7 @@ export async function verifyInterviewsBrowser(page: Page, base: string) {
   ).toHaveAttribute("href", /issues\/1$/);
   await chat.getByRole("tab", { name: "Domande", exact: true }).click();
   await expect(
-    chat.getByText("Quale comportamento è richiesto?", { exact: true }),
+    chat.getByText("Richiesta iniziale", { exact: true }),
   ).toBeVisible();
   await expect(
     chat.getByRole("link", { name: "Apri ticket pubblicato", exact: true }),

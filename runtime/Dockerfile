@@ -9,8 +9,10 @@ COPY shared/schemas/interviews.ts shared/schemas/ai.ts shared/schemas/ai-errors.
 RUN cd /app && npm prune --omit=dev --ignore-scripts --no-audit --no-fund
 
 FROM node:26.13.1-bookworm-slim AS worker
+RUN apt-get update && apt-get install -y --no-install-recommends ripgrep && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /repos /sessions && chown node:node /repos /sessions
 WORKDIR /app/runtime
-ENV NODE_ENV=production PI_CODING_AGENT_DIR=/tmp/pi
+ENV NODE_ENV=production PI_CODING_AGENT_DIR=/tmp/pi PI_OFFLINE=1
 COPY --from=dependencies /app/node_modules /app/node_modules
 COPY runtime/package.json runtime/*.ts ./
 COPY shared/schemas/interviews.ts shared/schemas/ai.ts shared/schemas/ai-errors.ts /app/shared/schemas/
@@ -19,6 +21,7 @@ USER node
 CMD ["node", "worker.ts"]
 
 FROM node:26.13.1-bookworm-slim AS coordinator
+RUN mkdir -p /sessions && chown node:node /sessions
 WORKDIR /app/runtime
 ENV NODE_ENV=production
 USER node

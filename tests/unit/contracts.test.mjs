@@ -8,7 +8,7 @@ import { pageSizes, pageSizeSchema } from "../../shared/schemas/pagination.ts";
 import { ticketSearchSchema } from "../../shared/schemas/ticketing.ts";
 import { roleAssignmentsSchema } from "../../shared/schemas/assignments.ts";
 import { interviewProposalSchema } from "../../shared/schemas/interviews.ts";
-import { interviewLinkAttachmentSchema } from "../../shared/schemas/saved-interviews.ts";
+
 import {
   detectImageMime,
   validateTextAttachment,
@@ -256,20 +256,6 @@ test("Interview attachments validate magic bytes, text files, links and HTML ext
   assert.equal(
     validateTextAttachment(Buffer.from("%PDF-1.7", "utf8"), "doc.pdf"),
     null,
-  );
-  assert.equal(
-    interviewLinkAttachmentSchema.safeParse({
-      kind: "link",
-      url: "https://forgia.localhost/spec",
-    }).success,
-    true,
-  );
-  assert.equal(
-    interviewLinkAttachmentSchema.safeParse({
-      kind: "link",
-      url: "https://user:secret@example.com/spec",
-    }).success,
-    false,
   );
   const extracted = extractLinkText(
     "text/html; charset=utf-8",

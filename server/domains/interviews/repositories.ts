@@ -1,31 +1,58 @@
 import type pg from "pg";
 import { fail } from "../../lib/security";
 import { checkInterviewRepository } from "../repositories/service";
+import { hasRepositoryCheckout } from "../repositories/git";
 import type { InterviewSource } from "../../../shared/schemas/saved-interviews";
 
+async function currentCompanyId(db: pg.PoolClient) {
+  return (
+    await db.query<{ id: string }>(
+      "SELECT coalesce(nullif(current_setting('forgia.organization_id',true),''),'00000000-0000-4000-8000-000000000001') AS id",
+    )
+  ).rows[0]!.id;
+}
+
 export async function repositoryMetadata(db: pg.PoolClient, projectId: string) {
+  const companyId = await currentCompanyId(db);
   const rows = (
     await db.query<{
       id: string;
       name: string;
-      commit: string;
+      commit: string | null;
       revision: number;
-      size: number | null;
+      syncedAt: Date | null;
     }>(
-      `SELECT r.id,r.name,r.head_oid AS commit,r.revision,octet_length(s.content) AS size FROM forgia_repository r LEFT JOIN forgia_repository_snapshot s ON s.repository_id=r.id WHERE r.project_id=$1 ORDER BY r.id`,
+      `SELECT r.id,r.name,r.head_oid AS commit,r.revision,r.synced_at AS "syncedAt" FROM forgia_repository r WHERE r.project_id=$1 ORDER BY r.id`,
       [projectId],
     )
   ).rows;
   if (!rows.length)
     fail(422, "Collega un repository prima di avviare l’intervista.");
-  if (rows.some((row) => !row.commit || !row.size))
+  if (rows.length > 50)
+    fail(413, "I repository superano il limite dell’intervista.");
+  const present = await Promise.all(
+    rows.map((row) => hasRepositoryCheckout(companyId, projectId, row.id)),
+  );
+  if (
+    rows.some((row, index) => !row.commit || !row.syncedAt || !present[index])
+  )
     fail(409, "Sincronizza tutti i repository prima di avviare l’intervista.");
   if (
-    rows.length > 20 ||
-    rows.reduce((total, row) => total + (row.size || 0), 0) > 32 * 1024 * 1024
+    (
+      await db.query(
+        "SELECT 1 FROM forgia_repository_activity a JOIN forgia_repository r ON r.id=a.repository_id WHERE r.project_id=$1 AND a.expires_at>now() LIMIT 1",
+        [projectId],
+      )
+    ).rowCount
   )
-    fail(413, "I repository superano il limite dell’intervista.");
-  return rows;
+    fail(409, "Il repository ha un’attività in corso. Riprova al termine.");
+  return rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    commit: row.commit!,
+    revision: row.revision,
+    path: `${companyId}/${projectId}/${row.id}`,
+  }));
 }
 export async function checkRepositories(
   actor: string,
@@ -79,21 +106,21 @@ export function assertSources(
   )
     fail(409, message);
 }
-export async function repositoryArchives(db: pg.PoolClient, projectId: string) {
+export async function repositoryRefs(db: pg.PoolClient, projectId: string) {
+  const companyId = await currentCompanyId(db);
   return (
     await db.query<{
       id: string;
       name: string;
       commit: string;
-      content: Buffer;
     }>(
-      `SELECT r.id,r.name,r.head_oid AS commit,s.content FROM forgia_repository r JOIN forgia_repository_snapshot s ON s.repository_id=r.id WHERE r.project_id=$1 ORDER BY r.id`,
+      `SELECT r.id,r.name,r.head_oid AS commit FROM forgia_repository r WHERE r.project_id=$1 ORDER BY r.id`,
       [projectId],
     )
   ).rows.map((row) => ({
     id: row.id,
     name: row.name,
     commit: row.commit,
-    archive: row.content.toString("base64"),
+    path: `${companyId}/${projectId}/${row.id}`,
   }));
 }

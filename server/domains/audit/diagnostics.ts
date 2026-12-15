@@ -79,7 +79,7 @@ function getEnvironment(): "development" | "production" | "test" {
   return "development";
 }
 
-function markDiagnosticErrorRecorded(error: unknown) {
+export function markDiagnosticErrorRecorded(error: unknown) {
   if (error && typeof error === "object") {
     recordedErrors.add(error);
   }
@@ -933,6 +933,50 @@ interface StoredDiagnostic {
   encrypted: Buffer;
 }
 
+function decodeDiagnosticRow(row: StoredDiagnostic): DiagnosticEntry {
+  try {
+    const details = JSON.parse(
+      decryptValue(
+        row.encrypted,
+        "diagnostic",
+        diagnosticScope(row.organizationId),
+      ),
+    ) as Record<string, unknown>;
+    return {
+      id: row.id,
+      createdAt: row.createdAt,
+      source: row.source,
+      referenceId: row.referenceId,
+      event: row.event,
+      details,
+      normalized: normalizeDiagnosticEntry(row, details),
+    };
+  } catch {
+    return {
+      id: row.id,
+      createdAt: row.createdAt,
+      source: row.source,
+      referenceId: row.referenceId,
+      event: row.event,
+      details: {},
+      normalized: {
+        schemaVersion: 2,
+        kind: "logging-failed",
+        summary: `${row.event} — dettaglio diagnostico non decifrabile`,
+        category: "unreadable-diagnostic",
+        ...(row.referenceId ? { correlationId: row.referenceId } : {}),
+        missingContext: [
+          {
+            field: "details",
+            reason:
+              "Il record diagnostico non può essere decifrato con la chiave corrente.",
+          },
+        ],
+      },
+    };
+  }
+}
+
 export async function readDiagnostics(
   page: number,
   pageSize: number,
@@ -964,24 +1008,7 @@ export async function readDiagnostics(
        ORDER BY id DESC LIMIT $3 OFFSET $4`,
       [organizationId, sourceFilter, pageSize, (page - 1) * pageSize],
     );
-    const pageItems = pageRows.rows.map((row) => {
-      const details = JSON.parse(
-        decryptValue(
-          row.encrypted,
-          "diagnostic",
-          diagnosticScope(row.organizationId),
-        ),
-      ) as Record<string, unknown>;
-      return {
-        id: row.id,
-        createdAt: row.createdAt,
-        source: row.source,
-        referenceId: row.referenceId,
-        event: row.event,
-        details,
-        normalized: normalizeDiagnosticEntry(row, details),
-      };
-    });
+    const pageItems = pageRows.rows.map(decodeDiagnosticRow);
     const total = count.rows[0]?.total ?? 0;
     return {
       items: pageItems,
@@ -1006,14 +1033,8 @@ export async function readDiagnostics(
         [organizationId, sourceFilter, before],
       );
     for (const row of batch.rows) {
-      const details: Record<string, unknown> = JSON.parse(
-        decryptValue(
-          row.encrypted,
-          "diagnostic",
-          diagnosticScope(row.organizationId),
-        ),
-      );
-      const normalized = normalizeDiagnosticEntry(row, details);
+      const entry = decodeDiagnosticRow(row);
+      const { details, normalized } = entry;
       if (kindFilter && normalized.kind !== kindFilter) continue;
       if (
         term &&
@@ -1023,15 +1044,7 @@ export async function readDiagnostics(
       )
         continue;
       if (total >= (page - 1) * pageSize && items.length < pageSize)
-        items.push({
-          id: row.id,
-          createdAt: row.createdAt,
-          source: row.source,
-          referenceId: row.referenceId,
-          event: row.event,
-          details,
-          normalized,
-        });
+        items.push(entry);
       total++;
     }
     if (batch.rows.length < 500) break;

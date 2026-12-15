@@ -8,6 +8,7 @@ import {
   releaseAi,
 } from "../ai/service";
 import { randomUUID } from "node:crypto";
+import { getConfig } from "../../lib/config";
 import { getDatabase, transaction } from "../../lib/database";
 import { fail } from "../../lib/security";
 import {
@@ -16,7 +17,11 @@ import {
   assertProjectRevision,
 } from "../projects/policy";
 import { ticketingProvider } from "../ticketing/registry";
-import { executeInterview, runtimeStatus } from "./preview";
+import {
+  executeInterview,
+  openRuntimeStream,
+  releaseRuntimeSession,
+} from "./preview";
 import {
   authorize,
   ticketContext,
@@ -30,7 +35,7 @@ import {
   repositoryMetadata,
   checkRepositories,
   assertSources,
-  repositoryArchives,
+  repositoryRefs,
 } from "./repositories";
 import { readTurnAttachmentRows, resolveTurnAttachments } from "./attachments";
 import { listEnabledProjectKnowledge } from "../projects/knowledge";
@@ -168,7 +173,7 @@ export async function manageInterview(
       );
     }
   });
-  if (input.action === "delete") await runtimeStatus(id, true);
+  if (input.action === "delete") await releaseRuntimeSession(id);
   return input.action === "delete"
     ? { deleted: true }
     : getInterview(actor, projectId, id);
@@ -219,7 +224,7 @@ export async function editInterviewAnswer(
       index === input.index ? { ...item, answer: input.answer } : item,
     );
     await db.query(
-      "UPDATE forgia_interview SET history=$2,output=$3,checked_at=NULL,revision=revision+1,updated_at=now() WHERE id=$1",
+      "UPDATE forgia_interview SET history=$2,output=$3,checked_at=NULL,runtime_session_epoch=runtime_session_epoch+1,revision=revision+1,updated_at=now() WHERE id=$1",
       [
         id,
         JSON.stringify(history),
@@ -240,13 +245,17 @@ export async function turnInterview(
   actor: string,
   projectId: string,
   id: string,
-  input: Extract<InterviewCommand, { action: "turn" }>,
+  input: Extract<InterviewCommand, { action: "turn" | "propose" }>,
 ) {
   const database = getDatabase(),
     execution = randomUUID();
+  const isPropose = input.action === "propose";
+  const contextOnly = isPropose ? false : input.contextOnly;
+  const submittedAnswer = isPropose ? "" : input.answer;
+  const requestedAi = isPropose ? undefined : input.ai;
   setActiveDiagnosticOperation({
     area: "interview",
-    name: "interview.turn",
+    name: isPropose ? "interview.propose" : "interview.turn",
     step: "prepare",
     targetType: "interview",
     targetId: id,
@@ -258,28 +267,33 @@ export async function turnInterview(
     assertUnpublishedContext(row);
     if (
       !["ready", "question"].includes(row.state) &&
-      !(row.state === "proposal" && input.contextOnly)
+      !(row.state === "proposal" && (contextOnly || isPropose))
     )
       fail(409, "Questo stato non consente un nuovo turno.");
-    if (row.output?.contextDirty && !input.contextOnly)
+    if (row.output?.contextDirty && !contextOnly && !isPropose)
       fail(409, "Aggiorna l’analisi dopo aver modificato il contesto.");
-    if (row.output?.pendingContext && row.draftAnswer && !input.contextOnly)
+    if (
+      row.output?.pendingContext &&
+      row.draftAnswer &&
+      !contextOnly &&
+      !isPropose
+    )
       fail(409, "Invia le informazioni aggiuntive rimaste in sospeso.");
-    if (input.contextOnly && !input.answer && !row.output?.contextDirty)
+    if (contextOnly && !submittedAnswer && !row.output?.contextDirty)
       fail(400, "Inserisci informazioni aggiuntive.");
-    if (input.ai) {
+    if (requestedAi) {
       if (row.state !== "ready" || row.history.length || row.output)
         fail(
           409,
           "Il modello può essere cambiato solo prima dell’avvio dell’intervista.",
         );
-      await interviewAi(db, actor, input.ai);
+      await interviewAi(db, actor, requestedAi);
       await db.query(
         "UPDATE forgia_interview SET provider=$2,model=$3 WHERE id=$1",
-        [id, input.ai.provider, input.ai.model],
+        [id, requestedAi.provider, requestedAi.model],
       );
-      row.provider = input.ai.provider;
-      row.model = input.ai.model;
+      row.provider = requestedAi.provider;
+      row.model = requestedAi.model;
     }
     if (!aiProviderSchema.safeParse(row.provider).success)
       fail(
@@ -326,7 +340,7 @@ export async function turnInterview(
     const history = [...row.history];
     const submittedAt = new Date().toISOString();
     const priorDraft =
-      input.contextOnly && row.output?.reply.kind === "question"
+      contextOnly && row.output?.reply.kind === "question"
         ? (row.output.pendingContext
             ? row.output.priorDraft
             : row.draftAnswer) || ""
@@ -343,22 +357,26 @@ export async function turnInterview(
         consulted: row.output.consulted,
       });
     }
-    if (input.contextOnly && (input.answer || turnAttachments.length)) {
+    if (contextOnly && (submittedAnswer || turnAttachments.length)) {
       if (!row.output) fail(409, "L’intervista non è ancora avviata.");
       history.push({
         kind: "note",
         question: "Informazioni aggiuntive fornite dall’utente",
-        answer: input.answer || "Allegati aggiuntivi",
+        answer: submittedAnswer || "Allegati aggiuntivi",
         answerAt: submittedAt,
         ...(turnAttachments.length ? { attachments: turnAttachments } : {}),
         skillVersion: row.output.skillVersion,
         consulted: row.output.consulted,
       });
-    } else if (!input.contextOnly && row.output?.reply.kind === "question") {
-      if (!input.answer) fail(400, "Inserisci la risposta alla domanda.");
+    } else if (
+      !isPropose &&
+      !contextOnly &&
+      row.output?.reply.kind === "question"
+    ) {
+      if (!submittedAnswer) fail(400, "Inserisci la risposta alla domanda.");
       history.push({
         question: row.output.reply.question,
-        answer: input.answer,
+        answer: submittedAnswer,
         questionAt: row.output.questionAt,
         answerAt: submittedAt,
         ...(turnAttachments.length ? { attachments: turnAttachments } : {}),
@@ -366,34 +384,46 @@ export async function turnInterview(
         consulted: row.output.consulted,
       });
     } else if (
-      row.state === "ready" &&
-      !input.contextOnly &&
-      !input.answer &&
+      (row.state === "ready" || isPropose) &&
+      !contextOnly &&
+      !submittedAnswer &&
       turnAttachments.length
     ) {
       history.push({
         kind: "note",
-        question: "Allegati iniziali",
-        answer: "Allegati iniziali",
+        question: isPropose ? "Allegati per la proposta" : "Allegati iniziali",
+        answer: isPropose ? "Allegati per la proposta" : "Allegati iniziali",
         answerAt: submittedAt,
         attachments: turnAttachments,
-        skillVersion: "",
-        consulted: [],
+        skillVersion: row.output?.skillVersion ?? "",
+        consulted: row.output?.consulted ?? [],
       });
-    } else if (!input.contextOnly && input.answer)
+    } else if (!isPropose && !contextOnly && submittedAnswer)
       fail(400, "Non è presente una domanda a cui rispondere.");
-    if (history.length > 40)
+    if (row.mode === "existing" && row.originalTicket?.id) {
+      const sameTicketRunning = await db.query(
+        `SELECT 1 FROM forgia_interview WHERE project_id=$1 AND owner_id=$2 AND id<>$3 AND mode='existing' AND original_ticket->>'id'=$4 AND state='running' AND (expires_at IS NULL OR expires_at>now()) LIMIT 1`,
+        [projectId, actor, id, row.originalTicket.id],
+      );
+      if (sameTicketRunning.rowCount)
+        fail(
+          409,
+          "È già in corso un’altra intervista su questo ticket. Attendi il completamento prima di continuare.",
+        );
+    }
+    if (history.length > 100)
       fail(409, "L’intervista ha raggiunto il limite di turni.");
+    const expiresSeconds = Math.ceil((getConfig().piTimeoutMs + 60000) / 1000);
     await db.query(
-      "UPDATE forgia_interview SET state='running',execution_id=$2,draft_answer=$3,output=$4,expires_at=now()+interval '3 minutes',revision=revision+1,updated_at=now() WHERE id=$1",
+      "UPDATE forgia_interview SET state='running',execution_id=$2,draft_answer=$3,output=$4,expires_at=now()+($5*interval '1 second'),revision=revision+1,updated_at=now() WHERE id=$1",
       [
         id,
         execution,
-        input.answer,
+        submittedAnswer,
         row.output
           ? JSON.stringify({
               ...row.output,
-              pendingContext: input.contextOnly,
+              pendingContext: contextOnly,
               pendingAnswerAt: submittedAt,
               ...(priorDraft ? { priorDraft } : {}),
               ...(priorDraft
@@ -405,6 +435,7 @@ export async function turnInterview(
                 : {}),
             })
           : null,
+        expiresSeconds,
       ],
     );
     return {
@@ -412,7 +443,7 @@ export async function turnInterview(
       ticket,
       history,
       project: await authorize(db, actor, projectId),
-      repositories: await repositoryArchives(db, projectId),
+      repositories: await repositoryRefs(db, projectId),
       attachmentRows,
       projectKnowledge: row.useProjectKnowledge
         ? await listEnabledProjectKnowledge(db, projectId)
@@ -423,7 +454,7 @@ export async function turnInterview(
   try {
     setActiveDiagnosticOperation({ step: "acquire-ai" });
     ai = await acquireAi(actor, context.row.provider);
-    if (input.ai && ai.revision !== input.ai.revision)
+    if (requestedAi && ai.revision !== requestedAi.revision)
       fail(409, "Il collegamento AI è cambiato. Aggiorna i dati.");
     await transaction(async (db) => {
       await lockProjects(db);
@@ -454,9 +485,15 @@ export async function turnInterview(
       );
     }, database);
     setActiveDiagnosticOperation({ step: "resolve-attachments" });
+    const inlineTexts = [
+      submittedAnswer,
+      ...(context.row.history.length === 0 ? [context.row.topic] : []),
+      ...context.projectKnowledge.map((item) => item.content),
+    ];
     const attachments = await resolveTurnAttachments(
       context.attachmentRows,
       id,
+      inlineTexts,
     );
     setActiveDiagnosticOperation({ step: "execute-runtime" });
     const output = await executeInterview(
@@ -473,6 +510,8 @@ export async function turnInterview(
         ...(ai.baseUrl ? { baseUrl: ai.baseUrl } : {}),
         credential: ai.credential,
         sessionKey: id,
+        sessionEpoch: context.row.sessionEpoch,
+        ...(isPropose ? { forceProposal: true } : {}),
         jobId: execution,
         supportsHierarchy: ticketingProvider(context.ticket.provider)
           .supportsHierarchy,
@@ -636,4 +675,18 @@ export async function saveProposal(
     );
   });
   return getInterview(actor, projectId, id);
+}
+
+export async function openInterviewStream(
+  actor: string,
+  projectId: string,
+  id: string,
+  signal: AbortSignal,
+) {
+  const row = await transaction(async (db) => {
+    const current = await readInterview(db, actor, projectId, id);
+    return { state: current.state, executionId: current.executionId };
+  });
+  if (row.state !== "running" || !row.executionId) return null;
+  return openRuntimeStream(row.executionId, signal);
 }

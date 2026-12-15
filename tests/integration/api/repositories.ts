@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   gitFailureReason,
   gitFailureMessages,
@@ -141,13 +143,15 @@ export async function verifyRepositories(
   const probe = await json(await admin.post(base + "/probe", { data: input }));
   assert.deepEqual(probe.branches, ["develop", "main"]);
   assert.equal(probe.defaultBranch, "main");
-  const copy = async (repoId: string) =>
-    (
-      await db.query(
-        "SELECT content FROM public.forgia_repository_snapshot WHERE repository_id=$1",
-        [repoId],
-      )
-    ).rows[0]?.content as Buffer | undefined;
+  const defaultCompanyId = "00000000-0000-4000-8000-000000000001";
+  const checkoutDir = (repoId: string) =>
+    join(".data/git-test-repos", defaultCompanyId, id, repoId);
+  const copy = async (repoId: string) => {
+    const dir = checkoutDir(repoId);
+    if (!existsSync(dir)) return undefined;
+    assert.equal(existsSync(join(dir, ".git")), false);
+    return readFileSync(join(dir, "README.md"));
+  };
   const failedInput = {
     ...input,
     url: "https://git-fixture:9443/clone-fails.git",
@@ -555,15 +559,7 @@ export async function verifyRepositories(
     ).rowCount,
     0,
   );
-  assert.equal(
-    (
-      await db.query(
-        "SELECT 1 FROM public.forgia_repository_snapshot WHERE repository_id=$1",
-        [publicRepo.id],
-      )
-    ).rowCount,
-    0,
-  );
+  assert.equal(existsSync(checkoutDir(publicRepo.id)), false);
   const again = await admin.post(
     `/api/projects/${otherProject.id}/repositories`,
     { headers, data: input },

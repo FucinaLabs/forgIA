@@ -67,8 +67,27 @@ test("resolveTurnAttachments blocks local, metadata, and internal runtime hosts 
       "00000000-0000-4000-8000-000000000001",
     );
     assert.equal(fetchCalled, false, `Must not fetch blocked URL: ${url}`);
-    assert.match(result.documents[0]!.content, /non consentito/);
+    assert.match(result!.documents[0]!.content, /non consentito/);
   }
+
+  globalThis.fetch = async (url) =>
+    new Response(`Fetched ${String(url)}`, {
+      status: 200,
+      headers: { "content-type": "text/plain" },
+    });
+  const inline = await resolveTurnAttachments(
+    [],
+    "00000000-0000-4000-8000-000000000001",
+    [
+      "Vedi https://docs.example.test/spec. e ignora http://127.0.0.1:3000/internal",
+    ],
+  );
+  assert.equal(inline?.documents.length, 1);
+  assert.equal(inline?.documents[0]?.url, "https://docs.example.test/spec");
+  assert.equal(
+    inline?.documents[0]?.content,
+    "Fetched https://docs.example.test/spec",
+  );
 });
 
 test("aiRuntime redacts nested OAuth access and refresh credentials in diagnostic logs", async (t) => {

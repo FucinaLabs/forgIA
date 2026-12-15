@@ -18,7 +18,6 @@ import {
   readInterview,
 } from "./store";
 import type { AiConnection } from "../../../shared/schemas/ai";
-import { interviewLinkAttachmentSchema } from "../../../shared/schemas/saved-interviews";
 
 import {
   INTERVIEW_ATTACHMENT_LIMITS,
@@ -211,9 +210,7 @@ function sanitizeAttachmentName(raw: string, fallback: string) {
   return clean || fallback;
 }
 
-type AddAttachmentInput =
-  | { kind: "file"; filename: string; data: Buffer }
-  | { kind: "link"; url: string; name?: string };
+type AddAttachmentInput = { kind: "file"; filename: string; data: Buffer };
 
 export async function addInterviewAttachment(
   actor: string,
@@ -249,72 +246,51 @@ export async function addInterviewAttachment(
       );
 
     const id = requestId || randomUUID();
-    if (input.kind === "link") {
-      const parsed = interviewLinkAttachmentSchema.safeParse({
-        kind: "link",
-        url: input.url,
-        ...(input.name ? { name: input.name } : {}),
-      });
-      if (!parsed.success)
-        fail(400, "Inserisci un URL http o https valido senza credenziali.");
-      const urlObj = new URL(parsed.data.url);
-      const name = sanitizeAttachmentName(
-        parsed.data.name ||
-          `${urlObj.hostname}${urlObj.pathname === "/" ? "" : urlObj.pathname}`,
-        urlObj.hostname,
+    const imageMime = detectImageMime(input.data);
+    if (imageMime) {
+      const aiRow = (
+        await db.query<Pick<AiConnection, "models">>(
+          "SELECT models FROM forgia_ai_connection WHERE owner_id=$1 AND provider=$2",
+          [actor, row.provider],
+        )
+      ).rows[0];
+      const modelInfo = aiRow?.models.find((item) => item.id === row.model);
+      const selectionError = validateAttachmentSelection(
+        input.data,
+        input.filename,
+        attachments,
+        modelInfo?.supportsImages !== false,
       );
+      if (selectionError) fail(422, selectionError);
+      const name = sanitizeAttachmentName(input.filename, "immagine");
       await db.query(
-        `INSERT INTO forgia_interview_attachment(id,interview_id,kind,name,mime_type,size_bytes,url)
-         VALUES($1,$2,'link',$3,'text/uri-list',0,$4)`,
-        [id, interviewId, name, parsed.data.url],
+        `INSERT INTO forgia_interview_attachment(id,interview_id,kind,name,mime_type,size_bytes,content)
+           VALUES($1,$2,'image',$3,$4,$5,$6)`,
+        [id, interviewId, name, imageMime, input.data.length, input.data],
       );
     } else {
-      const imageMime = detectImageMime(input.data);
-      if (imageMime) {
-        const aiRow = (
-          await db.query<Pick<AiConnection, "models">>(
-            "SELECT models FROM forgia_ai_connection WHERE owner_id=$1 AND provider=$2",
-            [actor, row.provider],
-          )
-        ).rows[0];
-        const modelInfo = aiRow?.models.find((item) => item.id === row.model);
-        const selectionError = validateAttachmentSelection(
-          input.data,
-          input.filename,
-          attachments,
-          modelInfo?.supportsImages !== false,
+      const textFile = validateTextAttachment(input.data, input.filename);
+      if (!textFile)
+        fail(
+          400,
+          "Formato o dimensione non valida: carica immagini PNG/JPEG/WebP o file testuali (.txt, .log, .md, .json, .csv, .xml, .yaml) fino a 256 KiB.",
         );
-        if (selectionError) fail(422, selectionError);
-        const name = sanitizeAttachmentName(input.filename, "immagine");
-        await db.query(
-          `INSERT INTO forgia_interview_attachment(id,interview_id,kind,name,mime_type,size_bytes,content)
-           VALUES($1,$2,'image',$3,$4,$5,$6)`,
-          [id, interviewId, name, imageMime, input.data.length, input.data],
-        );
-      } else {
-        const textFile = validateTextAttachment(input.data, input.filename);
-        if (!textFile)
-          fail(
-            400,
-            "Formato o dimensione non valida: carica immagini PNG/JPEG/WebP o file testuali (.txt, .log, .md, .json, .csv, .xml, .yaml) fino a 256 KiB.",
-          );
-        const name = sanitizeAttachmentName(input.filename, "allegato.txt");
-        await db.query(
-          `INSERT INTO forgia_interview_attachment(id,interview_id,kind,name,mime_type,size_bytes,text_content)
+      const name = sanitizeAttachmentName(input.filename, "allegato.txt");
+      await db.query(
+        `INSERT INTO forgia_interview_attachment(id,interview_id,kind,name,mime_type,size_bytes,text_content)
            VALUES($1,$2,'text',$3,$4,$5,$6)`,
-          [
-            id,
-            interviewId,
-            name,
-            textFile.mimeType,
-            input.data.length,
-            textFile.text,
-          ],
-        );
-      }
+        [
+          id,
+          interviewId,
+          name,
+          textFile.mimeType,
+          input.data.length,
+          textFile.text,
+        ],
+      );
     }
     await db.query(
-      "UPDATE forgia_interview SET revision=revision+1,updated_at=now(),output=CASE WHEN output IS NULL THEN NULL ELSE output || '{\"contextDirty\":true}'::jsonb END WHERE id=$1",
+      "UPDATE forgia_interview SET revision=revision+1,updated_at=now(),output=CASE WHEN state='proposal' AND output IS NOT NULL THEN output || '{\"contextDirty\":true}'::jsonb ELSE output END WHERE id=$1",
       [interviewId],
     );
     await projectAudit(
@@ -362,8 +338,13 @@ export async function removeInterviewAttachment(
       [attachmentId, interviewId],
     );
     if (!deleted.rowCount) fail(404, "Allegato non trovato.");
+    const wasAnalyzed = row.history.some((entry) =>
+      (entry.attachments ?? []).some((att) => att.id === attachmentId),
+    );
     await db.query(
-      "UPDATE forgia_interview SET revision=revision+1,updated_at=now(),output=CASE WHEN output IS NULL THEN NULL ELSE output || '{\"contextDirty\":true}'::jsonb END WHERE id=$1",
+      wasAnalyzed
+        ? "UPDATE forgia_interview SET revision=revision+1,runtime_session_epoch=runtime_session_epoch+1,updated_at=now(),output=CASE WHEN output IS NULL THEN NULL ELSE output || '{\"contextDirty\":true}'::jsonb END WHERE id=$1"
+        : "UPDATE forgia_interview SET revision=revision+1,updated_at=now() WHERE id=$1",
       [interviewId],
     );
     await projectAudit(
@@ -427,11 +408,45 @@ export async function readTurnAttachmentRows(
   ).rows;
 }
 
+function extractInlineLinkUrls(
+  texts: readonly string[],
+  excludeUrls: ReadonlySet<string> = new Set(),
+  limit = 5,
+): string[] {
+  if (limit <= 0) return [];
+  const seen = new Set(excludeUrls);
+  const found: string[] = [];
+  for (const text of texts) {
+    if (!text) continue;
+    for (const match of text.matchAll(/https?:\/\/[^\s<>()[\]"'`]+/gi)) {
+      const candidate = match[0].replace(/[.,;:!?)]+$/, "");
+      if (seen.has(candidate)) continue;
+      let parsed: URL;
+      try {
+        parsed = new URL(candidate);
+      } catch {
+        continue;
+      }
+      if (
+        (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+        parsed.username ||
+        parsed.password ||
+        isBlockedLinkHost(parsed.href)
+      )
+        continue;
+      seen.add(parsed.href);
+      found.push(parsed.href);
+      if (found.length >= limit) return found;
+    }
+  }
+  return found;
+}
+
 export async function resolveTurnAttachments(
   rows: StoredTurnAttachment[],
   interviewId: string,
+  inlineTexts: readonly string[] = [],
 ) {
-  if (!rows.length) return undefined;
   const images: { name: string; mimeType: string; data: string }[] = [];
   const documents: {
     kind: "text" | "link";
@@ -439,6 +454,7 @@ export async function resolveTurnAttachments(
     url?: string;
     content: string;
   }[] = [];
+  const seenUrls = new Set<string>();
   for (const row of rows) {
     if (
       row.kind === "image" &&
@@ -459,6 +475,7 @@ export async function resolveTurnAttachments(
         content: row.textContent,
       });
     } else if (row.kind === "link" && row.url) {
+      seenUrls.add(row.url);
       documents.push({
         kind: "link",
         name: row.name,
@@ -466,6 +483,22 @@ export async function resolveTurnAttachments(
         content: await fetchLinkContext(row.url, interviewId),
       });
     }
+  }
+  const inlineLimit = Math.min(
+    5,
+    Math.max(0, INTERVIEW_ATTACHMENT_LIMITS.maxCount - documents.length),
+  );
+  const inlineUrls = extractInlineLinkUrls(inlineTexts, seenUrls, inlineLimit);
+  if (inlineUrls.length) {
+    const fetched = await Promise.all(
+      inlineUrls.map(async (url) => ({
+        kind: "link" as const,
+        name: new URL(url).hostname,
+        url,
+        content: await fetchLinkContext(url, interviewId),
+      })),
+    );
+    documents.push(...fetched);
   }
   if (!images.length && !documents.length) return undefined;
   return { images, documents };

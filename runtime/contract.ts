@@ -5,10 +5,12 @@ import {
   interviewOutputSchema,
 } from "../shared/schemas/interviews.ts";
 
-export const MAX_INPUT = 48 * 1024 * 1024;
+export const MAX_INPUT = 32 * 1024 * 1024;
 export const interviewInput = interviewTurnSchema.extend({
   supportsHierarchy: z.boolean().optional(),
   sessionKey: z.uuid().optional(),
+  sessionEpoch: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+  forceProposal: z.boolean().optional(),
   jobId: z.uuid().optional(),
   provider: z.enum([
     "openai",
@@ -30,14 +32,11 @@ export const interviewInput = interviewTurnSchema.extend({
         id: z.uuid(),
         name: z.string().min(1).max(160),
         commit: z.string().regex(/^[a-f0-9]{40,64}$/),
-        archive: z
-          .string()
-          .min(1)
-          .max(44 * 1024 * 1024),
+        path: z.string().regex(/^[a-f0-9-]{36}\/[a-f0-9-]{36}\/[a-f0-9-]{36}$/),
       }),
     )
     .min(1)
-    .max(20),
+    .max(50),
   attachments: z
     .strictObject({
       images: z
@@ -86,6 +85,31 @@ export const interviewReply = interviewOutputSchema.shape.reply;
 export const interviewOutput = interviewOutputSchema.omit({
   executionId: true,
 });
+
+export const runtimeStreamEventSchema = z.discriminatedUnion("type", [
+  z.strictObject({
+    type: z.literal("stage"),
+    stage: z.enum(["queued", "preparing", "starting", "thinking", "completed"]),
+    queuePosition: z.number().int().min(1).max(100).optional(),
+    queueLength: z.number().int().min(1).max(100).optional(),
+  }),
+  z.strictObject({
+    type: z.literal("text"),
+    delta: z.string().max(16384),
+  }),
+  z.strictObject({
+    type: z.literal("thinking"),
+    delta: z.string().max(16384),
+  }),
+  z.strictObject({
+    type: z.literal("tool"),
+    tool: z.enum(["read", "grep", "find", "ls", "propose_ticket"]),
+    detail: z.string().max(240).optional(),
+  }),
+  z.strictObject({ type: z.literal("done") }),
+  z.strictObject({ type: z.literal("error"), code: z.string().max(64) }),
+]);
+export type RuntimeStreamEvent = z.infer<typeof runtimeStreamEventSchema>;
 
 export async function readJson(
   stream: AsyncIterable<Uint8Array>,

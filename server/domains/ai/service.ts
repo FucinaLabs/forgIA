@@ -322,25 +322,24 @@ const apiKeyCredentialSchema = z.strictObject({
 
 export async function acquireAi(actor: string, provider: string) {
   const database = getDatabase();
-  return transaction(async (db) => {
-    await lockProjects(db);
-    await authorizeAi(db, actor);
-    const personal = (
-      await db.query<{
-        encrypted: Buffer;
-        baseUrl: string;
-        revision: number;
-        busy: boolean;
-      }>(
-        `SELECT credential_encrypted AS encrypted,base_url AS "baseUrl",revision,lease_until>now() AS busy FROM forgia_ai_connection WHERE owner_id=$1 AND provider=$2 FOR UPDATE`,
-        [actor, provider],
-      )
-    ).rows[0];
-    if (
-      provider !== "openai-codex" &&
-      provider !== "anthropic" &&
-      provider !== "github-copilot"
-    ) {
+  if (
+    provider !== "openai-codex" &&
+    provider !== "anthropic" &&
+    provider !== "github-copilot"
+  ) {
+    return transaction(async (db) => {
+      await lockProjects(db);
+      await authorizeAi(db, actor);
+      const personal = (
+        await db.query<{
+          encrypted: Buffer;
+          baseUrl: string;
+          revision: number;
+        }>(
+          `SELECT credential_encrypted AS encrypted,base_url AS "baseUrl",revision FROM forgia_ai_connection WHERE owner_id=$1 AND provider=$2`,
+          [actor, provider],
+        )
+      ).rows[0];
       if (!personal) fail(409, "Collega il provider AI in Integrazioni.");
       const parsed = apiKeyCredentialSchema.parse(
         JSON.parse(
@@ -358,44 +357,89 @@ export async function acquireAi(actor: string, provider: string) {
         lease: "",
         revision: personal.revision,
       };
-    }
-    const row = personal;
-    if (!row) fail(409, "Collega il tuo account AI in Integrazioni.");
-    if (row.busy)
-      fail(
-        409,
-        "Questo account AI sta completando un’altra attività. Riprova tra poco.",
+    }, database);
+  }
+  const lease = randomUUID();
+  let locked: {
+    credential: z.infer<typeof oauthCredentialSchema>;
+    revision: number;
+  } | null = null;
+  // Lock only around OAuth token check/refresh so the same user can run parallel turns on distinct tickets.
+  for (let attempt = 0; attempt < 25; attempt++) {
+    locked = await transaction(async (db) => {
+      await lockProjects(db);
+      await authorizeAi(db, actor);
+      const row = (
+        await db.query<{
+          encrypted: Buffer;
+          revision: number;
+          busy: boolean;
+        }>(
+          `SELECT credential_encrypted AS encrypted,revision,lease_until>now() AS busy FROM forgia_ai_connection WHERE owner_id=$1 AND provider=$2 FOR UPDATE`,
+          [actor, provider],
+        )
+      ).rows[0];
+      if (!row) fail(409, "Collega il tuo account AI in Integrazioni.");
+      if (row.busy) return null;
+      const credential = oauthCredentialSchema.parse(
+        JSON.parse(
+          decryptValue(row.encrypted, "ai-credential", scope(actor, provider)),
+        ),
       );
-    const credential = oauthCredentialSchema.parse(
-      JSON.parse(
-        decryptValue(row.encrypted, "ai-credential", scope(actor, provider)),
-      ),
+      await db.query(
+        "UPDATE forgia_ai_connection SET lease_id=$3,lease_until=now()+interval '30 seconds' WHERE owner_id=$1 AND provider=$2",
+        [actor, provider, lease],
+      );
+      return { credential, revision: row.revision };
+    }, database);
+    if (locked) break;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  if (!locked)
+    fail(
+      409,
+      "Questo account AI sta aggiornando l’accesso. Riprova tra un attimo.",
     );
+  try {
     const resolved = z
       .strictObject({ credential: oauthCredentialSchema })
-      .parse(await aiRuntime({ action: "resolve", provider, credential }));
-    const lease = randomUUID();
-    await db.query(
-      "UPDATE forgia_ai_connection SET credential_encrypted=$3,lease_id=$4,lease_until=now()+interval '3 minutes' WHERE owner_id=$1 AND provider=$2",
-      [
-        actor,
-        provider,
-        encryptValue(
-          JSON.stringify(resolved.credential),
-          "ai-credential",
-          scope(actor, provider),
-        ),
-        lease,
-      ],
-    );
+      .parse(
+        await aiRuntime({
+          action: "resolve",
+          provider,
+          credential: locked.credential,
+        }),
+      );
+    await transaction(async (db) => {
+      await lockProjects(db);
+      const updated = await db.query(
+        "UPDATE forgia_ai_connection SET credential_encrypted=$4,lease_id=NULL,lease_until=NULL WHERE owner_id=$1 AND provider=$2 AND lease_id=$3 AND revision=$5",
+        [
+          actor,
+          provider,
+          lease,
+          encryptValue(
+            JSON.stringify(resolved.credential),
+            "ai-credential",
+            scope(actor, provider),
+          ),
+          locked.revision,
+        ],
+      );
+      if (!updated.rowCount)
+        fail(409, "Il collegamento AI è cambiato. Riprova l’intervista.");
+    }, database);
     return {
       apiKey: "",
       baseUrl: undefined,
       credential: resolved.credential,
-      lease,
-      revision: row.revision,
+      lease: "",
+      revision: locked.revision,
     };
-  }, database);
+  } catch (error) {
+    await releaseAi(actor, provider, lease).catch(() => undefined);
+    throw error;
+  }
 }
 export async function assertAiCurrent(
   db: pg.PoolClient,
@@ -405,15 +449,13 @@ export async function assertAiCurrent(
   revision: number,
 ) {
   await authorizeAi(db, actor);
-  if (!lease) return;
-  if (
-    !(
-      await db.query(
-        "SELECT 1 FROM forgia_ai_connection WHERE owner_id=$1 AND provider=$2 AND lease_id=$3 AND revision=$4 AND lease_until>now()",
-        [actor, provider, lease, revision],
-      )
-    ).rowCount
-  )
+  const row = (
+    await db.query<{ leaseId: string | null }>(
+      `SELECT lease_id AS "leaseId" FROM forgia_ai_connection WHERE owner_id=$1 AND provider=$2 AND revision=$3`,
+      [actor, provider, revision],
+    )
+  ).rows[0];
+  if (!row || (lease && row.leaseId !== lease))
     fail(409, "Il collegamento AI è cambiato. Riprova l’intervista.");
 }
 export async function releaseAi(

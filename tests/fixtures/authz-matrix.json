@@ -246,6 +246,9 @@
   "projects/[id]/interviews/[interviewId]/index.post.ts": {
     "policy": "member"
   },
+  "projects/[id]/interviews/[interviewId]/stream.get.ts": {
+    "policy": "member"
+  },
   "projects/[id]/interviews/index.get.ts": {
     "policy": "member"
   },

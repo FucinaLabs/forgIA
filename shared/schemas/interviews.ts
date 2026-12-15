@@ -11,7 +11,7 @@ export const interviewTurnSchema = z.strictObject({
         answer: z.string().min(1).max(12000),
       }),
     )
-    .max(40),
+    .max(100),
   provider: aiProviderSchema,
   model: z.string().trim().min(1).max(200),
   apiKey: z.string().min(1).max(4096),

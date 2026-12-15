@@ -1,6 +1,6 @@
 import { recordDiagnostic } from "../audit/diagnostics";
 import { failureCategory } from "../audit/failure";
-import { runtimeStatus } from "./preview";
+import { releaseRuntimeSession } from "./preview";
 import { randomUUID } from "node:crypto";
 import { getDatabase, transaction } from "../../lib/database";
 import { fail } from "../../lib/security";
@@ -381,6 +381,6 @@ export async function publishInterview(
         await db.query("DELETE FROM forgia_interview WHERE id=$1", [id]);
     }, database);
   }
-  await runtimeStatus(id, true);
+  await releaseRuntimeSession(id);
   return result;
 }

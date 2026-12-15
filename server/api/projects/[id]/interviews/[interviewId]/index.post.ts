@@ -27,7 +27,7 @@ export default defineEventHandler(async (event) => {
     return checkInterview(actor.id, project, id, input.revision);
   if (input.action === "editAnswer")
     return editInterviewAnswer(actor.id, project, id, input);
-  if (input.action === "turn")
+  if (input.action === "turn" || input.action === "propose")
     return turnInterview(actor.id, project, id, input);
   if (input.action === "proposal")
     return saveProposal(actor.id, project, id, input);

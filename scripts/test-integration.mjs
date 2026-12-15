@@ -1,4 +1,4 @@
-import { mkdirSync, chmodSync, writeFileSync } from "node:fs";
+import { mkdirSync, chmodSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 const compose = [
   "compose",
@@ -16,6 +16,9 @@ function command(executable, args, env = process.env) {
 }
 try {
   mkdirSync(".data/git-test", { recursive: true });
+  rmSync(".data/git-test-repos", { recursive: true, force: true });
+  mkdirSync(".data/git-test-repos", { recursive: true });
+  chmodSync(".data/git-test-repos", 0o777);
   writeFileSync(
     ".data/git-test/pi-runtime-token",
     "runtime-http-only-fixture-token-32-characters",

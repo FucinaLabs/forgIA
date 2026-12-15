@@ -316,6 +316,10 @@ test("request diagnostics redact secrets in values, extract dev/prod frames, DB 
     confirmed: true,
     projectId: "00000000-0000-4000-8000-000000000001",
   });
+  assert.equal(
+    diagnosticInputDetails({ action: "propose" }).fields.action,
+    "propose",
+  );
   assert.ok(
     inputDetails.omitted.some(
       (item) =>

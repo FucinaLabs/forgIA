@@ -5,6 +5,8 @@ import type {
   ProjectCreateInput,
   ProjectUpdateInput,
 } from "../../../shared/types/projects";
+import { removeProjectCheckouts } from "../repositories/git";
+import { releaseRuntimeSession } from "../interviews/preview";
 import {
   assertClientProjectCreation,
   assertProjectCapability,
@@ -105,13 +107,14 @@ export function transferProject(
     }),
   );
 }
-export function changeProjectState(
+export async function changeProjectState(
   actorId: string,
   id: string,
   action: "archive" | "reactivate" | "delete" | "restore" | "purge",
   revision: number,
 ) {
-  return transaction(async (db) => {
+  let cleanup: { companyId: string; interviewIds: string[] } | undefined;
+  const result = await transaction(async (db) => {
     await lockProjects(db);
     const project = await readProject(db, actorId, id);
     assertProjectCapability(project, `project.${action}`);
@@ -136,9 +139,34 @@ export function changeProjectState(
       ).rowCount
     )
       fail(409, "Il repository ha un’attività in corso. Riprova al termine.");
-    if (action === "purge")
+    if (
+      action === "purge" &&
+      (
+        await db.query(
+          "SELECT 1 FROM forgia_interview WHERE project_id=$1 AND state='running' AND (expires_at IS NULL OR expires_at>now()) LIMIT 1",
+          [id],
+        )
+      ).rowCount
+    )
+      fail(
+        409,
+        "Attendi il completamento dell’intervista in corso sul progetto prima di eliminarlo definitivamente.",
+      );
+    if (action === "purge") {
+      const companyId = (
+        await db.query<{ id: string }>(
+          "SELECT coalesce(nullif(current_setting('forgia.organization_id',true),''),'00000000-0000-4000-8000-000000000001') AS id",
+        )
+      ).rows[0]!.id;
+      const interviewIds = (
+        await db.query<{ id: string }>(
+          "SELECT id FROM forgia_interview WHERE project_id=$1",
+          [id],
+        )
+      ).rows.map((row) => row.id);
+      cleanup = { companyId, interviewIds };
       await db.query("DELETE FROM forgia_project WHERE id = $1", [id]);
-    else {
+    } else {
       const assignment = {
         archive: "archived_at = now()",
         reactivate: "archived_at = NULL",
@@ -158,4 +186,10 @@ export function changeProjectState(
     );
     return { updated: true };
   });
+  if (cleanup) {
+    await removeProjectCheckouts(cleanup.companyId, id).catch(() => undefined);
+    for (const interviewId of cleanup.interviewIds)
+      await releaseRuntimeSession(interviewId).catch(() => undefined);
+  }
+  return result;
 }

@@ -6,7 +6,6 @@ import { useQuery } from "@tanstack/vue-query";
 import { interviewOptions, interviewKeys } from "~/queries/interviews";
 import {
   interviewCommandSchema,
-  interviewLinkAttachmentSchema,
   type InterviewAttachment,
   type InterviewCommand,
   type SavedInterview,
@@ -27,6 +26,7 @@ const props = defineProps<{
 }>();
 
 const { tx, locale, localizedSchema, formatDate } = useAppLocale();
+const { identity } = useIdentity();
 const formatTokens = (value: number) =>
   new Intl.NumberFormat(locale.value).format(value);
 const request = useOrganizationFetch(),
@@ -39,7 +39,7 @@ const query = useQuery(
     refetchInterval: (entry: { state: { data?: SavedInterview } }) =>
       action.busy.value ||
       ["running", "publishing"].includes(entry.state.data?.state || "")
-        ? 3000
+        ? 2000
         : false,
   })),
 );
@@ -93,9 +93,6 @@ const hasUnsupportedImages = computed(
     !!data.value?.attachments?.some((item) => item.kind === "image"),
 );
 const attachmentPicker = useTemplateRef<HTMLInputElement>("attachmentPicker");
-const addingLinkTarget = ref<"reply" | "context" | null>(null),
-  linkUrl = ref(""),
-  linkName = ref("");
 const publicationStarted = computed(
   () => !!data.value?.output?.publishedTickets?.length,
 );
@@ -143,25 +140,31 @@ function formatAttachmentSize(sizeBytes: number) {
   if (sizeBytes < 1024 * 1024) return `${Math.round(sizeBytes / 1024)} KB`;
   return `${(sizeBytes / (1024 * 1024)).toFixed(1)} MB`;
 }
-async function syncAttachmentsResult(result: {
-  revision: number;
-  attachments: InterviewAttachment[];
-}) {
+async function syncAttachmentsResult(
+  result: {
+    revision: number;
+    attachments: InterviewAttachment[];
+  },
+  removed = false,
+) {
   const current = $queryClient.getQueryData<SavedInterview>(
     interviewKeys.detail(scope, props.projectId, props.id),
   );
-  if (current)
+  if (current) {
+    const markDirty = removed || current.state === "proposal";
     $queryClient.setQueryData(
       interviewKeys.detail(scope, props.projectId, props.id),
       {
         ...current,
         revision: result.revision,
         attachments: result.attachments,
-        output: current.output
-          ? { ...current.output, contextDirty: true }
-          : null,
+        output:
+          current.output && markDirty
+            ? { ...current.output, contextDirty: true }
+            : current.output,
       },
     );
+  }
   await $queryClient.invalidateQueries({
     queryKey: interviewKeys.detail(scope, props.projectId, props.id),
   });
@@ -203,34 +206,9 @@ function onPasteAttachment(event: ClipboardEvent) {
   event.preventDefault();
   void uploadAttachmentFile(file);
 }
-async function submitLinkAttachment() {
-  if (!data.value || busy.value || !canEditAttachments.value) return;
-  phase.value = "Salvataggio link…";
-  await action.run(async () => {
-    const result = await request<{
-      revision: number;
-      attachments: InterviewAttachment[];
-    }>(`/api/projects/${props.projectId}/interviews/${props.id}/attachments`, {
-      method: "POST",
-      body: {
-        kind: "link",
-        revision: data.value!.revision,
-        url: linkUrl.value,
-        ...(linkName.value.trim() ? { name: linkName.value.trim() } : {}),
-      },
-      retry: 0,
-    });
-    await syncAttachmentsResult(result);
-    linkUrl.value = "";
-    linkName.value = "";
-    addingLinkTarget.value = null;
-  });
-}
-function toggleLinkForm(target: "reply" | "context") {
-  addingLinkTarget.value = addingLinkTarget.value === target ? null : target;
-}
 async function deleteAttachment(attachmentId: string) {
   if (!data.value || busy.value || !canEditAttachments.value) return;
+  const wasAnalyzed = sentAttachmentIds.value.has(attachmentId);
   phase.value = "Rimozione allegato…";
   await action.run(async () => {
     const result = await request<{
@@ -240,7 +218,7 @@ async function deleteAttachment(attachmentId: string) {
       `/api/projects/${props.projectId}/interviews/${props.id}/attachments/${attachmentId}?revision=${data.value!.revision}`,
       { method: "DELETE", retry: 0 },
     );
-    await syncAttachmentsResult(result);
+    await syncAttachmentsResult(result, wasAnalyzed);
   });
 }
 async function changeModel(value: string) {
@@ -263,6 +241,122 @@ const pendingTurn = ref<{
   submittedAt: string;
 } | null>(null);
 const turnInProgress = ref(false);
+const proposePending = ref(false);
+const streamText = ref("");
+const streamTool = ref("");
+const streamStage = ref("");
+const streamQueuePosition = ref<number | undefined>(undefined);
+let streamAbort: AbortController | null = null;
+let streamActive = false;
+function stopStream(clear = true) {
+  streamAbort?.abort();
+  streamAbort = null;
+  streamActive = false;
+  if (clear) {
+    streamText.value = "";
+    streamTool.value = "";
+    streamStage.value = "";
+    streamQueuePosition.value = undefined;
+  }
+}
+function formatStreamTool(tool: string, detail?: string) {
+  switch (tool) {
+    case "read":
+      return detail
+        ? tx("Lettura di {value0}…", { value0: detail })
+        : tx("Lettura file del repository…");
+    case "grep":
+      return detail
+        ? tx("Ricerca nel codice ({value0})…", { value0: detail })
+        : tx("Ricerca nel codice…");
+    case "find":
+      return detail
+        ? tx("Esplorazione file ({value0})…", { value0: detail })
+        : tx("Esplorazione dei file…");
+    case "ls":
+      return detail
+        ? tx("Elenco cartella {value0}…", { value0: detail })
+        : tx("Elenco dei file…");
+    case "propose_ticket":
+      return tx("Preparazione della proposta ticket…");
+    default:
+      return "";
+  }
+}
+function applyStreamPayload(raw: string) {
+  let payload: unknown;
+  try {
+    payload = JSON.parse(raw);
+  } catch {
+    return false;
+  }
+  if (!payload || typeof payload !== "object") return false;
+  const event = payload as {
+    type?: string;
+    stage?: string;
+    queuePosition?: number;
+    delta?: string;
+    tool?: string;
+    detail?: string;
+  };
+  if (event.type === "stage" && event.stage) {
+    streamStage.value = event.stage;
+    streamQueuePosition.value =
+      event.stage === "queued" ? event.queuePosition : undefined;
+  } else if (event.type === "text" && event.delta) {
+    streamText.value += event.delta;
+  } else if (event.type === "tool" && event.tool) {
+    streamStage.value = "thinking";
+    streamTool.value = formatStreamTool(event.tool, event.detail);
+  } else if (event.type === "done" || event.type === "error") {
+    return true;
+  }
+  return false;
+}
+async function connectStream() {
+  if (!import.meta.client || streamActive) return;
+  streamActive = true;
+  const controller = new AbortController();
+  streamAbort = controller;
+  try {
+    const orgId = identity.value?.organizationId;
+    const response = await fetch(
+      `/api/projects/${props.projectId}/interviews/${props.id}/stream`,
+      {
+        headers: orgId ? { "x-forgia-organization": orgId } : undefined,
+        signal: controller.signal,
+      },
+    );
+    if (!response.ok || !response.body) return;
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    try {
+      while (true) {
+        const part = await reader.read();
+        if (part.done) break;
+        buffer += decoder.decode(part.value, { stream: true });
+        const blocks = buffer.split("\n\n");
+        buffer = blocks.pop() || "";
+        for (const block of blocks) {
+          for (const line of block.split("\n")) {
+            if (!line.startsWith("data:")) continue;
+            if (applyStreamPayload(line.slice(5).trim())) return;
+          }
+        }
+      }
+    } finally {
+      await reader.cancel().catch(() => undefined);
+    }
+  } catch {
+    /* stream closes gracefully on abort or completion */
+  } finally {
+    if (streamAbort === controller) {
+      streamAbort = null;
+      streamActive = false;
+    }
+  }
+}
 const answer = ref(""),
   additional = ref(""),
   editingIndex = ref<number | null>(null),
@@ -297,19 +391,31 @@ function closeStaleSourcesModal(open: boolean) {
   if (open) return;
   if (!acceptAvailableCopy.value) {
     checked.value = false;
+    proposePending.value = false;
     if (data.value?.state === "ready") emit("close");
   }
 }
 function confirmStaleSources() {
   confirmingStaleSources.value = false;
   acceptAvailableCopy.value = true;
-  void turn(contextPending.value, analysisOnlyPending.value);
+  if (proposePending.value) {
+    proposePending.value = false;
+    void proposeNow();
+  } else void turn(contextPending.value, analysisOnlyPending.value);
 }
 const busy = computed(
   () =>
     turnInProgress.value ||
     action.busy.value ||
     ["running", "publishing"].includes(data.value?.state || ""),
+);
+watch(
+  () => data.value?.state,
+  (state) => {
+    if (state === "running") void connectStream();
+    else if (!turnInProgress.value) stopStream();
+  },
+  { immediate: true },
 );
 watch(
   [() => data.value?.draftAnswer, () => data.value?.output?.pendingContext],
@@ -325,10 +431,69 @@ watch(
   { immediate: true },
 );
 onBeforeUnmount(() => {
+  stopStream();
   answer.value = "";
   additional.value = "";
   editedAnswer.value = "";
 });
+const turnFailureKind = ref<"busy" | "other" | null>(null);
+const actionNoticeTrigger = ref(0);
+const readyAttempted = ref(false);
+const lastTurnArgs = ref<
+  | { kind: "turn"; contextOnly: boolean; analysisOnly: boolean }
+  | { kind: "propose" }
+  | null
+>(null);
+function isBusyError(cause: unknown) {
+  if (!cause || typeof cause !== "object") return false;
+  const failure = cause as {
+    statusCode?: unknown;
+    status?: unknown;
+    data?: unknown;
+  };
+  if (Number(failure.statusCode || failure.status) === 429) return true;
+  if (failure.data && typeof failure.data === "object") {
+    const dataRecord = failure.data as {
+      code?: unknown;
+      data?: { code?: unknown };
+    };
+    return (
+      dataRecord.code === "runtime-busy" ||
+      dataRecord.data?.code === "runtime-busy"
+    );
+  }
+  return false;
+}
+function commandPhase(actionName: InterviewCommand["action"]) {
+  if (actionName === "check") return "Verifica dei repository…";
+  if (actionName === "turn" || actionName === "propose")
+    return "Preparazione dell’agente Pi…";
+  if (actionName === "publish") return "Pubblicazione del ticket…";
+  return "";
+}
+function applyTurnResult(
+  input: InterviewCommand,
+  result: SavedInterview,
+  consumedAnswer: string | false | undefined,
+) {
+  if (input.action === "check") {
+    checked.value = true;
+    acceptAvailableCopy.value = false;
+    return;
+  }
+  if (input.action !== "turn" && input.action !== "propose") return;
+  stopStream();
+  checked.value = false;
+  acceptAvailableCopy.value = false;
+  readyAttempted.value = false;
+  if (input.action === "turn") {
+    if (input.contextOnly) {
+      if (input.answer) additional.value = "";
+      if (consumedAnswer) answer.value = "";
+    } else answer.value = "";
+  }
+  if (result.state === "proposal") tab.value = "proposal";
+}
 async function command(input: InterviewCommand) {
   const consumedAnswer =
     input.action === "turn" &&
@@ -336,36 +501,38 @@ async function command(input: InterviewCommand) {
     (data.value?.output?.pendingContext
       ? data.value.output.priorDraft
       : data.value?.draftAnswer);
-  phase.value =
-    input.action === "check"
-      ? "Verifica dei repository…"
-      : input.action === "turn"
-        ? "Preparazione dell’agente Pi…"
-        : input.action === "publish"
-          ? "Pubblicazione del ticket…"
-          : "";
+  turnFailureKind.value = null;
+  phase.value = commandPhase(input.action);
+  const streamTimer =
+    import.meta.client &&
+    (input.action === "turn" || input.action === "propose")
+      ? setTimeout(() => {
+          void connectStream();
+        }, 400)
+      : undefined;
   await action.run(async () => {
-    const result = await request<SavedInterview>(
-      `/api/projects/${props.projectId}/interviews/${props.id}`,
-      { method: "POST", body: input, retry: 0, timeout: 125000 },
-    );
+    let result: SavedInterview;
+    try {
+      result = await request<SavedInterview>(
+        `/api/projects/${props.projectId}/interviews/${props.id}`,
+        { method: "POST", body: input, retry: 0, timeout: 620000 },
+      );
+    } catch (cause) {
+      if (
+        input.action === "turn" ||
+        input.action === "propose" ||
+        input.action === "check"
+      )
+        turnFailureKind.value = isBusyError(cause) ? "busy" : "other";
+      throw cause;
+    } finally {
+      if (streamTimer) clearTimeout(streamTimer);
+    }
     $queryClient.setQueryData(
       interviewKeys.detail(scope, props.projectId, props.id),
       result,
     );
-    if (input.action === "check") {
-      checked.value = true;
-      acceptAvailableCopy.value = false;
-    }
-    if (input.action === "turn") {
-      checked.value = false;
-      acceptAvailableCopy.value = false;
-      if (input.contextOnly) {
-        if (input.answer) additional.value = "";
-        if (consumedAnswer) answer.value = "";
-      } else answer.value = "";
-      if (result.state === "proposal") tab.value = "proposal";
-    }
+    applyTurnResult(input, result, consumedAnswer);
     if (
       input.action === "publish" &&
       result.mode === "new" &&
@@ -386,13 +553,31 @@ async function command(input: InterviewCommand) {
       });
   });
   if (action.error.value) {
+    stopStream();
+    actionNoticeTrigger.value++;
     checked.value = false;
     acceptAvailableCopy.value = false;
     await query.refetch();
+    if (data.value?.state === "ready") readyAttempted.value = true;
   }
+}
+async function ensureCheckedSources() {
+  if (!data.value) return false;
+  if (!checked.value) {
+    await command({ action: "check", revision: data.value.revision });
+    if (action.error.value || !data.value) return false;
+  }
+  if (sourcesNeedConsent.value && !acceptAvailableCopy.value) {
+    confirmingStaleSources.value = true;
+    return false;
+  }
+  return true;
 }
 async function turn(contextOnly = false, analysisOnly = false) {
   if (!data.value || busy.value) return;
+  lastTurnArgs.value = { kind: "turn", contextOnly, analysisOnly };
+  proposePending.value = false;
+  turnFailureKind.value = null;
   contextPending.value = contextOnly;
   analysisOnlyPending.value = analysisOnly;
   const submitted = contextOnly
@@ -408,14 +593,7 @@ async function turn(contextOnly = false, analysisOnly = false) {
   };
   turnInProgress.value = true;
   try {
-    if (!checked.value) {
-      await command({ action: "check", revision: data.value.revision });
-      if (action.error.value || !data.value) return;
-    }
-    if (sourcesNeedConsent.value && !acceptAvailableCopy.value) {
-      confirmingStaleSources.value = true;
-      return;
-    }
+    if (!(await ensureCheckedSources()) || !data.value) return;
     pendingTurn.value.revision = data.value.revision;
     await command({
       action: "turn",
@@ -428,6 +606,34 @@ async function turn(contextOnly = false, analysisOnly = false) {
     pendingTurn.value = null;
     turnInProgress.value = false;
   }
+}
+async function proposeNow() {
+  if (!data.value || busy.value) return;
+  lastTurnArgs.value = { kind: "propose" };
+  proposePending.value = true;
+  turnFailureKind.value = null;
+  turnInProgress.value = true;
+  try {
+    if (!(await ensureCheckedSources()) || !data.value) return;
+    proposePending.value = false;
+    await command({
+      action: "propose",
+      revision: data.value.revision,
+      acceptAvailableCopy: acceptAvailableCopy.value,
+    });
+  } finally {
+    turnInProgress.value = false;
+  }
+}
+function retryLastTurn() {
+  if (!data.value || busy.value) return;
+  const args = lastTurnArgs.value;
+  if (args?.kind === "propose") void proposeNow();
+  else
+    void turn(
+      args?.kind === "turn" ? args.contextOnly : false,
+      args?.kind === "turn" ? args.analysisOnly : false,
+    );
 }
 async function saveAnswer(index: number) {
   if (!data.value || !editedAnswer.value.trim() || busy.value) return;
@@ -450,19 +656,36 @@ const progressLabel = computed(() => {
     data.value?.state !== "running"
   )
     return "";
-  if (phase.value === "Verifica dei repository…") return phase.value;
+  if (phase.value === "Verifica dei repository…")
+    return tx("Verifica dei repository…");
+  const activeStage = streamStage.value || data.value?.progress || "";
+  const activePos =
+    streamStage.value === "queued"
+      ? streamQueuePosition.value
+      : data.value?.queuePosition;
+  if (activeStage === "queued") {
+    return activePos
+      ? tx(
+          "Tutti gli agenti AI sono occupati. Richiesta in coda (posizione {value0})…",
+          { value0: activePos },
+        )
+      : tx(
+          "Tutti gli agenti AI sono occupati. Richiesta in coda, in attesa di un agente libero…",
+        );
+  }
+  if (streamTool.value) return streamTool.value;
+  const mapped = (
+    {
+      creating: tx("Creazione del container…"),
+      reusing: tx("Riutilizzo del container…"),
+      starting: tx("Avvio dell’agente Pi…"),
+      thinking: tx("Pi sta analizzando il codice e preparando la risposta…"),
+      completed: tx("Salvataggio della risposta…"),
+    } as Record<string, string>
+  )[activeStage];
   return (
-    (
-      {
-        creating: "Creazione del container…",
-        reusing: "Riutilizzo del container…",
-        starting: "Avvio dell’agente Pi…",
-        thinking: "Pi sta analizzando il codice e preparando la risposta…",
-        completed: "Salvataggio della risposta…",
-      } as Record<string, string>
-    )[data.value?.progress || ""] ||
-    phase.value ||
-    "Preparazione dell’agente Pi…"
+    mapped ||
+    (phase.value ? tx(phase.value) : tx("Preparazione dell’agente Pi…"))
   );
 });
 const showingPendingTurn = computed(
@@ -557,24 +780,18 @@ watch(
       :title="formatActionError(query.error.value)"
       color="error"
     />
-    <AppNotice color="error" :description="action.error.value" />
+    <AppNotice
+      :trigger="actionNoticeTrigger"
+      color="error"
+      :title="turnFailureKind === 'busy' ? tx('Agenti AI occupati') : undefined"
+      :description="action.error.value"
+      :actions="
+        turnFailureKind && lastTurnArgs && !busy
+          ? [{ label: tx('Riprova'), onClick: () => retryLastTurn() }]
+          : undefined
+      "
+    />
     <template v-if="data && !query.error.value">
-      <p v-if="data.usage" class="ds-type-metadata ds-text-muted">
-        {{
-          tx(
-            "Consumo rilevato: {input} token in ingresso · {output} in uscita",
-            {
-              input: formatTokens(
-                data.usage.input + data.usage.cacheRead + data.usage.cacheWrite,
-              ),
-              output: formatTokens(data.usage.output),
-            },
-          )
-        }}
-      </p>
-      <p v-if="data.usage" class="ds-type-metadata ds-text-muted">
-        {{ tx("Include i turni completati con dati disponibili.") }}
-      </p>
       <UTabs
         class="w-full min-w-0 ds-sticky-tabs"
         :ui="designUi.tabs"
@@ -847,6 +1064,13 @@ watch(
             />
           </div>
         </div>
+        <div
+          v-if="showingPendingTurn && streamText"
+          class="ds-timeline-entry ds-timeline-entry-end"
+          data-testid="interview-stream"
+        >
+          <InterviewsAssistantMessage :message="streamText" awaiting />
+        </div>
         <p v-if="data.state === 'publishing'" role="status">
           {{
             tx(
@@ -924,6 +1148,15 @@ watch(
                     :disabled="
                       busy || data.state !== 'question' || showingPendingTurn
                     "
+                    @keydown.enter.exact.prevent="
+                      !busy &&
+                      data.state === 'question' &&
+                      !showingPendingTurn &&
+                      answer.trim() &&
+                      !data.output?.contextDirty &&
+                      !(data.output?.pendingContext && data.draftAnswer) &&
+                      turn(false)
+                    "
                     @paste="onPasteAttachment"
                 /></UFormField>
                 <div
@@ -940,7 +1173,7 @@ watch(
                   >
                     {{
                       tx(
-                        "Il modello selezionato non supporta immagini: puoi allegare file testuali e link.",
+                        "Il modello selezionato non supporta immagini: puoi allegare file testuali.",
                       )
                     }}
                   </p>
@@ -1037,21 +1270,38 @@ watch(
                       @click="attachmentPicker?.click()"
                       >{{ tx("Allega file") }}</AppIconAction
                     >
-                    <AppIconAction
-                      icon="i-lucide-link"
-                      small-icon
+                    <UButton
+                      v-if="data.state === 'question' && !publicationStarted"
+                      type="button"
                       color="neutral"
+                      variant="outline"
+                      icon="i-lucide-file-text"
+                      :title="
+                        tx(
+                          'Chiude i chiarimenti e genera la proposta con il contesto già raccolto',
+                        )
+                      "
                       :disabled="
                         busy ||
-                        data.state !== 'question' ||
                         showingPendingTurn ||
-                        (data.attachments?.length ?? 0) >= 10
+                        data.output?.contextDirty ||
+                        (!!data.output?.pendingContext && !!data.draftAnswer)
                       "
-                      @click="toggleLinkForm('reply')"
-                      >{{ tx("Aggiungi link") }}</AppIconAction
+                      @click="proposeNow"
+                      >{{ tx("Genera proposta") }}</UButton
                     >
                     <UButton
                       type="submit"
+                      :color="
+                        data.state === 'question' && answer.trim()
+                          ? 'primary'
+                          : 'neutral'
+                      "
+                      :variant="
+                        data.state === 'question' && answer.trim()
+                          ? 'solid'
+                          : 'soft'
+                      "
                       :disabled="
                         busy ||
                         data.state !== 'question' ||
@@ -1065,47 +1315,36 @@ watch(
                   </div>
                 </div>
               </UForm>
-              <UForm
-                v-if="addingLinkTarget === 'reply' && canEditAttachments"
-                :state="{ kind: 'link', url: linkUrl, name: linkName }"
-                :schema="localizedSchema(interviewLinkAttachmentSchema)"
-                class="ds-stack-related ds-section-surface"
-                @submit="submitLinkAttachment"
-              >
-                <UFormField
-                  name="url"
-                  :label="tx('URL del riferimento')"
-                  required
-                  ><AppInput
-                    v-model="linkUrl"
-                    type="url"
-                    :maxlength="2048"
-                    :disabled="busy"
-                    :placeholder="tx('https://esempio.it/specifica')"
-                    class="w-full"
-                /></UFormField>
-                <UFormField name="name" :label="tx('Etichetta facoltativa')"
-                  ><AppInput
-                    v-model="linkName"
-                    :maxlength="240"
-                    :disabled="busy"
-                    :placeholder="tx('Mockup o documentazione')"
-                    class="w-full"
-                /></UFormField>
-                <AppFormActions
-                  ><UButton
-                    type="button"
-                    color="neutral"
-                    variant="ghost"
-                    size="sm"
-                    :disabled="busy"
-                    @click="addingLinkTarget = null"
-                    >{{ tx("Annulla") }}</UButton
-                  ><UButton type="submit" size="sm" :disabled="busy">{{
-                    tx("Salva link")
-                  }}</UButton></AppFormActions
+              <details v-if="data.usage" class="ds-chat-details ds-stack-micro">
+                <summary
+                  class="flex items-center ds-gap-micro cursor-pointer ds-type-metadata ds-text-muted"
                 >
-              </UForm>
+                  <UIcon
+                    name="i-lucide-chevron-down"
+                    class="ds-size-icon-small ds-chat-details-chevron"
+                    aria-hidden="true"
+                  />
+                  <span>{{ tx("Consumo token") }}</span>
+                </summary>
+                <p class="ds-type-metadata ds-text-muted">
+                  {{
+                    tx(
+                      "Consumo rilevato: {input} token in ingresso · {output} in uscita",
+                      {
+                        input: formatTokens(
+                          data.usage.input +
+                            data.usage.cacheRead +
+                            data.usage.cacheWrite,
+                        ),
+                        output: formatTokens(data.usage.output),
+                      },
+                    )
+                  }}
+                </p>
+                <p class="ds-type-metadata ds-text-muted">
+                  {{ tx("Include i turni completati con dati disponibili.") }}
+                </p>
+              </details>
             </div>
           </div>
         </template>
@@ -1143,7 +1382,7 @@ watch(
           <p
             v-if="data.output?.contextDirty"
             role="status"
-            class="ds-type-body ds-text-muted"
+            class="ds-type-body ds-text-warning ds-font-medium"
           >
             {{
               tx(
@@ -1201,7 +1440,11 @@ watch(
                 @paste="onPasteAttachment"
               />
               <div
-                v-if="!showingPendingTurn && pendingAttachments.length"
+                v-if="
+                  !showingPendingTurn &&
+                  pendingAttachments.length &&
+                  data?.state === 'proposal'
+                "
                 class="ds-stack-micro"
               >
                 <div
@@ -1257,47 +1500,6 @@ watch(
                   >
                 </div>
               </div>
-              <UForm
-                v-if="addingLinkTarget === 'context' && canEditAttachments"
-                :state="{ kind: 'link', url: linkUrl, name: linkName }"
-                :schema="localizedSchema(interviewLinkAttachmentSchema)"
-                class="ds-stack-related ds-section-surface"
-                @submit="submitLinkAttachment"
-              >
-                <UFormField
-                  name="url"
-                  :label="tx('URL del riferimento')"
-                  required
-                  ><AppInput
-                    v-model="linkUrl"
-                    type="url"
-                    :maxlength="2048"
-                    :disabled="busy"
-                    :placeholder="tx('https://esempio.it/specifica')"
-                    class="w-full"
-                /></UFormField>
-                <UFormField name="name" :label="tx('Etichetta facoltativa')"
-                  ><AppInput
-                    v-model="linkName"
-                    :maxlength="240"
-                    :disabled="busy"
-                    :placeholder="tx('Mockup o documentazione')"
-                    class="w-full"
-                /></UFormField>
-                <AppFormActions
-                  ><UButton
-                    type="button"
-                    color="neutral"
-                    variant="ghost"
-                    size="sm"
-                    :disabled="busy"
-                    @click="addingLinkTarget = null"
-                    >{{ tx("Annulla") }}</UButton
-                  ><UButton type="submit" size="sm" :disabled="busy">{{
-                    tx("Salva link")
-                  }}</UButton></AppFormActions
-                >
-              </UForm>
               <AppFormActions class="ml-auto items-center">
                 <AppIconAction
                   icon="i-lucide-paperclip"
@@ -1311,19 +1513,6 @@ watch(
                   "
                   @click="attachmentPicker?.click()"
                   >{{ tx("Allega file") }}</AppIconAction
-                >
-                <AppIconAction
-                  icon="i-lucide-link"
-                  small-icon
-                  color="neutral"
-                  :disabled="
-                    busy ||
-                    publicationStarted ||
-                    !['question', 'proposal'].includes(data?.state || '') ||
-                    (data?.attachments?.length ?? 0) >= 10
-                  "
-                  @click="toggleLinkForm('context')"
-                  >{{ tx("Aggiungi link") }}</AppIconAction
                 >
                 <UButton
                   icon="i-lucide-send"
@@ -1425,6 +1614,31 @@ watch(
           }}</UButton
         >
       </div>
+      <div
+        v-if="
+          subscriptionSupported &&
+          data?.state === 'ready' &&
+          !busy &&
+          !showingPendingTurn &&
+          readyAttempted
+        "
+        class="ds-timeline-indent ds-stack-field"
+      >
+        <p role="status" class="ds-type-body ds-text-muted">
+          {{
+            turnFailureKind === "busy"
+              ? tx(
+                  "Tutti gli agenti AI sono occupati. Puoi riprovare ad avviare l’intervista.",
+                )
+              : tx("L’avvio dell’intervista non è riuscito. Puoi riprovare.")
+          }}
+        </p>
+        <AppFormActions align="start">
+          <UButton icon="i-lucide-rotate-cw" @click="retryLastTurn">{{
+            tx("Riprova")
+          }}</UButton>
+        </AppFormActions>
+      </div>
       <p
         v-if="progressLabel"
         role="status"
@@ -1435,7 +1649,7 @@ watch(
           name="i-lucide-loader-circle"
           class="ds-size-icon motion-safe:animate-spin"
           aria-hidden="true"
-        />{{ tx(progressLabel) }}
+        />{{ progressLabel }}
       </p>
       <InterviewsStaleSourcesModal
         :open="confirmingStaleSources"

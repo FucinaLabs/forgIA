@@ -41,6 +41,9 @@ services:
       FORGIA_BOOTSTRAP_TOKEN: ${FORGIA_BOOTSTRAP_TOKEN:?Impostare il segreto nel file .env}
       FORGIA_PI_COORDINATOR_URL: http://pi-coordinator:4319
       FORGIA_PI_TOKEN_FILE: /run/secrets/pi-runtime-token
+      FORGIA_PI_TIMEOUT_MS: ${FORGIA_PI_TIMEOUT_MS:-180000}
+      FORGIA_AI_QUEUE_TIMEOUT_MS: ${FORGIA_AI_QUEUE_TIMEOUT_MS:-20000}
+      FORGIA_REPOS_DIR: /var/lib/forgia/repos
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_SECURE: ${SMTP_SECURE:-false}
@@ -49,6 +52,7 @@ services:
       SMTP_FROM: ${SMTP_FROM:-}
     volumes:
       - pi-token:/run/secrets:ro
+      - pi-repos:/var/lib/forgia/repos
     networks: [default, pi-control]
     depends_on:
       runtime-secret:
@@ -67,13 +71,17 @@ services:
     init: true
     restart: unless-stopped
     environment:
-      FORGIA_PI_TIMEOUT_MS: ${FORGIA_PI_TIMEOUT_MS:-110000}
+      FORGIA_PI_TIMEOUT_MS: ${FORGIA_PI_TIMEOUT_MS:-180000}
+      FORGIA_AI_MAX_TOOL_CALLS: ${FORGIA_AI_MAX_TOOL_CALLS:-100}
+      FORGIA_REPOS_DIR: /repos
+      FORGIA_SESSIONS_DIR: /sessions
+      PI_OFFLINE: "1"
     user: "1000:1000"
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     pids_limit: ${FORGIA_AI_WORKER_PIDS:-64}
-    mem_limit: ${FORGIA_AI_WORKER_MEMORY_MB:-512}m
+    mem_limit: ${FORGIA_AI_WORKER_MEMORY_MB:-1024}m
     cpus: ${FORGIA_AI_WORKER_CPUS:-1}
     deploy:
       replicas: ${FORGIA_AI_WORKERS:-2}
@@ -81,6 +89,8 @@ services:
       - /tmp:rw,noexec,nosuid,nodev,size=${FORGIA_AI_WORKER_TMP_MB:-64}m,mode=1777
     volumes:
       - pi-token:/run/secrets:ro
+      - pi-repos:/repos:ro
+      - pi-sessions:/sessions
     networks: [pi-control, pi-egress]
     depends_on:
       runtime-secret:
@@ -119,9 +129,13 @@ services:
     tmpfs: [/tmp]
     environment:
       FORGIA_AI_WORKERS: ${FORGIA_AI_WORKERS:-2}
-      FORGIA_PI_TIMEOUT_MS: ${FORGIA_PI_TIMEOUT_MS:-110000}
+      FORGIA_AI_QUEUE_LIMIT: ${FORGIA_AI_QUEUE_LIMIT:-4}
+      FORGIA_AI_QUEUE_TIMEOUT_MS: ${FORGIA_AI_QUEUE_TIMEOUT_MS:-20000}
+      FORGIA_PI_TIMEOUT_MS: ${FORGIA_PI_TIMEOUT_MS:-180000}
+      FORGIA_SESSIONS_DIR: /sessions
     volumes:
       - pi-token:/run/secrets:ro
+      - pi-sessions:/sessions
     networks: [pi-control, pi-egress]
     depends_on:
       runtime-secret:
@@ -164,6 +178,8 @@ services:
 volumes:
   database:
   pi-token:
+  pi-repos:
+  pi-sessions:
 
 networks:
   pi-control:

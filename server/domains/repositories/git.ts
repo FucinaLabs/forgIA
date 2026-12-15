@@ -1,7 +1,17 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, rm, mkdir, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import {
+  access,
+  chmod,
+  mkdtemp,
+  mkdir,
+  readdir,
+  rename,
+  rm,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { getConfig } from "../../lib/config";
 import { fail } from "../../lib/security";
 import type { RepositoryProbe } from "../../../shared/schemas/repositories";
 import {
@@ -19,23 +29,115 @@ export interface GitDiagnosticContext {
   repositoryId?: string;
 }
 
+const uuidPattern = /^[a-f0-9-]{36}$/;
+
+export function repositoryCheckoutPath(
+  companyId: string,
+  projectId: string,
+  repositoryId: string,
+): string {
+  if (
+    !uuidPattern.test(companyId) ||
+    !uuidPattern.test(projectId) ||
+    !uuidPattern.test(repositoryId)
+  )
+    throw new Error("Invalid repository checkout path");
+  return join(getConfig().reposDir, companyId, projectId, repositoryId);
+}
+
+export async function hasRepositoryCheckout(
+  companyId: string,
+  projectId: string,
+  repositoryId: string,
+): Promise<boolean> {
+  try {
+    await access(repositoryCheckoutPath(companyId, projectId, repositoryId));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function removeRepositoryCheckout(
+  companyId: string,
+  projectId: string,
+  repositoryId: string,
+): Promise<void> {
+  await rm(repositoryCheckoutPath(companyId, projectId, repositoryId), {
+    recursive: true,
+    force: true,
+  });
+}
+
+export async function removeProjectCheckouts(
+  companyId: string,
+  projectId: string,
+): Promise<void> {
+  if (!uuidPattern.test(companyId) || !uuidPattern.test(projectId))
+    throw new Error("Invalid project checkout path");
+  await rm(join(getConfig().reposDir, companyId, projectId), {
+    recursive: true,
+    force: true,
+  });
+}
+
+async function sanitizeCheckoutTree(dir: string): Promise<void> {
+  await chmod(dir, 0o755);
+  const entries = await readdir(dir, { withFileTypes: true });
+  for (const entry of entries) {
+    const full = join(dir, entry.name);
+    if (entry.isSymbolicLink()) {
+      await rm(full, { force: true });
+    } else if (entry.isDirectory()) {
+      await sanitizeCheckoutTree(full);
+    } else if (entry.isFile()) {
+      await chmod(full, 0o644);
+    }
+  }
+}
+
+async function swapDirectory(staging: string, target: string): Promise<void> {
+  const backup = join(dirname(target), `.backup-${randomUUID()}`);
+  let hadPrevious = false;
+  try {
+    await access(target);
+    await rename(target, backup);
+    hadPrevious = true;
+  } catch {
+    hadPrevious = false;
+  }
+  try {
+    await rename(staging, target);
+  } catch (error) {
+    if (hadPrevious) await rename(backup, target).catch(() => undefined);
+    throw error;
+  }
+  if (hadPrevious)
+    await rm(backup, { recursive: true, force: true }).catch(() => undefined);
+}
+
 export async function remoteGit(
   url: string,
   username: string,
   token: string,
-  sync?: { branch: string; previousOid: string | null; checkOnly?: boolean },
+  sync?: {
+    branch: string;
+    previousOid: string | null;
+    checkOnly?: boolean;
+    checkoutDir?: string;
+  },
   gitContext?: GitDiagnosticContext,
-): Promise<RepositoryProbe & { snapshot?: Buffer; headOid?: string }> {
+): Promise<RepositoryProbe & { headOid?: string; checkoutUpdated?: boolean }> {
   const started = Date.now();
   const directory = await mkdtemp(join(tmpdir(), "forgia-git-"));
-  let currentStep: "ls-remote" | "clone" | "rev-parse" | "archive" =
-    "ls-remote";
+  let currentStep: "ls-remote" | "clone" | "rev-parse" = "ls-remote";
   let lastExitCode: number | null = null;
   let lastSignal: string | null = null;
   async function run(
     step: typeof currentStep,
     args: string[],
     maxBytes = 1024 * 1024,
+    timeoutMs = 30000,
   ) {
     currentStep = step;
     const config: Record<string, string> = {
@@ -101,7 +203,7 @@ export async function remoteGit(
       const timer = setTimeout(() => {
         reason = "timeout";
         stop();
-      }, 30000);
+      }, timeoutMs);
       child.stdout.on("data", (chunk) => {
         size += chunk.length;
         if (size <= maxBytes) output.push(Buffer.from(chunk));
@@ -150,44 +252,56 @@ export async function remoteGit(
         oids.set(ref[2]!, ref[1]!);
       }
     }
-    let snapshot: Buffer | undefined, headOid: string | undefined;
+    let headOid: string | undefined;
+    let checkoutUpdated = false;
     if (sync) {
       if (!branches.includes(sync.branch)) throw new GitFailure("branch");
       headOid = oids.get(sync.branch)!;
-      if (!sync.checkOnly && headOid !== sync.previousOid) {
-        const checkout = join(directory, "snapshot.git");
-        await run("clone", [
-          "clone",
-          "--bare",
-          "--depth=1",
-          "--single-branch",
-          "--branch",
-          sync.branch,
-          "--",
-          url,
-          checkout,
-        ]);
-        headOid = (
-          await run("rev-parse", ["--git-dir=" + checkout, "rev-parse", "HEAD"])
-        )
-          .toString("ascii")
-          .trim();
-        // A synchronization preserves tracked files verbatim, including export-ignored files.
-        await mkdir(join(checkout, "info"), { recursive: true });
-        await writeFile(
-          join(checkout, "info", "attributes"),
-          "* -export-ignore -export-subst\n",
-        );
-        snapshot = await run(
-          "archive",
-          ["--git-dir=" + checkout, "archive", "--format=tar", "HEAD"],
-          50 * 1024 * 1024,
-        );
+      if (!sync.checkOnly && headOid !== sync.previousOid && sync.checkoutDir) {
+        const parent = dirname(sync.checkoutDir);
+        await mkdir(parent, { recursive: true, mode: 0o755 });
+        await chmod(parent, 0o755);
+        const staging = await mkdtemp(join(parent, ".staging-"));
+        try {
+          await run(
+            "clone",
+            [
+              "clone",
+              "--depth=1",
+              "--single-branch",
+              "--branch",
+              sync.branch,
+              "--",
+              url,
+              staging,
+            ],
+            1024 * 1024,
+            120000,
+          );
+          headOid = (
+            await run("rev-parse", [
+              "--git-dir=" + join(staging, ".git"),
+              "rev-parse",
+              "HEAD",
+            ])
+          )
+            .toString("ascii")
+            .trim();
+          await rm(join(staging, ".git"), { recursive: true, force: true });
+          await sanitizeCheckoutTree(staging);
+          await swapDirectory(staging, sync.checkoutDir);
+          checkoutUpdated = true;
+        } catch (error) {
+          await rm(staging, { recursive: true, force: true }).catch(
+            () => undefined,
+          );
+          throw error;
+        }
       }
     }
     return {
-      snapshot,
       headOid,
+      checkoutUpdated,
       branches: branches.sort(),
       defaultBranch,
       empty: branches.length === 0,

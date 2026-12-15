@@ -44,17 +44,19 @@ Configure the pool in `.env`:
 
 ```dotenv
 FORGIA_AI_WORKERS=2
-FORGIA_AI_WORKER_MEMORY_MB=512
+FORGIA_AI_QUEUE_LIMIT=4
+FORGIA_AI_QUEUE_TIMEOUT_MS=20000
+FORGIA_AI_WORKER_MEMORY_MB=1024
 FORGIA_AI_WORKER_CPUS=1
 ```
 
-`FORGIA_AI_WORKERS` accepts 1–100 and controls both the Compose replicas and the coordinator's maximum simultaneous turns. Each container runs a small HTTP supervisor and starts a fresh process for one turn at a time. When the pool is full, the request fails as busy; there is no durable queue or automatic retry. An idle conversation does not occupy a worker. Changing these values requires running `docker compose up --build -d --wait` again, after active turns have finished; changing limits can recreate worker containers and interrupt active work.
+`FORGIA_AI_WORKERS` accepts 1–100 and controls both the Compose replicas and the coordinator's maximum simultaneous turns. Each container runs a small HTTP supervisor and starts a fresh process for one turn at a time. When all workers are busy, `pi-coordinator` holds up to `FORGIA_AI_QUEUE_LIMIT` (0–20, default `4`) requests in a FIFO in-memory queue for up to `FORGIA_AI_QUEUE_TIMEOUT_MS` (500–120000 ms, default `20000`) while reporting `queued` progress to the UI; when the queue is full or the queue wait expires, the request fails with `429 runtime-busy` (no durable queue or automatic retry). Each queued request keeps its turn payload in coordinator RAM until dispatched or cancelled; repositories are read from the shared `pi-repos` volume mounted read-only at `/repos`, and Pi session transcripts are persisted on the shared `pi-sessions` volume at `/sessions`. An idle conversation does not occupy a worker. Changing these values requires running `docker compose up --build -d --wait` again, after active turns have finished; changing limits can recreate worker containers and interrupt active work.
 
 | Worker count | Sum of default RAM ceilings | Sum of default CPU quotas |
 | ------------ | --------------------------- | ------------------------- |
-| 1            | 512 MiB                     | 1 CPU                     |
-| 2            | 1 GiB                       | 2 CPUs                    |
-| 4            | 2 GiB                       | 4 CPUs                    |
+| 1            | 1 GiB                       | 1 CPU                     |
+| 2            | 2 GiB                       | 2 CPUs                    |
+| 4            | 4 GiB                       | 4 CPUs                    |
 
 These are enforced ceilings, not measured average consumption or reserved resources. Each worker's limit includes its supervisor, turn process, and 64 MiB temporary filesystem. Add capacity for the web application, PostgreSQL, coordinator, operating system, and image builds. Models run at the connected AI provider; workers do not load model weights locally.
 
@@ -90,19 +92,20 @@ When an interview turn fails, inspect the coordinator log from the directory con
 docker compose logs --since=15m pi-coordinator
 ```
 
-Look for `interview-turn-failed` and search for the reference code shown in the interview, which is the turn's `jobId`. The record includes a fixed failure `code`, the provider and model. Provider failures can also include an HTTP `providerStatus` and a sanitized `detail` (up to 1,000 characters), including unrecognized provider messages. `diagnostics.trace` records up to 64 agent and turn events, assistant stop reasons and content types, and tool starts, ends, failures and durations. It includes the worker exit code or signal when available. For example, a `tool-end` with `failed: true` identifies a failed tool; `assistant-end` with `stopReason: stop` and text but no `interview_reply` indicates that the model stopped without delivering the required reply. The trace contains no conversation text, generated text, tool arguments, repository content or credentials. Known credentials, token fields and URLs are redacted from provider details; request bodies, stacks and conversation payloads are not included. Malformed or oversized diagnostics fall back to a fixed code. Events beyond the limit, failures before the worker starts, and events lost when a process or container is killed may leave the trace incomplete.
+Look for `interview-turn-failed` and search for the reference code shown in the interview, which is the turn's `jobId`. The record includes a fixed failure `code`, the provider and model. Provider failures can also include an HTTP `providerStatus` and a sanitized `detail` (up to 1,000 characters), including unrecognized provider messages. `diagnostics.trace` records up to 64 agent and turn events, assistant stop reasons and content types, and tool starts, ends, failures and durations. It includes the worker exit code or signal when available. For example, a `tool-end` with `failed: true` identifies a failed tool; `assistant-end` with `stopReason: stop` and empty output or a forced proposal turn missing `propose_ticket` indicates that the model stopped without delivering a usable reply. The trace contains no conversation text, generated text, tool arguments, repository content or credentials. Known credentials, token fields and URLs are redacted from provider details; request bodies, stacks and conversation payloads are not included. Malformed or oversized diagnostics fall back to a fixed code. Events beyond the limit, failures before the worker starts, and events lost when a process or container is killed may leave the trace incomplete.
 
 The web application records `interview-runtime-failed` with the same `jobId`, allowing operators to correlate failures across services. Only fixed, translated guidance reaches the browser.
 
 ## Additional worker controls
 
-| Variable                  | Default  | Purpose                                                                                               |
-| ------------------------- | -------- | ----------------------------------------------------------------------------------------------------- |
-| `FORGIA_AI_WORKER_PIDS`   | `64`     | Per-worker container process/thread limit. Keep enough headroom for Node and the fresh child process. |
-| `FORGIA_AI_WORKER_TMP_MB` | `64`     | Per-worker temporary filesystem size in MiB, counted within its memory ceiling.                       |
-| `FORGIA_PI_TIMEOUT_MS`    | `110000` | Supervisor and coordinator deadline, integer 1000–120000 milliseconds.                                |
+| Variable                   | Default  | Purpose                                                                                               |
+| -------------------------- | -------- | ----------------------------------------------------------------------------------------------------- |
+| `FORGIA_AI_WORKER_PIDS`    | `64`     | Per-worker container process/thread limit. Keep enough headroom for Node and the fresh child process. |
+| `FORGIA_AI_WORKER_TMP_MB`  | `64`     | Per-worker temporary filesystem size in MiB, counted within its memory ceiling.                       |
+| `FORGIA_PI_TIMEOUT_MS`     | `180000` | Supervisor and coordinator deadline, integer 1000–600000 milliseconds.                                |
+| `FORGIA_AI_MAX_TOOL_CALLS` | `100`    | Max read/search tool calls (`read`, `grep`, `find`, `ls`) per turn, integer 0–500 (`0` disables cap). |
 
-The agent also has a fixed 90-second processing timer. Increasing the supervisor deadline does not extend that timer. Lower deadlines can interrupt normal work. Container resource values are validated by Docker; invalid values prevent startup. Read-only filesystems, dropped capabilities, and internal network topology are fixed deployment protections, not tuning switches.
+The agent processing timer scales automatically with `FORGIA_PI_TIMEOUT_MS` (`timeout - 5000` ms) so cleanup completes before the supervisor ceiling. Lower deadlines can interrupt normal work. Container resource values are validated by Docker; invalid values prevent startup. Read-only filesystems, dropped capabilities, and internal network topology are fixed deployment protections, not tuning switches.
 
 ## SMTP
 

@@ -10,11 +10,20 @@ export function useAppNotification() {
     icon?: string;
     actions?: ToastProps["actions"];
   }) {
-    const title = options.title ? tx(options.title) : undefined;
+    const rawTitle = options.title?.trim();
     const description = options.description
       ? tx(options.description)
       : undefined;
-    if (!title && !description) return;
+    if (!rawTitle && !description) return;
+    const fallbackTitle =
+      options.color === "error"
+        ? "Errore"
+        : options.color === "warning"
+          ? "Attenzione"
+          : options.color === "success"
+            ? "Operazione completata"
+            : "Informazione";
+    const title = tx(rawTitle || fallbackTitle);
     return toast.add({
       id: `notice:${JSON.stringify([options.color, title, description])}`,
       title,

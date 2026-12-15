@@ -1,5 +1,18 @@
 let cached: ReturnType<typeof readConfig> | undefined;
 
+function readBoundedInt(
+  name: string,
+  fallback: number,
+  min: number,
+  max: number,
+) {
+  const raw = process.env[name]?.trim();
+  const value = raw ? Number(raw) : fallback;
+  if (!Number.isInteger(value) || value < min || value > max)
+    throw new Error(`${name} deve essere un intero tra ${min} e ${max}.`);
+  return value;
+}
+
 function readConfig() {
   const url = new URL(process.env.FORGIA_URL || "http://localhost:3000");
   const secret = process.env.BETTER_AUTH_SECRET || "";
@@ -40,6 +53,14 @@ function readConfig() {
     diagnosticsEnabled: process.env.FORGIA_DIAGNOSTICS_ENABLED !== "false",
     piCoordinatorUrl: process.env.FORGIA_PI_COORDINATOR_URL,
     piTokenFile: process.env.FORGIA_PI_TOKEN_FILE,
+    reposDir: process.env.FORGIA_REPOS_DIR || "/var/lib/forgia/repos",
+    piTimeoutMs: readBoundedInt("FORGIA_PI_TIMEOUT_MS", 180000, 1000, 600000),
+    piQueueTimeoutMs: readBoundedInt(
+      "FORGIA_AI_QUEUE_TIMEOUT_MS",
+      20000,
+      500,
+      120000,
+    ),
     smtp: {
       host: process.env.SMTP_HOST,
       port: Number(process.env.SMTP_PORT || 587),

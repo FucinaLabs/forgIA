@@ -6,10 +6,12 @@ services:
     image: forgia-ai-worker:pool-test
     environment:
       FORGIA_PI_FIXTURE: "1"
-      FORGIA_PI_TIMEOUT_MS: "5000"
+      FORGIA_PI_TIMEOUT_MS: "6000"
   pi-coordinator:
     image: forgia-pi-coordinator:pool-test
     ports: ["127.0.0.1:4339:4319"]
     environment:
       FORGIA_PI_FIXTURE: "1"
-      FORGIA_PI_TIMEOUT_MS: "3000"
+      FORGIA_AI_QUEUE_LIMIT: "1"
+      FORGIA_AI_QUEUE_TIMEOUT_MS: "1000"
+      FORGIA_PI_TIMEOUT_MS: "5000"

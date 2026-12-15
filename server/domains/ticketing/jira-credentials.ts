@@ -4,6 +4,8 @@ import { getConfig } from "../../lib/config";
 import { decryptValue, encryptValue } from "../../lib/encryption";
 import { fail } from "../../lib/security";
 import { jiraExchangeToken } from "./jira-oauth";
+import { recordDiagnostic } from "../audit/diagnostics";
+import { failureCategory } from "../audit/failure";
 
 const jiraCredentialSchema = z.object({
   access: z.string().min(1).max(8192),
@@ -46,13 +48,39 @@ export async function jiraCredential(
     credential = jiraCredentialSchema.parse(
       JSON.parse(decryptValue(row.key, "ticketing-key", scope)),
     );
-  } catch {
+  } catch (error) {
+    recordDiagnostic({
+      source: "server",
+      kind: "handled",
+      referenceId: systemId,
+      event: "jira-credential-failed",
+      category: failureCategory(error),
+      summary: "Decifratura o validazione credenziale Jira non riuscita",
+      operation: {
+        area: "ticketing",
+        name: "jira.credential.decrypt",
+        step: "decrypt",
+        targetType: "ticketing_system",
+        targetId: systemId,
+      },
+      external: {
+        service: "ticketing",
+        provider: "Jira",
+        operation: "decrypt",
+      },
+      input: {
+        fields: { systemId },
+        omitted: [{ field: "credential", reason: "sensitive-credential" }],
+      },
+      error,
+    });
     fail(
       409,
       "Il collegamento Jira è scaduto. Collega nuovamente il tuo account.",
     );
   }
   if (credential.expiresAt < Date.now() + 120000) {
+    const started = Date.now();
     try {
       const token = await jiraExchangeToken({
         ...jiraConfiguration(),
@@ -75,7 +103,34 @@ export async function jiraCredential(
         "UPDATE forgia_ticketing_credential SET key_encrypted=$3 WHERE system_id=$1 AND person_id=$2",
         [systemId, actor, row.key],
       );
-    } catch {
+    } catch (error) {
+      recordDiagnostic({
+        source: "server",
+        kind: "handled",
+        referenceId: systemId,
+        event: "jira-credential-failed",
+        category: failureCategory(error),
+        summary: "Rinnovo token OAuth Jira non riuscito",
+        operation: {
+          area: "ticketing",
+          name: "jira.credential.refresh",
+          step: "refresh-token",
+          targetType: "ticketing_system",
+          targetId: systemId,
+          durationMs: Date.now() - started,
+        },
+        external: {
+          service: "oauth",
+          provider: "Jira",
+          operation: "refresh_token",
+        },
+        input: {
+          fields: { systemId },
+          omitted: [{ field: "refreshToken", reason: "sensitive-credential" }],
+        },
+        extraSecrets: [credential.refresh, credential.access],
+        error,
+      });
       fail(
         409,
         "Il collegamento Jira è scaduto. Collega nuovamente il tuo account.",

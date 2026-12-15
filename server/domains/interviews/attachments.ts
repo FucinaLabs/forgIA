@@ -77,6 +77,7 @@ async function fetchLinkContext(
   url: string,
   interviewId: string,
 ): Promise<string> {
+  const started = Date.now();
   try {
     const response = await fetch(url, {
       method: "GET",
@@ -92,8 +93,33 @@ async function fetchLinkContext(
       await response.body?.cancel().catch(() => undefined);
       recordDiagnostic({
         source: "interview",
+        kind: "handled",
         referenceId: interviewId,
         event: "attachment-link-failed",
+        category: "http-response",
+        summary: `Lettura link allegato non riuscita (HTTP ${response.status})`,
+        operation: {
+          area: "interview",
+          name: "interview.attachment.link",
+          step: "fetch",
+          targetType: "interview",
+          targetId: interviewId,
+          durationMs: Date.now() - started,
+        },
+        external: {
+          service: "http-link",
+          status: response.status,
+        },
+        input: {
+          fields: { interviewId, kind: "link" },
+          omitted: [
+            {
+              field: "attachmentUrl",
+              reason: "omitted-may-contain-credentials",
+            },
+          ],
+        },
+        extraSecrets: [url],
         details: { reason: "http-response", status: response.status },
       });
       return `Contenuto non leggibile pubblicamente (stato HTTP ${response.status}; potrebbe richiedere autenticazione).`;
@@ -120,11 +146,34 @@ async function fetchLinkContext(
     const extracted = extractLinkText(contentType, raw);
     return extracted.text;
   } catch (error) {
+    const reason = failureCategory(error);
     recordDiagnostic({
       source: "interview",
+      kind: "handled",
       referenceId: interviewId,
       event: "attachment-link-failed",
-      details: { reason: failureCategory(error) },
+      category: reason,
+      summary: `Lettura link allegato non riuscita: ${reason}`,
+      operation: {
+        area: "interview",
+        name: "interview.attachment.link",
+        step: "fetch",
+        targetType: "interview",
+        targetId: interviewId,
+        durationMs: Date.now() - started,
+      },
+      external: {
+        service: "http-link",
+      },
+      input: {
+        fields: { interviewId, kind: "link" },
+        omitted: [
+          { field: "attachmentUrl", reason: "omitted-may-contain-credentials" },
+        ],
+      },
+      extraSecrets: [url],
+      error,
+      details: { reason },
     });
     return "Contenuto non leggibile pubblicamente (connessione non riuscita, timeout o login richiesto).";
   }

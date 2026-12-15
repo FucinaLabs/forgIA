@@ -1,3 +1,4 @@
+import { setActiveDiagnosticOperation } from "../audit/diagnostics";
 import { randomUUID } from "node:crypto";
 import { getDatabase, transaction } from "../../lib/database";
 import { fail } from "../../lib/security";
@@ -152,11 +153,23 @@ export function searchTickets(
   id: string,
   input: { q: string; page: number; pageSize: number; statusId: string },
 ) {
+  setActiveDiagnosticOperation({
+    area: "ticketing",
+    name: "ticketing.search",
+    targetType: "ticketing_connection",
+    targetId: id,
+  });
   return publish(actor, projectId, id, (current) =>
     ticketingProvider(current.provider).search(current, input),
   );
 }
 export function ticketStatuses(actor: string, projectId: string, id: string) {
+  setActiveDiagnosticOperation({
+    area: "ticketing",
+    name: "ticketing.statuses",
+    targetType: "ticketing_connection",
+    targetId: id,
+  });
   return publish(actor, projectId, id, async (current) => ({
     items: await ticketingProvider(current.provider).statuses(current),
   }));

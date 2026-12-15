@@ -69,6 +69,7 @@ export async function jiraRequest<T>(
   query: Record<string, string> = {},
   write?: { method: "POST" | "PUT"; value: unknown },
 ): Promise<T | undefined> {
+  const started = Date.now();
   const url = new URL(path, context.apiUrl);
   if (
     url.origin !== "https://api.atlassian.com" ||
@@ -77,6 +78,13 @@ export async function jiraRequest<T>(
     fail(400, "Collegamento Jira non valido.");
   for (const [key, value] of Object.entries(query))
     if (value) url.searchParams.set(key, value);
+  const endpoint = path
+    .split("?", 1)[0]!
+    .split("/")
+    .slice(0, 8)
+    .map((part) => (/^\d+$/.test(part) ? ":id" : part))
+    .join("/")
+    .slice(0, 120);
   let status: number | undefined;
   try {
     const response = await jiraFetch(url.href, {
@@ -98,6 +106,8 @@ export async function jiraRequest<T>(
           response.status < 500 &&
           ![408, 429].includes(response.status),
         "http-response",
+        response.status,
+        endpoint,
       );
     }
     if (write && response.status === 204) return undefined;
@@ -106,14 +116,46 @@ export async function jiraRequest<T>(
     if (write)
       throw error instanceof TicketWriteFailure
         ? error
-        : new TicketWriteFailure(false, failureCategory(error));
+        : new TicketWriteFailure(
+            false,
+            failureCategory(error),
+            status,
+            endpoint,
+            error,
+          );
+    const reason =
+      status && status >= 400 ? "http-response" : failureCategory(error);
     recordDiagnostic({
       source: "server",
+      kind: "handled",
       event: "ticketing-read-failed",
+      category: reason,
+      summary: `Lettura ticketing Jira su ${endpoint} non riuscita${status ? ` (HTTP ${status})` : ""}: ${reason}`,
+      operation: {
+        area: "ticketing",
+        name: "ticketing.read",
+        step: endpoint,
+        durationMs: Date.now() - started,
+      },
+      external: {
+        service: "ticketing",
+        provider: "Jira",
+        endpoint,
+        host: "api.atlassian.com",
+        ...(status && status >= 400 ? { status } : {}),
+      },
+      input: {
+        fields: { provider: "jira" },
+        omitted: [
+          { field: "credentials/headers", reason: "sensitive-credential" },
+          { field: "responseBody", reason: "untrusted-external-response" },
+        ],
+      },
+      extraSecrets: [context.key],
+      error,
       details: {
         provider: "Jira",
-        reason:
-          status && status >= 400 ? "http-response" : failureCategory(error),
+        reason,
         ...(status && status >= 400 ? { status } : {}),
       },
     });

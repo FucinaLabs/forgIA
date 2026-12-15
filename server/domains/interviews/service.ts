@@ -1,3 +1,4 @@
+import { setActiveDiagnosticOperation } from "../audit/diagnostics";
 import { aiProviderSchema } from "../../../shared/schemas/ai";
 import {
   defaultAi,
@@ -243,6 +244,13 @@ export async function turnInterview(
 ) {
   const database = getDatabase(),
     execution = randomUUID();
+  setActiveDiagnosticOperation({
+    area: "interview",
+    name: "interview.turn",
+    step: "prepare",
+    targetType: "interview",
+    targetId: id,
+  });
   const context = await transaction(async (db) => {
     await lockProjects(db);
     const row = await readInterview(db, actor, projectId, id);
@@ -413,6 +421,7 @@ export async function turnInterview(
   }, database);
   let ai: Awaited<ReturnType<typeof acquireAi>> | undefined;
   try {
+    setActiveDiagnosticOperation({ step: "acquire-ai" });
     ai = await acquireAi(actor, context.row.provider);
     if (input.ai && ai.revision !== input.ai.revision)
       fail(409, "Il collegamento AI è cambiato. Aggiorna i dati.");
@@ -444,10 +453,12 @@ export async function turnInterview(
         ai!.revision,
       );
     }, database);
+    setActiveDiagnosticOperation({ step: "resolve-attachments" });
     const attachments = await resolveTurnAttachments(
       context.attachmentRows,
       id,
     );
+    setActiveDiagnosticOperation({ step: "execute-runtime" });
     const output = await executeInterview(
       {
         topic: context.row.topic,
@@ -472,6 +483,7 @@ export async function turnInterview(
       },
       context.repositories,
     );
+    setActiveDiagnosticOperation({ step: "commit-output" });
     await transaction(async (db) => {
       await lockProjects(db);
       await assertAiCurrent(

@@ -68,6 +68,11 @@
       color-mix(in srgb, currentColor 22%, transparent);
   }
 
+  .ds-sidebar
+    .forgia-action:not(.ds-link):not(:disabled):not([aria-disabled="true"]):hover {
+    box-shadow: none;
+  }
+
   .forgia-tab:not(:disabled):not([data-state="active"]):hover {
     background-color: color-mix(in srgb, currentColor 8%, transparent);
   }

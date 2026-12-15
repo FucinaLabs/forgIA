@@ -8,9 +8,22 @@ export class TicketWriteFailure extends Error {
   constructor(
     readonly rejected: boolean,
     readonly reason = "unknown",
+    readonly status?: number,
+    readonly endpoint?: string,
+    cause?: unknown,
   ) {
-    super("ticket-write-failed");
+    super("ticket-write-failed", cause !== undefined ? { cause } : undefined);
   }
+}
+
+function safeTicketingEndpoint(path: string): string {
+  return path
+    .split("?", 1)[0]!
+    .split("/")
+    .slice(0, 8)
+    .map((part) => (/^\d+$/.test(part) ? ":id" : part))
+    .join("/")
+    .slice(0, 120);
 }
 
 /** A write is sent exactly once. Unknown outcomes must never be retried automatically. */
@@ -22,6 +35,8 @@ export async function ticketingWrite<T>(
   method: "POST" | "PUT" | "PATCH",
   value: unknown,
 ): Promise<T | undefined> {
+  const endpoint = safeTicketingEndpoint(path);
+  let status: number | undefined;
   try {
     const response = await fetch(new URL(path, ticketingBase(context.url)), {
       method,
@@ -43,6 +58,7 @@ export async function ticketingWrite<T>(
       redirect: "error",
       signal: AbortSignal.timeout(15000),
     });
+    status = response.status;
     if (!response.ok) {
       await response.body?.cancel();
       throw new TicketWriteFailure(
@@ -50,24 +66,33 @@ export async function ticketingWrite<T>(
           response.status < 500 &&
           response.status !== 408,
         "http-response",
+        response.status,
+        endpoint,
       );
     }
     if (response.status === 204) return undefined;
-    if (!response.body) throw new TicketWriteFailure(false);
+    if (!response.body)
+      throw new TicketWriteFailure(false, "invalid-response", status, endpoint);
     const chunks: Uint8Array[] = [];
     let size = 0;
     for await (const chunk of response.body) {
       size += chunk.length;
       if (size > 2 * 1024 * 1024) {
         await response.body.cancel().catch(() => undefined);
-        throw new TicketWriteFailure(false);
+        throw new TicketWriteFailure(false, "limit", status, endpoint);
       }
       chunks.push(chunk);
     }
     return schema.parse(JSON.parse(Buffer.concat(chunks).toString("utf8")));
   } catch (error) {
     if (error instanceof TicketWriteFailure) throw error;
-    throw new TicketWriteFailure(false, failureCategory(error));
+    throw new TicketWriteFailure(
+      false,
+      failureCategory(error),
+      status,
+      endpoint,
+      error,
+    );
   }
 }
 
@@ -102,9 +127,12 @@ export async function ticketingRequest<T>(
   query: Record<string, string>,
   provider: "Redmine" | "GitLab" | "GitHub",
 ) {
-  const url = new URL(path, ticketingBase(context.url));
+  const started = Date.now();
+  const baseUrl = new URL(ticketingBase(context.url));
+  const url = new URL(path, baseUrl);
   for (const [key, value] of Object.entries(query))
     if (value !== "") url.searchParams.set(key, value);
+  const endpoint = safeTicketingEndpoint(path);
   let status: number | undefined;
   try {
     const response = await fetch(url, {
@@ -127,9 +155,9 @@ export async function ticketingRequest<T>(
     status = response.status;
     if (!response.ok) {
       await response.body?.cancel();
-      throw new Error();
+      throw new Error(`HTTP ${response.status}`);
     }
-    if (!response.body) throw new Error();
+    if (!response.body) throw new Error("empty-response-body");
     const reader = response.body.getReader();
     const chunks: Uint8Array[] = [];
     let size = 0;
@@ -139,7 +167,7 @@ export async function ticketingRequest<T>(
       size += part.value.length;
       if (size > 2 * 1024 * 1024) {
         await reader.cancel();
-        throw new Error();
+        throw new Error("response-size-limit");
       }
       chunks.push(part.value);
     }
@@ -148,13 +176,42 @@ export async function ticketingRequest<T>(
       headers: response.headers,
     };
   } catch (error) {
+    const reason =
+      status && status >= 400 ? "http-response" : failureCategory(error);
     recordDiagnostic({
       source: "server",
+      kind: "handled",
       event: "ticketing-read-failed",
+      category: reason,
+      summary: `Lettura ticketing ${provider} su ${endpoint} non riuscita${status ? ` (HTTP ${status})` : ""}: ${reason}`,
+      operation: {
+        area: "ticketing",
+        name: "ticketing.read",
+        step: endpoint,
+        durationMs: Date.now() - started,
+      },
+      external: {
+        service: "ticketing",
+        provider,
+        endpoint,
+        host: baseUrl.host,
+        ...(status && status >= 400 ? { status } : {}),
+      },
+      input: {
+        fields: {
+          provider,
+          ...(Object.keys(query).length ? {} : {}),
+        },
+        omitted: [
+          { field: "credentials/headers", reason: "sensitive-credential" },
+          { field: "responseBody", reason: "untrusted-external-response" },
+        ],
+      },
+      extraSecrets: [context.key, context.url],
+      error,
       details: {
         provider,
-        reason:
-          status && status >= 400 ? "http-response" : failureCategory(error),
+        reason,
         ...(status && status >= 400 ? { status } : {}),
       },
     });

@@ -2,6 +2,7 @@ import { activePreview } from "../domains/access/impersonation";
 import { rawSession } from "../lib/identity";
 import { getRootDatabase } from "../lib/database";
 import { fail } from "../lib/security";
+import { setDiagnosticOperation } from "../domains/audit/diagnostics";
 
 export default defineEventHandler(async (event) => {
   if (
@@ -14,6 +15,7 @@ export default defineEventHandler(async (event) => {
     event.path === "/api/auth/sign-out"
   )
     return;
+  setDiagnosticOperation(event, { step: "middleware.impersonation" });
   const actual = await rawSession(event);
   if (!actual) return;
   const preview = await activePreview(actual.sessionId);

@@ -77,6 +77,7 @@ export default defineEventHandler(async (event) => {
   const link = `${config.url}/invito#token=${token}&company=${event.context.organization.id}`;
   let emailStatus = "not-requested";
   if (input.delivery === "email") {
+    const mailStarted = Date.now();
     try {
       await sendInvitation(
         input.email,
@@ -87,11 +88,42 @@ export default defineEventHandler(async (event) => {
       );
       emailStatus = "sent";
     } catch (error) {
+      const smtpErr = error as { command?: unknown; responseCode?: unknown };
+      const reason = failureCategory(error);
       recordDiagnostic({
         source: "server",
+        kind: "handled",
         referenceId: id,
         event: "invitation-email-failed",
-        details: { reason: failureCategory(error) },
+        category: reason,
+        summary: `Invio email di invito non riuscito: ${reason}`,
+        operation: {
+          area: "email",
+          name: "invitation.email",
+          step: "smtp.send",
+          targetType: "invitation",
+          targetId: id,
+          durationMs: Date.now() - mailStarted,
+        },
+        external: {
+          service: "smtp",
+          ...(typeof smtpErr?.command === "string"
+            ? { command: smtpErr.command.slice(0, 32) }
+            : {}),
+          ...(typeof smtpErr?.responseCode === "number"
+            ? { responseCode: smtpErr.responseCode }
+            : {}),
+        },
+        input: {
+          fields: { delivery: input.delivery, invitationId: id },
+          omitted: [
+            { field: "email", reason: "pii-omitted" },
+            { field: "link", reason: "contains-invitation-token" },
+          ],
+        },
+        extraSecrets: [token, link, input.email],
+        error,
+        details: { reason },
       });
       emailStatus = "failed";
     }

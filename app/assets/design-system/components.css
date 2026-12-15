@@ -431,8 +431,14 @@ summary:focus-visible {
   font-weight: 600;
 }
 .ds-sidebar nav [aria-current="page"] [data-slot="leadingIcon"] {
-  background: var(--forgia-selected);
-  box-shadow: 0 0 0 var(--ds-space-unit) var(--forgia-selected);
+  background: linear-gradient(
+    155deg,
+    color-mix(in srgb, var(--ds-brand-ember) 50%, transparent) 0%,
+    color-mix(in srgb, var(--forgia-primary) 50%, transparent) 62%
+  );
+  box-sizing: content-box;
+  padding: var(--ds-space-unit);
+  margin: calc(var(--ds-space-unit) * -1);
   border-radius: var(--ds-radius-small);
   color: var(--forgia-selected-text);
 }

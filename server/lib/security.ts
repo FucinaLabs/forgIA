@@ -1,4 +1,4 @@
-import { diagnosticPayload } from "../domains/audit/request-diagnostics";
+import { setDiagnosticInput } from "../domains/audit/diagnostics";
 import { createHash, timingSafeEqual } from "node:crypto";
 import {
   createError,
@@ -71,8 +71,16 @@ export async function readBoundedBody(
   event: H3Event,
   maxBytes: number,
 ): Promise<Buffer> {
-  if (Number(getHeader(event, "content-length") || 0) > maxBytes)
+  const contentType = getHeader(event, "content-type")?.split(";")[0]?.trim();
+  const headerLength = Number(getHeader(event, "content-length") || 0);
+  if (headerLength > maxBytes) {
+    setDiagnosticInput(
+      event,
+      { contentType, sizeBytes: headerLength, maxBytes, truncated: true },
+      [{ field: "body", reason: "payload-exceeded-max-bytes" }],
+    );
     fail(413, "Richiesta troppo grande.");
+  }
   const reader = getRequestWebStream(event)?.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -83,6 +91,11 @@ export async function readBoundedBody(
       size += chunk.value.byteLength;
       if (size > maxBytes) {
         await reader.cancel().catch(() => undefined);
+        setDiagnosticInput(
+          event,
+          { contentType, sizeBytes: size, maxBytes, truncated: true },
+          [{ field: "body", reason: "chunked-payload-exceeded-max-bytes" }],
+        );
         fail(413, "Richiesta troppo grande.");
       }
       chunks.push(chunk.value);
@@ -103,13 +116,14 @@ export async function jsonBody(
   try {
     input = JSON.parse(raw.toString("utf8"));
   } catch {
+    setDiagnosticInput(event, { sizeBytes: raw.length, parseError: true }, [
+      { field: "body", reason: "invalid-json" },
+    ]);
     fail(400, "Dati JSON non validi.");
   }
   if (!input || typeof input !== "object" || Array.isArray(input))
     fail(400, "Inviare un oggetto JSON.");
-  event.context.forgiaDiagnosticPayload = diagnosticPayload(
-    input as Record<string, unknown>,
-  );
+  setDiagnosticInput(event, input as Record<string, unknown>);
   return input as Record<string, unknown>;
 }
 

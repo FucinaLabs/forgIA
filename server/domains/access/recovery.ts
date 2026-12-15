@@ -6,6 +6,8 @@ import { getRootDatabase, transaction } from "../../lib/database";
 import { sendRecoveryEmail } from "../../lib/email";
 import { auditInstallation, digest, fail } from "../../lib/security";
 import { getEffectiveSmtp } from "../../lib/smtp";
+import { recordDiagnostic } from "../audit/diagnostics";
+import { failureCategory } from "../audit/failure";
 
 export type AdminRecoveryMode = "reset-mfa" | "password-link" | "full-link";
 
@@ -151,6 +153,7 @@ export async function adminRecoverPerson(input: {
   const link = `${input.baseUrl}/recupero#token=${rawToken}`;
   let emailStatus: "not-requested" | "sent" | "failed" = "not-requested";
   if (input.delivery === "email") {
+    const mailStarted = Date.now();
     try {
       await sendRecoveryEmail(
         prepared.email,
@@ -161,7 +164,48 @@ export async function adminRecoverPerson(input: {
         input.locale,
       );
       emailStatus = "sent";
-    } catch {
+    } catch (error) {
+      const smtpErr = error as { command?: unknown; responseCode?: unknown };
+      const reason = failureCategory(error);
+      recordDiagnostic({
+        source: "server",
+        kind: "handled",
+        referenceId: tokenId,
+        event: "recovery-email-failed",
+        category: reason,
+        summary: `Invio email di recupero (admin) non riuscito: ${reason}`,
+        operation: {
+          area: "email",
+          name: "recovery.email.admin",
+          step: "smtp.send",
+          targetType: "recovery_token",
+          targetId: tokenId,
+          durationMs: Date.now() - mailStarted,
+        },
+        external: {
+          service: "smtp",
+          ...(typeof smtpErr?.command === "string"
+            ? { command: smtpErr.command.slice(0, 32) }
+            : {}),
+          ...(typeof smtpErr?.responseCode === "number"
+            ? { responseCode: smtpErr.responseCode }
+            : {}),
+        },
+        input: {
+          fields: {
+            mode: input.mode,
+            delivery: input.delivery,
+            personId: input.personId,
+          },
+          omitted: [
+            { field: "email", reason: "pii-omitted" },
+            { field: "link", reason: "contains-recovery-token" },
+          ],
+        },
+        extraSecrets: [rawToken, link, prepared.email],
+        error,
+        organizationId: input.companyId,
+      });
       emailStatus = "failed";
     }
     await getRootDatabase().query(
@@ -224,6 +268,7 @@ export async function requestSelfServiceRecovery(input: {
 
   const link = `${input.baseUrl}/recupero#token=${rawToken}`;
   let emailStatus: "sent" | "failed" = "sent";
+  const mailStarted = Date.now();
   try {
     await sendRecoveryEmail(
       prepared.email,
@@ -233,7 +278,44 @@ export async function requestSelfServiceRecovery(input: {
       false,
       input.locale,
     );
-  } catch {
+  } catch (error) {
+    const smtpErr = error as { command?: unknown; responseCode?: unknown };
+    const reason = failureCategory(error);
+    recordDiagnostic({
+      source: "server",
+      kind: "handled",
+      referenceId: tokenId,
+      event: "recovery-email-failed",
+      category: reason,
+      summary: `Invio email di recupero self-service non riuscito: ${reason}`,
+      operation: {
+        area: "email",
+        name: "recovery.email.self",
+        step: "smtp.send",
+        targetType: "recovery_token",
+        targetId: tokenId,
+        durationMs: Date.now() - mailStarted,
+      },
+      external: {
+        service: "smtp",
+        ...(typeof smtpErr?.command === "string"
+          ? { command: smtpErr.command.slice(0, 32) }
+          : {}),
+        ...(typeof smtpErr?.responseCode === "number"
+          ? { responseCode: smtpErr.responseCode }
+          : {}),
+      },
+      input: {
+        fields: { resetMfa: false },
+        omitted: [
+          { field: "email", reason: "pii-omitted" },
+          { field: "link", reason: "contains-recovery-token" },
+        ],
+      },
+      extraSecrets: [rawToken, link, prepared.email],
+      error,
+      organizationId: null,
+    });
     emailStatus = "failed";
   }
 

@@ -11,6 +11,10 @@ import {
 import { projectId } from "../../../../../domains/projects/http";
 import { addInterviewAttachment } from "../../../../../domains/interviews/attachments";
 import { interviewLinkAttachmentSchema } from "../../../../../../shared/schemas/saved-interviews";
+import {
+  setDiagnosticInput,
+  setDiagnosticOperation,
+} from "../../../../../domains/audit/diagnostics";
 
 const version = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const linkPayloadSchema = interviewLinkAttachmentSchema.extend({
@@ -29,6 +33,12 @@ export default defineEventHandler(async (event) => {
     30,
   );
   const project = projectId(event);
+  setDiagnosticOperation(event, {
+    area: "interview",
+    name: "interview.attachment.add",
+    targetType: "interview",
+    targetId: interviewId,
+  });
   const contentType = getHeader(event, "content-type") || "";
   if (contentType.toLowerCase().startsWith("multipart/form-data")) {
     const raw = await readBoundedBody(event, 5 * 1024 * 1024);
@@ -49,6 +59,30 @@ export default defineEventHandler(async (event) => {
       .uuid()
       .optional()
       .safeParse(form.get("requestId") ?? undefined);
+    const ext =
+      filePart instanceof File && filePart.name.includes(".")
+        ? `.${filePart.name.split(".").pop()?.slice(0, 16) || ""}`
+        : undefined;
+    setDiagnosticInput(
+      event,
+      {
+        kind: "multipart",
+        projectId: project,
+        interviewId,
+        ...(parsedRevision.success ? { revision: parsedRevision.data } : {}),
+        ...(parsedId.success && parsedId.data
+          ? { requestId: parsedId.data }
+          : {}),
+        ...(filePart instanceof File
+          ? {
+              sizeBytes: filePart.size,
+              ...(filePart.type ? { mimeType: filePart.type } : {}),
+              ...(ext ? { filenameExtension: ext } : {}),
+            }
+          : {}),
+      },
+      [{ field: "file", reason: "binary-or-archive" }],
+    );
     if (
       !parsedRevision.success ||
       !parsedId.success ||

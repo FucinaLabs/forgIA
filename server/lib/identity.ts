@@ -4,6 +4,7 @@ import { getRootDatabase } from "./database";
 import { fail } from "./security";
 import type { Person } from "../../shared/types/identity";
 import { activePreview } from "../domains/access/impersonation";
+import { setDiagnosticOperation } from "../domains/audit/diagnostics";
 
 export async function rawSession(event: H3Event) {
   const session = await getAuth().api.getSession({
@@ -98,6 +99,14 @@ export async function requireMember(event: H3Event) {
     fail(403, "Non hai accesso a questa organizzazione.");
   if (event.context.organization)
     event.context.diagnosticOrganizationId = event.context.organization.id;
+  setDiagnosticOperation(event, {
+    actorId: session.user.id,
+    actorType: session.preview
+      ? session.preview.mode === "role"
+        ? "preview"
+        : "impersonated"
+      : "user",
+  });
   return session.user;
 }
 

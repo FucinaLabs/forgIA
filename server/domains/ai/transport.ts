@@ -7,11 +7,41 @@ export async function aiRuntime(
   body: unknown,
   cleanup = false,
 ): Promise<unknown> {
+  const started = Date.now();
+  const payload =
+    body && typeof body === "object" && !Array.isArray(body)
+      ? (body as Record<string, unknown>)
+      : {};
+  const action =
+    typeof payload.action === "string" ? payload.action : undefined;
+  const provider =
+    typeof payload.provider === "string" ? payload.provider : undefined;
   const config = getConfig();
   if (!config.piCoordinatorUrl || !config.piTokenFile) {
     recordDiagnostic({
       source: "server",
+      kind: "handled",
       event: cleanup ? "ai-cleanup-failed" : "ai-connection-failed",
+      category: "configuration",
+      summary: `Runtime Pi non configurato per azione ${action || "auth"}`,
+      operation: {
+        area: "ai",
+        name: cleanup ? "ai.runtime.cleanup" : "ai.runtime.auth",
+        step: "config",
+        durationMs: Date.now() - started,
+      },
+      external: {
+        service: "pi-coordinator",
+        ...(provider ? { provider } : {}),
+        operation: action,
+      },
+      input: {
+        fields: {
+          ...(action ? { action } : {}),
+          ...(provider ? { provider } : {}),
+        },
+        omitted: [{ field: "credentials", reason: "sensitive-credential" }],
+      },
       details: { reason: "configuration" },
     });
     fail(503, "Il runtime Pi non è configurato.");
@@ -41,12 +71,46 @@ export async function aiRuntime(
     }
     return JSON.parse(Buffer.concat(chunks).toString("utf8"));
   } catch (error) {
+    const reason =
+      status && status >= 400 ? "http-response" : failureCategory(error);
     recordDiagnostic({
       source: "server",
+      kind: "handled",
       event: cleanup ? "ai-cleanup-failed" : "ai-connection-failed",
+      category: reason,
+      summary: `Comunicazione Pi coordinator fallita (${action || "auth"}${provider ? ` · ${provider}` : ""}${status ? ` · HTTP ${status}` : ""})`,
+      operation: {
+        area: "ai",
+        name: cleanup ? "ai.runtime.cleanup" : "ai.runtime.auth",
+        step: "coordinator-fetch",
+        durationMs: Date.now() - started,
+      },
+      external: {
+        service: "pi-coordinator",
+        ...(provider ? { provider } : {}),
+        operation: action,
+        endpoint: "/auth",
+        ...(status && status >= 400 ? { status } : {}),
+      },
+      input: {
+        fields: {
+          ...(action ? { action } : {}),
+          ...(provider ? { provider } : {}),
+        },
+        omitted: [
+          {
+            field: "apiKey/credential/baseUrl",
+            reason: "sensitive-credential",
+          },
+        ],
+      },
+      extraSecrets: [
+        typeof payload.apiKey === "string" ? payload.apiKey : "",
+        typeof payload.baseUrl === "string" ? payload.baseUrl : "",
+      ],
+      error,
       details: {
-        reason:
-          status && status >= 400 ? "http-response" : failureCategory(error),
+        reason,
         ...(status && status >= 400 ? { status } : {}),
       },
     });

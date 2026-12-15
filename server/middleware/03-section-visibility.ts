@@ -1,6 +1,7 @@
 import { assertGlobalCapability } from "../domains/access/service";
 import { getDatabase } from "../lib/database";
 import { requireMember } from "../lib/identity";
+import { setDiagnosticOperation } from "../domains/audit/diagnostics";
 
 export default defineEventHandler(async (event) => {
   if (event.method === "OPTIONS") return;
@@ -15,6 +16,7 @@ export default defineEventHandler(async (event) => {
           ? "integrations.view"
           : null;
   if (!capability) return;
+  setDiagnosticOperation(event, { step: "middleware.section-visibility" });
   const actor = await requireMember(event);
   await assertGlobalCapability(getDatabase(), actor.id, capability);
   event.context.sectionAuthorization = { actorId: actor.id, capability };

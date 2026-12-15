@@ -8,6 +8,7 @@ export default defineNuxtConfig({
       nuxtVersion: dependencies.nuxt,
       nodeVersion: "",
       brandEmber: process.env.FORGIA_BRAND_EMBER || "#e64819",
+      diagnosticsEnabled: process.env.FORGIA_DIAGNOSTICS_ENABLED !== "false",
     },
   },
   compatibilityDate: "2026-11-24",

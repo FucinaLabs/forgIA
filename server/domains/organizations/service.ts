@@ -9,6 +9,8 @@ import { requireInstallationAdmin } from "../../lib/identity";
 import { auditInstallation, fail } from "../../lib/security";
 import { companyName, initializeOrganization } from "./schema";
 
+import { setDiagnosticOperation } from "../audit/diagnostics";
+
 export async function accessibleOrganizationRecords(personId: string) {
   const rows = (
     await getRootDatabase().query<{ id: string; schema_name: string }>(
@@ -55,6 +57,11 @@ export async function installationCommand<T>(
   }, getRootDatabase());
 }
 export async function createOrganization(event: H3Event, name: string) {
+  setDiagnosticOperation(event, {
+    area: "organizations",
+    name: "organizations.create",
+    step: "initialize-schema",
+  });
   const actor = await requireInstallationAdmin(event);
   return installationCommand(event, async (client) => {
     const id = randomUUID(),

@@ -75,10 +75,13 @@ export async function publishInterview(
     { action: "publish" }
   >["reconciliation"],
 ) {
+  const started = Date.now();
   const database = getDatabase(),
     execution = randomUUID();
   let wasUncertain = false;
   let publicationProvider = "unknown";
+  let currentStep = "prepare";
+  let currentAttempt = 0;
   let created: Ticket[] = [];
   let pending: number | undefined;
   await transaction(async (db) => {
@@ -161,6 +164,7 @@ export async function publishInterview(
   };
   try {
     if (pending !== undefined) {
+      currentStep = "reconcile-checkpoint";
       created = await transaction(async (db) => {
         const { row, context, provider } = await active(db);
         if (pending !== created.length)
@@ -253,6 +257,9 @@ export async function publishInterview(
         const items = [proposal, ...(proposal.additionalTickets ?? [])];
         const index = created.length;
         const item = items[index]!;
+        currentStep =
+          index === 0 ? "write-primary-ticket" : "write-child-ticket";
+        currentAttempt = index + 1;
         attempted = true;
         publicationProvider = provider.id;
         const ticket = await provider.write(context, {
@@ -297,20 +304,62 @@ export async function publishInterview(
           { interviewId: id },
         );
     }, database);
-    if (uncertain || error instanceof TicketWriteFailure)
+    if (uncertain || error instanceof TicketWriteFailure) {
+      const reason =
+        error instanceof TicketWriteFailure
+          ? error.reason
+          : failureCategory(error);
+      const outcome = uncertain ? "uncertain" : "rejected";
       recordDiagnostic({
         source: "interview",
+        kind: "handled",
         referenceId: id,
+        correlationId: id,
         event: "interview-publication-failed",
-        details: {
-          outcome: uncertain ? "uncertain" : "rejected",
+        category: reason,
+        summary: `Pubblicazione ticket su ${publicationProvider} (${outcome}): ${reason}${error instanceof TicketWriteFailure && error.status ? ` (HTTP ${error.status})` : ""}`,
+        operation: {
+          area: "interview",
+          name: "interview.publish",
+          step: currentStep,
+          targetType: "interview",
+          targetId: id,
+          durationMs: Date.now() - started,
+          ...(currentAttempt ? { attempt: currentAttempt } : {}),
+        },
+        external: {
+          service: "ticketing",
           provider: publicationProvider,
-          reason:
-            error instanceof TicketWriteFailure
-              ? error.reason
-              : failureCategory(error),
+          operation: currentStep,
+          outcome,
+          ...(error instanceof TicketWriteFailure
+            ? {
+                rejected: error.rejected,
+                ...(error.status ? { status: error.status } : {}),
+                ...(error.endpoint ? { endpoint: error.endpoint } : {}),
+              }
+            : {}),
+        },
+        input: {
+          fields: {
+            interviewId: id,
+            projectId,
+            retry,
+            confirmed: true,
+          },
+          omitted: [
+            { field: "ticketDescription", reason: "free-text-omitted" },
+            { field: "credentials", reason: "sensitive-credential" },
+          ],
+        },
+        error,
+        details: {
+          outcome,
+          provider: publicationProvider,
+          reason,
         },
       });
+    }
     if (uncertain)
       fail(
         409,

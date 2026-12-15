@@ -11,6 +11,8 @@ import {
   jiraCloudId,
   jiraExchangeToken,
 } from "./jira-oauth";
+import { recordDiagnostic } from "../audit/diagnostics";
+import { failureCategory } from "../audit/failure";
 
 export async function startJiraLogin(
   actor: string,
@@ -78,6 +80,8 @@ export async function finishJiraLogin(
     if (!row) fail(409, "Accesso Jira scaduto. Avvia un nuovo collegamento.");
     return row;
   }, database);
+  const started = Date.now();
+  let step = "verify-system";
   try {
     const system = await transaction(
       (db) => systemContext(db, actor, pending.systemId, false),
@@ -89,15 +93,17 @@ export async function finishJiraLogin(
     )
       throw new Error("changed");
     if (!code) throw new Error("denied");
+    step = "exchange-token";
     const token = await jiraExchangeToken({
       ...jiraConfiguration(),
       grant: "authorization_code",
       code,
     });
-    const cloudId = jiraCloudId(
-      await jiraAccessibleResources(token.access),
-      system.url,
-    );
+    step = "accessible-resources";
+    const resources = await jiraAccessibleResources(token.access);
+    step = "match-site";
+    const cloudId = jiraCloudId(resources, system.url);
+    step = "save-credential";
     const encrypted = encryptValue(
       JSON.stringify({
         access: token.access,
@@ -133,7 +139,32 @@ export async function finishJiraLogin(
       );
     }, database);
     return true;
-  } catch {
+  } catch (error) {
+    recordDiagnostic({
+      source: "server",
+      kind: "handled",
+      referenceId: pending.id,
+      event: "jira-oauth-failed",
+      category: failureCategory(error),
+      summary: `Collegamento OAuth Jira non riuscito nella fase ${step}`,
+      operation: {
+        area: "ticketing",
+        name: "jira.oauth.callback",
+        step,
+        targetType: "ticketing_system",
+        targetId: pending.systemId,
+        durationMs: Date.now() - started,
+      },
+      external: { service: "oauth", provider: "Jira", operation: step },
+      input: {
+        fields: { systemId: pending.systemId },
+        omitted: [
+          { field: "oauthCode/tokens", reason: "sensitive-credential" },
+        ],
+      },
+      extraSecrets: code ? [code] : [],
+      error,
+    });
     await database.query(
       "UPDATE forgia_jira_oauth_login SET state='failed' WHERE id=$1 AND state='exchanging'",
       [pending.id],

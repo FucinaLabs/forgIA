@@ -2,6 +2,7 @@ import { z } from "zod";
 import { getRootDatabase } from "../lib/database";
 import { defaultOrganizationId } from "../domains/organizations/schema";
 import { fail } from "../lib/security";
+import { setDiagnosticOperation } from "../domains/audit/diagnostics";
 
 export default defineEventHandler(async (event) => {
   // Authentication, bootstrap and installation management never depend on the selected company.
@@ -13,6 +14,7 @@ export default defineEventHandler(async (event) => {
     event.path.startsWith("/api/health")
   )
     return;
+  setDiagnosticOperation(event, { step: "middleware.organization" });
   const id =
     getHeader(event, "x-forgia-organization") ||
     getHeader(event, "x-forgia-company") ||
@@ -20,6 +22,7 @@ export default defineEventHandler(async (event) => {
     getCookie(event, "forgia-company") ||
     defaultOrganizationId;
   if (!z.uuid().safeParse(id).success) fail(400, "Organizzazione non valida.");
+  setDiagnosticOperation(event, { requestedOrganizationId: id });
   const company = (
     await getRootDatabase().query<{ id: string; schema_name: string }>(
       "SELECT id,schema_name FROM public.forgia_organization WHERE id=$1",

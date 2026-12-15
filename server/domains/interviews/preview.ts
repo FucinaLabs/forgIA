@@ -124,12 +124,14 @@ export async function executeInterview(
   },
   repositories: { id: string; name: string; commit: string; archive: string }[],
 ) {
+  const started = Date.now();
   const config = getConfig();
   if (!config.piCoordinatorUrl || !config.piTokenFile)
     fail(503, "Il runtime Pi non è configurato.");
   let output: ReturnType<typeof interviewOutputSchema.parse>;
   let runtimeDiagnostics:
     z.infer<typeof runtimeErrorResponseSchema> | undefined;
+  let coordinatorStatus: number | undefined;
   try {
     const token = (await readFile(config.piTokenFile, "utf8")).trim();
     if (token.length < 32) throw new Error("runtime-token-invalid");
@@ -146,6 +148,7 @@ export async function executeInterview(
         signal: AbortSignal.timeout(115000),
       },
     );
+    coordinatorStatus = response.status;
     const chunks: Uint8Array[] = [];
     let size = 0;
     if (!response.body) throw new Error("runtime-response-empty");
@@ -203,10 +206,67 @@ export async function executeInterview(
         provider: input.provider,
       }),
     );
+    const safeModel =
+      typeof input.model === "string" ? input.model.slice(0, 120) : undefined;
     recordDiagnostic({
       source: "interview",
+      kind: "handled",
       referenceId: input.jobId,
+      correlationId: input.jobId,
       event: "interview-runtime-failed",
+      category: code,
+      summary: `Turno intervista AI (${input.provider}${safeModel ? ` · ${safeModel}` : ""}) fallito: ${code}${runtimeDiagnostics?.providerStatus ? ` (provider HTTP ${runtimeDiagnostics.providerStatus})` : ""}`,
+      operation: {
+        area: "interview",
+        name: "interview.turn",
+        step: "pi-coordinator",
+        targetType: input.sessionKey ? "interview" : undefined,
+        targetId: input.sessionKey,
+        durationMs: Date.now() - started,
+      },
+      external: {
+        service: "pi-coordinator",
+        provider: input.provider,
+        endpoint: "/interview-turn",
+        ...(runtimeDiagnostics?.providerStatus || coordinatorStatus
+          ? { status: runtimeDiagnostics?.providerStatus ?? coordinatorStatus }
+          : {}),
+        code,
+      },
+      runtime: {
+        code,
+        provider: input.provider,
+        ...(safeModel ? { model: safeModel } : {}),
+        ...(runtimeDiagnostics?.providerStatus
+          ? { providerStatus: runtimeDiagnostics.providerStatus }
+          : {}),
+        ...(runtimeDiagnostics?.diagnostics ?? {}),
+      },
+      input: {
+        fields: {
+          provider: input.provider,
+          ...(safeModel ? { model: safeModel } : {}),
+          mode: input.mode,
+          ...(input.sessionKey ? { interviewId: input.sessionKey } : {}),
+        },
+        omitted: [
+          {
+            field: "topic/history/attachments",
+            reason: "conversation-and-repo-content-omitted",
+          },
+          { field: "apiKey/credential", reason: "sensitive-credential" },
+          {
+            field: "providerDetail",
+            reason: "kept-in-coordinator-operator-log",
+          },
+        ],
+      },
+      extraSecrets: [
+        input.apiKey,
+        input.credential?.access || "",
+        input.credential?.refresh || "",
+      ],
+      error,
       details: {
         code,
         provider: input.provider,

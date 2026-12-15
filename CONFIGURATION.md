@@ -25,13 +25,14 @@ A one-shot service initializes `FORGIA_PI_TOKEN` in a dedicated volume, mounted 
 
 ## Application and access
 
-| Variable               | Default                 | Purpose                                                                |
-| ---------------------- | ----------------------- | ---------------------------------------------------------------------- |
-| `COMPOSE_PROJECT_NAME` | `forgia`                | Installation identity used for containers, networks, and volumes.      |
-| `FORGIA_URL`           | `http://localhost:3000` | Exact browser origin, without a path. Non-local domains require HTTPS. |
-| `FORGIA_BIND_ADDRESS`  | `0.0.0.0`               | Host interface on which the web port is published.                     |
-| `FORGIA_PORT`          | `3000`                  | Host web port; container port remains 3000.                            |
-| `FORGIA_TRUST_PROXY`   | `false`                 | Trust forwarded client information only behind a trusted proxy.        |
+| Variable                     | Default                 | Purpose                                                                    |
+| ---------------------------- | ----------------------- | -------------------------------------------------------------------------- |
+| `COMPOSE_PROJECT_NAME`       | `forgia`                | Installation identity used for containers, networks, and volumes.          |
+| `FORGIA_URL`                 | `http://localhost:3000` | Exact browser origin, without a path. Non-local domains require HTTPS.     |
+| `FORGIA_BIND_ADDRESS`        | `0.0.0.0`               | Host interface on which the web port is published.                         |
+| `FORGIA_PORT`                | `3000`                  | Host web port; container port remains 3000.                                |
+| `FORGIA_TRUST_PROXY`         | `false`                 | Trust forwarded client information only behind a trusted proxy.            |
+| `FORGIA_DIAGNOSTICS_ENABLED` | `true`                  | Enable encrypted technical diagnostics in DB and Monitor → Technical logs. |
 
 For a different localhost port, change both `FORGIA_PORT` and `FORGIA_URL`. Behind a reverse proxy on the same host, use `FORGIA_BIND_ADDRESS=127.0.0.1` where appropriate. Proxy containers on a shared network can instead reach the service internally; configure this with your own Compose override. Enabling proxy trust does not configure TLS or prevent direct access.
 
@@ -73,7 +74,7 @@ A `diagnostic-storage-failed` event on application stderr indicates that a diagn
 
 ForgIA writes structured `server-error` records to the application container's stderr for errors captured by Nitro with HTTP status 500 or higher and for captured errors outside a request. The record includes a timestamp, request ID when available, HTTP method, status, a fixed error type and application stack frame locations when available. It intentionally excludes error messages, causes, request URLs and payloads, and cannot capture errors that application code catches without reporting or failures that kill the process before it can log. For generic errors shown by the interface, the reference code matches the `requestId` in the record. The interview-specific reference instead matches the `jobId` described below.
 
-Installation administrators can also inspect selected structured server and interview failure events under **Monitor → Technical logs**. This view does not read Docker logs: it stores a bounded, allowlisted subset in the installation database. Provider messages, conversation text, credentials, raw stack traces and tool arguments are excluded. Recording is best effort and limited to 60 events per minute and five concurrent writes per application process; stderr remains the fallback if persistence is unavailable or limited. An hourly cleanup removes records older than 30 days or beyond the most recent 100,000. Events may temporarily exceed these limits between cleanup runs, and records are not backfilled from existing container logs.
+Installation and organization administrators (scoped to their authenticated organization) can also inspect structured server and interview diagnostic events under **Monitor → Technical logs** (enabled by default; set `FORGIA_DIAGNOSTICS_ENABLED=false` to disable both database diagnostic writes and the UI tab/API endpoint while keeping container `stderr` logging). This view does not read Docker logs: it stores a versioned, bounded, sanitized subset encrypted with AES-256-GCM in the installation database. Provider raw bodies, conversation text, credentials, PII, and raw unredacted stack traces are excluded; exception messages, nested causes, safe request query parameters, and allowlisted input metadata are sanitized at the value level before storage, and omitted fields or missing context are explicitly indicated. Recording is best effort and limited to 60 events per minute and five concurrent writes per application process; stderr remains the fallback if persistence is unavailable or limited, and degraded logging is surfaced when persistence recovers. An hourly cleanup removes records older than 30 days or beyond the most recent 100,000. Events may temporarily exceed these limits between cleanup runs, and records are not backfilled from existing container logs.
 
 ```sh
 docker logs --timestamps forgia-forgia-1 2>&1 | grep 'server-error'

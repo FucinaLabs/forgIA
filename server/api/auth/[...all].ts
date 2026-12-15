@@ -3,6 +3,11 @@ import { getRootDatabase, transaction } from "../../lib/database";
 import { currentSession, rawSession, requireMember } from "../../lib/identity";
 import { continueMfaEnrollment } from "../../lib/mfa-enrollment";
 import {
+  recordDiagnostic,
+  setDiagnosticInput,
+  setDiagnosticOperation,
+} from "../../domains/audit/diagnostics";
+import {
   auditInstallation,
   checkOrigin,
   clientAddress,
@@ -25,6 +30,11 @@ export default defineEventHandler(async (event) => {
   const path = getRequestURL(event).pathname.slice("/api/auth".length);
   if (paths.get(path) !== event.method)
     fail(404, "Operazione non disponibile.");
+  setDiagnosticOperation(event, {
+    area: "auth",
+    name: `auth${path.replaceAll("/", ".")}`,
+    step: "validate",
+  });
   const headers = new Headers(
     getRequestHeaders(event) as Record<string, string>,
   );
@@ -35,6 +45,15 @@ export default defineEventHandler(async (event) => {
     if (!headers.get("content-type")?.startsWith("application/json"))
       fail(415, "Inviare dati JSON.");
     input = await jsonBody(event);
+    setDiagnosticInput(
+      event,
+      {
+        hasEmail: typeof input.email === "string" && input.email.length > 0,
+        hasPassword:
+          typeof input.password === "string" && input.password.length > 0,
+      },
+      [],
+    );
     if (
       input!.trustDevice ||
       input!.disableSession ||
@@ -61,6 +80,10 @@ export default defineEventHandler(async (event) => {
   }
   if (path === "/two-factor/generate-backup-codes")
     actor = (await requireMember(event)).id;
+  setDiagnosticOperation(event, {
+    step: "better-auth",
+    ...(actor ? { actorId: actor, actorType: "user" } : {}),
+  });
   const request = new Request(getRequestURL(event), {
     method: event.method,
     headers,
@@ -71,6 +94,30 @@ export default defineEventHandler(async (event) => {
       ? await continueMfaEnrollment(request, actor)
       : null;
   const response = enrollment?.response ?? (await getAuth().handler(request));
+  if (response.status >= 500) {
+    recordDiagnostic({
+      source: "server",
+      kind: "unexpected",
+      referenceId:
+        typeof event.context.forgiaRequestId === "string"
+          ? event.context.forgiaRequestId
+          : undefined,
+      event: "auth-server-error",
+      category: "http-response",
+      summary: `Errore interno autenticazione su ${path} (HTTP ${response.status})`,
+      operation: {
+        area: "auth",
+        name: `auth${path.replaceAll("/", ".")}`,
+        step: "better-auth",
+      },
+      external: {
+        service: "better-auth",
+        endpoint: `/api/auth${path}`,
+        status: response.status,
+      },
+      organizationId: null,
+    });
+  }
   if (
     response.ok &&
     ["/two-factor/verify-totp", "/two-factor/verify-backup-code"].includes(path)

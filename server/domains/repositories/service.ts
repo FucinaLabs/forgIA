@@ -1,3 +1,4 @@
+import { setActiveDiagnosticOperation } from "../audit/diagnostics";
 import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import { transaction } from "../../lib/database";
@@ -183,6 +184,8 @@ export async function probeRepository(
       connection.url,
       connection.username,
       connection.token,
+      undefined,
+      { operation: "probe", projectId, repositoryId: id },
     );
     await transaction(async (db) => {
       await manager(db, actor, projectId);
@@ -198,6 +201,12 @@ export async function saveRepository(
   input: RepositoryInput,
   id?: string,
 ) {
+  setActiveDiagnosticOperation({
+    area: "git",
+    name: id ? "repository.update" : "repository.create",
+    targetType: "repository",
+    targetId: id,
+  });
   const lock = await acquire(actor, projectId, id, input.revision),
     repositoryId = id || randomUUID();
   try {
@@ -213,6 +222,12 @@ export async function saveRepository(
       connection.url,
       connection.username,
       connection.token,
+      undefined,
+      {
+        operation: id ? "update" : "create",
+        projectId,
+        repositoryId,
+      },
     );
     const branch =
       input.referenceBranch ||
@@ -231,10 +246,20 @@ export async function saveRepository(
         "Il collegamento richiede un branch con codice da acquisire. Controlla il repository e il branch di riferimento.",
       );
     const copy = needsCopy
-      ? await remoteGit(connection.url, connection.username, connection.token, {
-          branch: branch!,
-          previousOid: null,
-        })
+      ? await remoteGit(
+          connection.url,
+          connection.username,
+          connection.token,
+          {
+            branch: branch!,
+            previousOid: null,
+          },
+          {
+            operation: id ? "update" : "create",
+            projectId,
+            repositoryId,
+          },
+        )
       : undefined;
     if (needsCopy && (!copy?.snapshot || !copy.headOid))
       fail(422, "Impossibile acquisire la copia del repository. Riprova.");
@@ -408,6 +433,12 @@ export async function synchronizeRepository(
   id: string,
   input: { revision: number; token: string },
 ) {
+  setActiveDiagnosticOperation({
+    area: "git",
+    name: "repository.synchronize",
+    targetType: "repository",
+    targetId: id,
+  });
   const lock = await acquire(actor, projectId, id, input.revision);
   try {
     const row = lock.row!;
@@ -435,6 +466,7 @@ export async function synchronizeRepository(
         branch: row.reference_branch,
         previousOid: row.synced_at ? row.head_oid : null,
       },
+      { operation: "synchronize", projectId, repositoryId: id },
     );
     return await transaction(async (db) => {
       await lockProjects(db);
@@ -506,6 +538,7 @@ export async function checkInterviewRepository(
             previousOid: row.head_oid,
             checkOnly: true,
           },
+          { operation: "check", projectId, repositoryId: id },
         );
         freshness = result.headOid === row.head_oid ? "current" : "stale";
       } catch {

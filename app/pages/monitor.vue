@@ -1,13 +1,28 @@
 <script setup lang="ts">
-const { tx } = useAppLocale();
+import type {
+  DiagnosticEntry,
+  DiagnosticKind,
+  DiagnosticSource,
+} from "#shared/types/diagnostics";
+import { actionLabels } from "#shared/audit/actions";
 import { auditCapabilityLabel } from "~/utils/audit";
 import { useDiagnostics } from "~/composables/useDiagnostics";
+
+const { tx, formatDate } = useAppLocale();
 const { identity } = useIdentity();
+const runtimeConfig = useRuntimeConfig();
+const diagnosticsEnabled = computed(
+  () =>
+    runtimeConfig.public.diagnosticsEnabled !== false &&
+    String(runtimeConfig.public.diagnosticsEnabled) !== "false",
+);
+
 useHead({
   get title() {
     return tx("Monitor · ForgIA");
   },
 });
+
 const section = ref("logs");
 const scope = ref<"company" | "installation">("company");
 const page = ref(1);
@@ -18,11 +33,25 @@ watch(pageSize, () => {
 const filters = ref<Record<string, string>>({});
 const search = ref("");
 const diagnosticSearch = ref("");
+const diagnosticQueryInput = ref("");
+const diagnosticKind = ref<"all" | DiagnosticKind>("all");
+const diagnosticSource = ref<"all" | DiagnosticSource>("all");
 const diagnosticPage = ref(1);
 const diagnosticPageSize = ref(50);
-watch([section, diagnosticPageSize, diagnosticSearch], () => {
-  diagnosticPage.value = 1;
-});
+const selectedDiagnostic = ref<DiagnosticEntry | null>(null);
+
+watch(
+  [
+    section,
+    diagnosticPageSize,
+    diagnosticSearch,
+    diagnosticKind,
+    diagnosticSource,
+  ],
+  () => {
+    diagnosticPage.value = 1;
+  },
+);
 watch(
   filters,
   () => {
@@ -30,38 +59,97 @@ watch(
   },
   { deep: true },
 );
-import { actionLabels } from "#shared/audit/actions";
+
 const columns = computed(() => [
   { accessorKey: "action", header: tx("Azione") },
   { accessorKey: "actor", header: tx("Autore") },
   { accessorKey: "target", header: tx("Destinatario") },
   { accessorKey: "createdAt", header: tx("Data (UTC)") },
 ]);
-const { formatDate } = useAppLocale();
+
 watch(scope, () => {
   page.value = 1;
 });
+
 const { data, error, isPending, isFetching, isPlaceholderData, refetch } =
   useAuditLog(scope, page, filters, pageSize);
+
 const technical = useDiagnostics(
-  computed(() => section.value === "technical"),
+  computed(() => diagnosticsEnabled.value && section.value === "technical"),
   diagnosticPage,
   diagnosticPageSize,
   diagnosticSearch,
+  diagnosticKind,
+  diagnosticSource,
 );
+
 const diagnosticColumns = computed(() => [
+  { accessorKey: "summary", header: tx("Evento e causa") },
+  { accessorKey: "context", header: tx("Richiesta e posizione") },
+  { accessorKey: "referenceId", header: tx("Riferimento") },
   { accessorKey: "createdAt", header: tx("Data (UTC)") },
-  { accessorKey: "source", header: tx("Origine") },
-  { accessorKey: "referenceId", header: tx("Codice di riferimento") },
-  { accessorKey: "event", header: tx("Evento") },
-  { accessorKey: "details", header: tx("Dettagli") },
+  { id: "actions", header: tx("Azioni") },
 ]);
+
+const kindOptions = computed(() => [
+  { label: tx("Tutti i tipi"), value: "all" },
+  { label: tx("Eccezione imprevista"), value: "unexpected" },
+  { label: tx("Errore gestito"), value: "handled" },
+  { label: tx("Errore previsto"), value: "expected" },
+  { label: tx("Registrazione fallita"), value: "logging-failed" },
+]);
+
+const sourceOptions = computed(() => [
+  { label: tx("Tutte le origini"), value: "all" },
+  { label: tx("Server"), value: "server" },
+  { label: tx("Intervista AI"), value: "interview" },
+]);
+
 const scopes = computed(() => [
   { label: tx("Organizzazione selezionata"), value: "company" },
   ...(identity.value?.user?.isInstallationAdmin
     ? [{ label: tx("Installazione"), value: "installation" }]
     : []),
 ]);
+
+function kindBadge(kind: DiagnosticKind) {
+  switch (kind) {
+    case "unexpected":
+      return {
+        label: tx("Eccezione imprevista"),
+        status: "error" as const,
+        icon: "i-lucide-octagon-alert",
+      };
+    case "handled":
+      return {
+        label: tx("Errore gestito"),
+        status: "warning" as const,
+        icon: "i-lucide-triangle-alert",
+      };
+    case "expected":
+      return {
+        label: tx("Errore previsto"),
+        status: "info" as const,
+        icon: "i-lucide-info",
+      };
+    case "logging-failed":
+      return {
+        label: tx("Registrazione fallita"),
+        status: "neutral" as const,
+        icon: "i-lucide-circle-alert",
+      };
+  }
+}
+
+function firstAppFrame(entry: DiagnosticEntry) {
+  return entry.normalized.error?.frames?.find((f) => f.origin === "app")
+    ?.location;
+}
+
+function applyCorrelationFilter(id: string) {
+  diagnosticQueryInput.value = id;
+  diagnosticSearch.value = id;
+}
 </script>
 <template>
   <section>
@@ -133,12 +221,15 @@ const scopes = computed(() => [
                 icon: 'i-lucide-scroll-text',
                 badge: !error && !isPlaceholderData ? data?.total : undefined,
               },
-              ...(identity?.user?.isAdmin
+              ...(diagnosticsEnabled && identity?.user?.isAdmin
                 ? [
                     {
                       label: tx('Log tecnici'),
                       value: 'technical',
                       icon: 'i-lucide-terminal',
+                      badge: !technical.error.value
+                        ? technical.data.value?.total
+                        : undefined,
                     },
                   ]
                 : []),
@@ -153,6 +244,22 @@ const scopes = computed(() => [
             :aria-label="tx('Ambito del registro')"
             class="w-full sm:ds-w-picker"
           />
+          <template v-else>
+            <AppSelectMenu
+              v-model="diagnosticKind"
+              :filter-label="tx('Tipo')"
+              :items="kindOptions"
+              :aria-label="tx('Tipo di evento tecnico')"
+              class="w-full sm:ds-w-picker"
+            />
+            <AppSelectMenu
+              v-model="diagnosticSource"
+              :filter-label="tx('Origine')"
+              :items="sourceOptions"
+              :aria-label="tx('Origine evento tecnico')"
+              class="w-full sm:ds-w-picker"
+            />
+          </template>
           <AppSearch
             v-if="section === 'logs'"
             class="sm:ml-auto"
@@ -165,10 +272,10 @@ const scopes = computed(() => [
           <AppSearch
             v-else
             class="sm:ml-auto"
-            v-model="search"
+            v-model="diagnosticQueryInput"
             @search="diagnosticSearch = $event"
-            :aria-label="tx('Cerca nel registro')"
-            :placeholder="tx('Cerca nel registro')"
+            :aria-label="tx('Cerca nei log tecnici')"
+            :placeholder="tx('Messaggio, percorso, riferimento o codice')"
             :maxlength="160"
           />
         </AppToolbar>
@@ -216,7 +323,36 @@ const scopes = computed(() => [
           @page="page = $event"
           @page-size="pageSize = $event"
         />
-        <template v-if="section === 'technical' && identity?.user?.isAdmin">
+        <template
+          v-if="
+            diagnosticsEnabled &&
+            section === 'technical' &&
+            identity?.user?.isAdmin
+          "
+        >
+          <div
+            v-if="
+              technical.data.value?.loggingStatus &&
+              (technical.data.value.loggingStatus.droppedCount > 0 ||
+                technical.data.value.loggingStatus.failedCount > 0)
+            "
+            class="ds-bg-elevated ds-outline ds-border ds-radius-container ds-p-related flex flex-wrap items-center ds-gap-related"
+          >
+            <AppStatusBadge status="warning" icon="i-lucide-circle-alert">
+              {{ tx("Registrazione log parzialmente degradata") }}
+            </AppStatusBadge>
+            <span class="ds-type-metadata ds-text-muted">
+              {{
+                tx(
+                  "Eventi omessi per limite di frequenza: {value0} · Errori di salvataggio: {value1}",
+                  {
+                    value0: technical.data.value.loggingStatus.droppedCount,
+                    value1: technical.data.value.loggingStatus.failedCount,
+                  },
+                )
+              }}
+            </span>
+          </div>
           <p class="ds-type-metadata ds-text-muted">
             {{
               tx(
@@ -233,13 +369,132 @@ const scopes = computed(() => [
             :columns="diagnosticColumns"
             :caption="tx('Log tecnici')"
           >
+            <template #summary-cell="{ row }">
+              <div class="min-w-0 ds-stack-micro">
+                <div class="flex flex-wrap items-center ds-gap-micro">
+                  <AppStatusBadge
+                    :status="kindBadge(row.original.normalized.kind).status"
+                    :icon="kindBadge(row.original.normalized.kind).icon"
+                  >
+                    {{ kindBadge(row.original.normalized.kind).label }}
+                  </AppStatusBadge>
+                  <UBadge color="neutral" variant="soft">
+                    {{ row.original.normalized.category }}
+                  </UBadge>
+                </div>
+                <p class="ds-type-body ds-font-medium ds-clamp-2 break-words">
+                  {{ row.original.normalized.summary }}
+                </p>
+                <p
+                  v-if="row.original.normalized.operation"
+                  class="ds-type-metadata ds-text-muted ds-font-mono"
+                >
+                  {{ row.original.normalized.operation.area }}.{{
+                    row.original.normalized.operation.name
+                  }}
+                  <template v-if="row.original.normalized.operation.step">
+                    · {{ row.original.normalized.operation.step }}
+                  </template>
+                  <template
+                    v-if="
+                      row.original.normalized.operation.durationMs !== undefined
+                    "
+                  >
+                    · {{ row.original.normalized.operation.durationMs }} ms
+                  </template>
+                </p>
+              </div>
+            </template>
+            <template #context-cell="{ row }">
+              <div class="min-w-0 ds-stack-micro">
+                <p class="ds-type-body ds-font-mono break-all">
+                  <template v-if="row.original.normalized.request">
+                    {{ row.original.normalized.request.method || "—" }}
+                    {{
+                      row.original.normalized.request.path ||
+                      row.original.normalized.request.route ||
+                      tx("Percorso non disponibile")
+                    }}
+                  </template>
+                  <span v-else class="ds-text-muted">
+                    {{ tx("Fuori richiesta HTTP") }}
+                  </span>
+                </p>
+                <p
+                  v-if="
+                    row.original.normalized.external?.provider ||
+                    row.original.normalized.database?.code
+                  "
+                  class="ds-type-metadata ds-text-muted ds-font-mono"
+                >
+                  {{
+                    [
+                      row.original.normalized.external?.provider,
+                      row.original.normalized.external?.status
+                        ? `HTTP ${row.original.normalized.external.status}`
+                        : null,
+                      row.original.normalized.database?.code
+                        ? `SQLSTATE ${row.original.normalized.database.code}`
+                        : null,
+                      row.original.normalized.database?.table,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")
+                  }}
+                </p>
+                <p
+                  v-if="firstAppFrame(row.original)"
+                  class="ds-type-metadata ds-text-muted ds-font-mono break-all"
+                >
+                  {{ firstAppFrame(row.original) }}
+                </p>
+              </div>
+            </template>
+            <template #referenceId-cell="{ row }">
+              <div class="min-w-0 ds-stack-micro">
+                <span class="ds-type-metadata ds-text-muted">
+                  {{
+                    row.original.source === "interview"
+                      ? tx("Intervista AI")
+                      : tx("Server")
+                  }}
+                </span>
+                <p class="ds-type-metadata ds-font-mono break-all">
+                  {{
+                    row.original.referenceId ||
+                    row.original.normalized.correlationId ||
+                    tx("Nessuno")
+                  }}
+                </p>
+                <AppInlineLink
+                  v-if="
+                    row.original.referenceId ||
+                    row.original.normalized.correlationId
+                  "
+                  tone="link"
+                  @click="
+                    applyCorrelationFilter(
+                      (row.original.referenceId ||
+                        row.original.normalized.correlationId)!,
+                    )
+                  "
+                >
+                  {{ tx("Filtra correlati") }}
+                </AppInlineLink>
+              </div>
+            </template>
             <template #createdAt-cell="{ row }">{{
               formatDate(row.original.createdAt)
             }}</template>
-            <template #details-cell="{ row }">
-              <div class="ds-markdown">
-                <code>{{ JSON.stringify(row.original.details) }}</code>
-              </div>
+            <template #actions-cell="{ row }">
+              <UButton
+                color="neutral"
+                variant="outline"
+                size="sm"
+                @click="selectedDiagnostic = row.original"
+              >
+                {{ tx("Ispeziona") }}
+              </UButton>
             </template>
           </AppDataTable>
           <AppTableFooter
@@ -250,6 +505,11 @@ const scopes = computed(() => [
             :busy="technical.isFetching.value"
             @page="diagnosticPage = $event"
             @page-size="diagnosticPageSize = $event"
+          />
+          <MonitorDiagnosticDetailModal
+            :entry="selectedDiagnostic"
+            @close="selectedDiagnostic = null"
+            @correlate="applyCorrelationFilter"
           />
         </template>
       </div>

@@ -9,16 +9,35 @@ import {
   gitFailureMessages,
   gitFailureReason,
 } from "./diagnostics";
+import { recordDiagnostic } from "../audit/diagnostics";
 const helper =
   '!f() { if test "$1" = get; then protocol=; host=; path=; while IFS="=" read -r key value; do case "$key" in protocol) protocol="$value";; host) host="$value";; path) path="$value";; esac; done; if test "$protocol" = https && test "$host" = "$FORGIA_GIT_HOST" && test "$path" = "$FORGIA_GIT_PATH"; then printf "%s\\n" "username=$FORGIA_GIT_USER" "password=$FORGIA_GIT_TOKEN"; fi; fi; }; f';
+
+export interface GitDiagnosticContext {
+  operation?: "probe" | "create" | "update" | "synchronize" | "check";
+  projectId?: string;
+  repositoryId?: string;
+}
+
 export async function remoteGit(
   url: string,
   username: string,
   token: string,
   sync?: { branch: string; previousOid: string | null; checkOnly?: boolean },
+  gitContext?: GitDiagnosticContext,
 ): Promise<RepositoryProbe & { snapshot?: Buffer; headOid?: string }> {
+  const started = Date.now();
   const directory = await mkdtemp(join(tmpdir(), "forgia-git-"));
-  async function run(args: string[], maxBytes = 1024 * 1024) {
+  let currentStep: "ls-remote" | "clone" | "rev-parse" | "archive" =
+    "ls-remote";
+  let lastExitCode: number | null = null;
+  let lastSignal: string | null = null;
+  async function run(
+    step: typeof currentStep,
+    args: string[],
+    maxBytes = 1024 * 1024,
+  ) {
+    currentStep = step;
     const config: Record<string, string> = {
       "credential.helper": "",
       "credential.useHttpPath": "true",
@@ -98,8 +117,10 @@ export async function remoteGit(
       child.on("error", () => {
         failed = true;
       });
-      child.on("close", (code) => {
+      child.on("close", (code, signal) => {
         clearTimeout(timer);
+        lastExitCode = code;
+        lastSignal = signal;
         if (code !== 0 || failed) {
           if (reason === "unknown") reason = gitFailureReason(diagnostic);
           diagnostic = "";
@@ -109,7 +130,7 @@ export async function remoteGit(
     });
   }
   try {
-    const output = await run([
+    const output = await run("ls-remote", [
       "ls-remote",
       "--symref",
       "--",
@@ -135,7 +156,7 @@ export async function remoteGit(
       headOid = oids.get(sync.branch)!;
       if (!sync.checkOnly && headOid !== sync.previousOid) {
         const checkout = join(directory, "snapshot.git");
-        await run([
+        await run("clone", [
           "clone",
           "--bare",
           "--depth=1",
@@ -146,7 +167,9 @@ export async function remoteGit(
           url,
           checkout,
         ]);
-        headOid = (await run(["--git-dir=" + checkout, "rev-parse", "HEAD"]))
+        headOid = (
+          await run("rev-parse", ["--git-dir=" + checkout, "rev-parse", "HEAD"])
+        )
           .toString("ascii")
           .trim();
         // A synchronization preserves tracked files verbatim, including export-ignored files.
@@ -156,6 +179,7 @@ export async function remoteGit(
           "* -export-ignore -export-subst\n",
         );
         snapshot = await run(
+          "archive",
           ["--git-dir=" + checkout, "archive", "--format=tar", "HEAD"],
           50 * 1024 * 1024,
         );
@@ -170,9 +194,49 @@ export async function remoteGit(
     };
   } catch (error) {
     const reason = error instanceof GitFailure ? error.reason : "unknown";
+    const operationName =
+      gitContext?.operation || (sync ? "synchronize" : "verify-access");
     console.warn("[forgia:git]", {
       reason,
       operation: sync ? "synchronize" : "verify-access",
+    });
+    recordDiagnostic({
+      source: "server",
+      kind: "handled",
+      referenceId: gitContext?.repositoryId,
+      event: "git-operation-failed",
+      category: reason,
+      summary: `Operazione Git (${operationName}, fase ${currentStep}) non riuscita: ${reason}`,
+      operation: {
+        area: "git",
+        name: `git.${operationName}`,
+        step: currentStep,
+        targetType: gitContext?.repositoryId ? "repository" : undefined,
+        targetId: gitContext?.repositoryId,
+        durationMs: Date.now() - started,
+      },
+      external: {
+        service: "git",
+        operation: currentStep,
+        ...(lastExitCode !== null ? { code: `exit-${lastExitCode}` } : {}),
+        ...(lastSignal ? { outcome: lastSignal } : {}),
+      },
+      input: {
+        fields: {
+          ...(gitContext?.projectId ? { projectId: gitContext.projectId } : {}),
+          ...(gitContext?.repositoryId
+            ? { repositoryId: gitContext.repositoryId }
+            : {}),
+          ...(sync?.branch ? { referenceBranch: sync.branch } : {}),
+        },
+        omitted: [
+          { field: "url", reason: "repository-url-encrypted-omitted" },
+          { field: "credentials", reason: "sensitive-credential" },
+          { field: "gitStderr", reason: "may-contain-remote-url-or-tokens" },
+        ],
+      },
+      extraSecrets: [token, username, url],
+      error,
     });
     fail(422, gitFailureMessages[reason]);
   } finally {

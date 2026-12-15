@@ -8,6 +8,8 @@ import { cleanupExpiredInterviews } from "../domains/interviews/attachments";
 import {
   cleanupDiagnostics,
   encryptLegacyDiagnostics,
+  recordDiagnostic,
+  runWithDiagnosticOperation,
 } from "../domains/audit/diagnostics";
 
 export default defineNitroPlugin(async (nitro) => {
@@ -23,28 +25,88 @@ export default defineNitroPlugin(async (nitro) => {
   );
   configureOrganizationMigrations(migrations);
   await migrate(getRootDatabase(), migrations);
-  await encryptLegacyDiagnostics(getRootDatabase());
-  await verifyOrganizationSchemas();
+  try {
+    await encryptLegacyDiagnostics(getRootDatabase());
+  } catch (error) {
+    recordDiagnostic({
+      source: "server",
+      kind: "unexpected",
+      event: "startup-diagnostic-encryption-failed",
+      operation: {
+        area: "database",
+        name: "startup.encrypt-legacy-diagnostics",
+      },
+      error,
+      organizationId: null,
+    });
+    throw error;
+  }
+  try {
+    await verifyOrganizationSchemas();
+  } catch (error) {
+    recordDiagnostic({
+      source: "server",
+      kind: "unexpected",
+      event: "startup-organization-schemas-failed",
+      operation: {
+        area: "database",
+        name: "startup.verify-organization-schemas",
+      },
+      error,
+      organizationId: null,
+    });
+    throw error;
+  }
   const cleanup = setInterval(
     () => {
-      void getRootDatabase()
-        .query(
-          `WITH limits AS (
+      void runWithDiagnosticOperation(
+        { area: "database", name: "cleanup.sessions-and-interviews" },
+        async () => {
+          await getRootDatabase().query(
+            `WITH limits AS (
       DELETE FROM forgia_rate_limit WHERE resets_at < now() - interval '1 day'
     ), sessions AS (
       DELETE FROM session WHERE "expiresAt" < now() - interval '1 day'
     ), verifications AS (
       DELETE FROM verification WHERE "expiresAt" < now() - interval '1 day'
     ) DELETE FROM "rateLimit" WHERE "lastRequest" < $1`,
-          [Date.now() - 86400000],
-        )
-        .then(() => cleanupExpiredInterviews())
-        .catch(() =>
-          console.error("ForgIA: pulizia delle sessioni scadute non riuscita."),
-        );
-      void cleanupDiagnostics(getRootDatabase()).catch(() =>
-        console.error("ForgIA: pulizia dei log tecnici non riuscita."),
-      );
+            [Date.now() - 86400000],
+          );
+          await cleanupExpiredInterviews();
+        },
+        { missingContextReason: "Pulizia periodica schedulata in background." },
+      ).catch((error) => {
+        console.error("ForgIA: pulizia delle sessioni scadute non riuscita.");
+        recordDiagnostic({
+          source: "server",
+          kind: "handled",
+          event: "cleanup-sessions-failed",
+          operation: {
+            area: "database",
+            name: "cleanup.sessions-and-interviews",
+          },
+          error,
+          organizationId: null,
+        });
+      });
+
+      void runWithDiagnosticOperation(
+        { area: "database", name: "cleanup.diagnostics" },
+        async () => {
+          await cleanupDiagnostics(getRootDatabase());
+        },
+        { missingContextReason: "Pulizia periodica schedulata in background." },
+      ).catch((error) => {
+        console.error("ForgIA: pulizia dei log tecnici non riuscita.");
+        recordDiagnostic({
+          source: "server",
+          kind: "handled",
+          event: "cleanup-diagnostics-failed",
+          operation: { area: "database", name: "cleanup.diagnostics" },
+          error,
+          organizationId: null,
+        });
+      });
     },
     60 * 60 * 1000,
   );

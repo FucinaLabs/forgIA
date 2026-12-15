@@ -37,6 +37,7 @@ function readConfig() {
     bootstrapToken,
     databaseUrl: process.env.DATABASE_URL!,
     trustProxy: process.env.FORGIA_TRUST_PROXY === "true",
+    diagnosticsEnabled: process.env.FORGIA_DIAGNOSTICS_ENABLED !== "false",
     piCoordinatorUrl: process.env.FORGIA_PI_COORDINATOR_URL,
     piTokenFile: process.env.FORGIA_PI_TOKEN_FILE,
     smtp: {

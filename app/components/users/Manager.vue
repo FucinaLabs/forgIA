@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/vue-query";
 import type { RoleReference } from "#shared/types/users";
 import type { RoleAssignmentsInput } from "#shared/types/assignments";
 import { formatActionError, isAccessError } from "~/utils/errors";
+import { readEnumParam, readStringParam } from "~/utils/url-filters";
 const { tx } = useAppLocale();
 const { identity, refreshIdentity } = useIdentity();
 const request = useOrganizationFetch();
@@ -11,6 +12,8 @@ const impersonation = useImpersonation();
 const overview = useAdminOverview();
 const access = useGlobalAccess();
 const roles = useRoles();
+const route = useRoute();
+const router = useRouter();
 const tab = ref("users");
 const hash = useHydratedHash();
 watch(
@@ -20,10 +23,13 @@ watch(
   },
   { immediate: true },
 );
-const search = ref("");
-const appliedSearch = ref("");
-const view = ref<"table" | "cards">("table");
-const roleFilter = ref("all");
+const initialQuery = readStringParam(route.query, "q");
+const search = ref(initialQuery);
+const appliedSearch = ref(initialQuery);
+const view = ref<"table" | "cards">(
+  readEnumParam(route.query, "view", ["table", "cards"], "table"),
+);
+const roleFilter = ref(readStringParam(route.query, "role") || "all");
 const roleReferences = computed<RoleReference[]>(
   () => roles.data.value?.systemRoles ?? [],
 );
@@ -83,11 +89,35 @@ function refreshPeople() {
   void Promise.all([overview.refetch(), access.refetch()]);
 }
 const notice = useAppNotification();
-const router = useRouter();
-watch(tab, () => {
+const { syncToUrl } = useUrlQuerySync(() => ({
+  q: appliedSearch.value.trim() || undefined,
+  role:
+    tab.value === "users" && roleFilter.value !== "all"
+      ? roleFilter.value
+      : undefined,
+  view: view.value === "table" ? undefined : view.value,
+}));
+watch(tab, (nextTab, prevTab) => {
+  if (!prevTab || nextTab === prevTab) return;
   search.value = "";
   appliedSearch.value = "";
   roleFilter.value = "all";
+  if (import.meta.client) {
+    const targetHash = nextTab === "roles" ? "#ruoli" : "";
+    if (route.hash !== targetHash) {
+      void router.replace({
+        query: mergeUrlQuery(route.query, {
+          q: undefined,
+          role: undefined,
+          view: view.value === "table" ? undefined : view.value,
+        }).next,
+        hash: targetHash,
+      });
+    }
+  }
+});
+watch([appliedSearch, roleFilter, view], () => {
+  syncToUrl();
 });
 watch(
   () => identity.value?.user?.isAdmin,

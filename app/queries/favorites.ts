@@ -15,5 +15,6 @@ export function favoriteListOptions(
     enabled,
     queryFn: ({ signal }) =>
       request<FavoriteList>("/api/favorites", { signal, retry: 0 }),
+    meta: { ssr: true },
   });
 }

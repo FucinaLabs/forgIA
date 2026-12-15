@@ -19,7 +19,9 @@ import {
   ticketingLabels,
   type TicketingProviderId,
 } from "#shared/ticketing/providers";
+import { readEnumParam, readStringParam } from "~/utils/url-filters";
 const { tx, localizedSchema } = useAppLocale();
+const route = useRoute();
 const { identity } = useIdentity();
 const manages = computed(
   () =>
@@ -71,9 +73,12 @@ const rows = computed(() => [
     ai: item,
   })),
 ]);
-const category = ref("all");
-const search = ref("");
-const searchQuery = ref("");
+const initialIntegrationQuery = readStringParam(route.query, "q");
+const category = ref<"all" | "ticketing" | "ai">(
+  readEnumParam(route.query, "category", ["all", "ticketing", "ai"], "all"),
+);
+const search = ref(initialIntegrationQuery);
+const searchQuery = ref(initialIntegrationQuery);
 const filteredRows = computed(() =>
   rows.value.filter(
     (row) =>
@@ -85,7 +90,17 @@ const filteredRows = computed(() =>
           .includes(searchQuery.value.trim().toLocaleLowerCase())),
   ),
 );
-const view = ref<"table" | "cards">("table");
+const view = ref<"table" | "cards">(
+  readEnumParam(route.query, "view", ["table", "cards"], "table"),
+);
+const { syncToUrl } = useUrlQuerySync(() => ({
+  category: category.value === "all" ? undefined : category.value,
+  q: searchQuery.value.trim() || undefined,
+  view: view.value === "table" ? undefined : view.value,
+}));
+watch([category, searchQuery, view], () => {
+  syncToUrl();
+});
 type IntegrationRow = (typeof rows.value)[number];
 function rowActions(row: IntegrationRow): DropdownMenuItem[] {
   if (row.ai) {

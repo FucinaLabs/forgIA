@@ -7,9 +7,16 @@ import type {
 import { actionLabels } from "#shared/audit/actions";
 import { auditCapabilityLabel } from "~/utils/audit";
 import { useDiagnostics } from "~/composables/useDiagnostics";
+import {
+  readEnumParam,
+  readIntParam,
+  readPageSizeParam,
+  readStringParam,
+} from "~/utils/url-filters";
 
 const { tx, formatDate } = useAppLocale();
 const { identity } = useIdentity();
+const hydrationReady = useHydrationReady();
 const runtimeConfig = useRuntimeConfig();
 const diagnosticsEnabled = computed(
   () =>
@@ -23,22 +30,88 @@ useHead({
   },
 });
 
-const section = ref("logs");
-const scope = ref<"company" | "installation">("company");
-const page = ref(1);
-const pageSize = ref(50);
+const route = useRoute();
+const initialSection =
+  diagnosticsEnabled.value &&
+  readEnumParam(route.query, "section", ["logs", "technical"], "logs") ===
+    "technical"
+    ? "technical"
+    : "logs";
+const initialScope = readEnumParam(
+  route.query,
+  "scope",
+  ["company", "installation"],
+  "company",
+);
+const initialQuery = readStringParam(route.query, "q");
+const initialKind = readEnumParam(
+  route.query,
+  "kind",
+  ["all", "unexpected", "handled", "expected", "logging-failed"],
+  "all",
+);
+const initialSource = readEnumParam(
+  route.query,
+  "source",
+  ["all", "server", "interview"],
+  "all",
+);
+const initialPage = readIntParam(route.query, "page", 1);
+const initialPageSize = readPageSizeParam(route.query, "pageSize", 50);
+
+const section = ref<"logs" | "technical">(initialSection);
+const scope = ref<"company" | "installation">(
+  initialScope === "installation" && identity.value?.user?.isInstallationAdmin
+    ? "installation"
+    : "company",
+);
+const page = ref(initialSection === "logs" ? initialPage : 1);
+const pageSize = ref<number>(initialSection === "logs" ? initialPageSize : 50);
 watch(pageSize, () => {
   page.value = 1;
 });
-const filters = ref<Record<string, string>>({});
-const search = ref("");
-const diagnosticSearch = ref("");
-const diagnosticQueryInput = ref("");
-const diagnosticKind = ref<"all" | DiagnosticKind>("all");
-const diagnosticSource = ref<"all" | DiagnosticSource>("all");
-const diagnosticPage = ref(1);
-const diagnosticPageSize = ref(50);
+const filters = ref<Record<string, string>>(
+  initialSection === "logs" && initialQuery ? { q: initialQuery } : {},
+);
+const search = ref(initialSection === "logs" ? initialQuery : "");
+const diagnosticSearch = ref(
+  initialSection === "technical" ? initialQuery : "",
+);
+const diagnosticQueryInput = ref(
+  initialSection === "technical" ? initialQuery : "",
+);
+const diagnosticKind = ref<"all" | DiagnosticKind>(initialKind);
+const diagnosticSource = ref<"all" | DiagnosticSource>(initialSource);
+const diagnosticPage = ref(initialSection === "technical" ? initialPage : 1);
+const diagnosticPageSize = ref<number>(
+  initialSection === "technical" ? initialPageSize : 50,
+);
 const selectedDiagnostic = ref<DiagnosticEntry | null>(null);
+
+const { syncToUrl } = useUrlQuerySync(() => {
+  if (section.value === "technical" && diagnosticsEnabled.value) {
+    return {
+      section: "technical",
+      scope: undefined,
+      q: diagnosticSearch.value.trim() || undefined,
+      kind: diagnosticKind.value === "all" ? undefined : diagnosticKind.value,
+      source:
+        diagnosticSource.value === "all" ? undefined : diagnosticSource.value,
+      page: diagnosticPage.value === 1 ? undefined : diagnosticPage.value,
+      pageSize:
+        diagnosticPageSize.value === 50 ? undefined : diagnosticPageSize.value,
+    };
+  }
+  return {
+    section: undefined,
+    scope: scope.value === "company" ? undefined : scope.value,
+    q: filters.value.q?.trim() || undefined,
+    kind: undefined,
+    source: undefined,
+    page: page.value === 1 ? undefined : page.value,
+    pageSize: pageSize.value === 50 ? undefined : pageSize.value,
+  };
+});
 
 watch(
   [
@@ -70,6 +143,24 @@ const columns = computed(() => [
 watch(scope, () => {
   page.value = 1;
 });
+watch(
+  [
+    section,
+    scope,
+    page,
+    pageSize,
+    filters,
+    diagnosticPage,
+    diagnosticPageSize,
+    diagnosticSearch,
+    diagnosticKind,
+    diagnosticSource,
+  ],
+  () => {
+    syncToUrl();
+  },
+  { deep: true },
+);
 
 const { data, error, isPending, isFetching, isPlaceholderData, refetch } =
   useAuditLog(scope, page, filters, pageSize);
@@ -156,28 +247,27 @@ function applyCorrelationFilter(id: string) {
     <AppPageHeading :title="tx('Monitor')">
       <UButton
         :loading="
-          section === 'technical' ? technical.isFetching.value : isFetching
+          hydrationReady &&
+          (section === 'technical' ? technical.isFetching.value : isFetching)
         "
         @click="section === 'technical' ? technical.refetch() : refetch()"
         >{{ tx("Aggiorna log")
         }}<template #leading>
           <UIcon
             :name="
-              (
-                section === 'technical'
-                  ? technical.isFetching.value
-                  : isFetching
-              )
+              hydrationReady &&
+              (section === 'technical'
+                ? technical.isFetching.value
+                : isFetching)
                 ? 'i-lucide-loader-circle'
                 : 'i-lucide-refresh-cw'
             "
             class="ds-size-icon"
             :class="
-              (
-                section === 'technical'
-                  ? technical.isFetching.value
-                  : isFetching
-              )
+              hydrationReady &&
+              (section === 'technical'
+                ? technical.isFetching.value
+                : isFetching)
                 ? 'motion-safe:animate-spin'
                 : ''
             "
@@ -207,7 +297,8 @@ function applyCorrelationFilter(id: string) {
       <div
         class="min-w-0 ds-stack-section"
         :aria-busy="
-          section === 'technical' ? technical.isFetching.value : isFetching
+          hydrationReady &&
+          (section === 'technical' ? technical.isFetching.value : isFetching)
         "
       >
         <AppToolbar>

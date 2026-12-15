@@ -5,6 +5,12 @@ import type {
   ProjectListInput,
 } from "#shared/types/projects";
 import { formatActionError } from "~/utils/errors";
+import {
+  readEnumParam,
+  readIntParam,
+  readPageSizeParam,
+  readStringParam,
+} from "~/utils/url-filters";
 
 const props = withDefaults(
   defineProps<{
@@ -14,15 +20,24 @@ const props = withDefaults(
   }>(),
   { showCreate: true },
 );
+const route = useRoute();
 const router = useRouter();
+const hydrationReady = useHydrationReady();
 const { projectLink } = useProjectNavigation();
+const initialQ = readStringParam(route.query, "q");
 const filters = ref<ProjectListInput>({
-  state: "active",
-  q: "",
-  page: 1,
+  state: readEnumParam(
+    route.query,
+    "state",
+    ["active", "archived", "trash"],
+    "active",
+  ),
+  q: initialQ,
+  page: readIntParam(route.query, "page", 1),
+  pageSize: readPageSizeParam(route.query, "pageSize", 20),
   clientId: props.clientId,
 });
-const search = ref("");
+const search = ref(initialQ);
 const stateCounts = useResourceStateCounts(
   "projects",
   computed(() => ({
@@ -30,7 +45,24 @@ const stateCounts = useResourceStateCounts(
     clientId: filters.value.clientId,
   })),
 );
-const view = ref<"table" | "cards">("table");
+const view = ref<"table" | "cards">(
+  readEnumParam(route.query, "view", ["table", "cards"], "table"),
+);
+const { syncToUrl } = useUrlQuerySync(() => ({
+  state: filters.value.state === "active" ? undefined : filters.value.state,
+  q: filters.value.q?.trim() || undefined,
+  page: (filters.value.page || 1) === 1 ? undefined : filters.value.page,
+  pageSize:
+    (filters.value.pageSize || 20) === 20 ? undefined : filters.value.pageSize,
+  view: view.value === "table" ? undefined : view.value,
+}));
+watch(
+  [filters, view],
+  () => {
+    syncToUrl();
+  },
+  { deep: true },
+);
 const { data, error, isPending, isFetching, refetch, create } =
   useProjects(filters);
 const creating = ref(false);
@@ -66,7 +98,10 @@ async function save(input: ProjectCreateInput) {
 </script>
 
 <template>
-  <div :aria-busy="isFetching" class="min-w-0 ds-stack-section">
+  <div
+    :aria-busy="hydrationReady && isFetching"
+    class="min-w-0 ds-stack-section"
+  >
     <ClientOnly
       ><Teleport to="#section-actions"
         ><AppFormActions v-if="data?.canCreate && showCreate">

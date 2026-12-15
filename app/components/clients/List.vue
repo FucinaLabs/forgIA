@@ -2,15 +2,45 @@
 const { tx } = useAppLocale();
 import type { ClientFields, ClientListInput } from "#shared/types/clients";
 import { formatActionError } from "~/utils/errors";
+import {
+  readEnumParam,
+  readIntParam,
+  readPageSizeParam,
+  readStringParam,
+} from "~/utils/url-filters";
 
+const route = useRoute();
 const router = useRouter();
-const filters = ref<ClientListInput>({ state: "active", q: "", page: 1 });
-const search = ref("");
+const initialQ = readStringParam(route.query, "q");
+const filters = ref<ClientListInput>({
+  state: readEnumParam(route.query, "state", ["active", "trash"], "active"),
+  q: initialQ,
+  page: readIntParam(route.query, "page", 1),
+  pageSize: readPageSizeParam(route.query, "pageSize", 20),
+});
+const search = ref(initialQ);
 const stateCounts = useResourceStateCounts(
   "clients",
   computed(() => ({ q: filters.value.q || "" })),
 );
-const view = ref<"table" | "cards">("table");
+const view = ref<"table" | "cards">(
+  readEnumParam(route.query, "view", ["table", "cards"], "table"),
+);
+const { syncToUrl } = useUrlQuerySync(() => ({
+  state: filters.value.state === "active" ? undefined : filters.value.state,
+  q: filters.value.q?.trim() || undefined,
+  page: (filters.value.page || 1) === 1 ? undefined : filters.value.page,
+  pageSize:
+    (filters.value.pageSize || 20) === 20 ? undefined : filters.value.pageSize,
+  view: view.value === "table" ? undefined : view.value,
+}));
+watch(
+  [filters, view],
+  () => {
+    syncToUrl();
+  },
+  { deep: true },
+);
 const { data, error, isPending, isFetching, refetch, create } =
   useClients(filters);
 const creating = ref(false);

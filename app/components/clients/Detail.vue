@@ -6,6 +6,7 @@ import { formatActionError } from "~/utils/errors";
 
 const props = defineProps<{ id: string }>();
 const router = useRouter();
+const hydrationReady = useHydrationReady();
 const hash = useHydratedHash();
 const section = computed(() =>
   hash.value === "#progetti" &&
@@ -225,7 +226,7 @@ useHead({
 </script>
 
 <template>
-  <div :aria-busy="isFetching" class="min-w-0">
+  <div :aria-busy="hydrationReady && isFetching" class="min-w-0">
     <AppNotice
       v-if="error"
       :trigger="error"

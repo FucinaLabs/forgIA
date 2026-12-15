@@ -9,6 +9,11 @@ import type {
 } from "#shared/schemas/ticketing";
 import { formatActionError } from "~/utils/errors";
 import { ticketingLabels } from "#shared/ticketing/providers";
+import {
+  readIntParam,
+  readPageSizeParam,
+  readStringParam,
+} from "~/utils/url-filters";
 const props = defineProps<{
   projectId: string;
   connection: TicketingConnection;
@@ -36,11 +41,34 @@ const { designUi } = useDesignSystem();
 const request = useOrganizationFetch();
 const scope = useOrganizationScope();
 const ALL_STATUSES = "__all__";
-const statusId = ref(ALL_STATUSES);
+const route = useRoute();
+const initialTicketQuery = props.selected
+  ? readStringParam(route.query, "q")
+  : "";
+const statusId = ref(
+  props.selected
+    ? readStringParam(route.query, "status", 80) || ALL_STATUSES
+    : ALL_STATUSES,
+);
 const { value: filteredStatusId } = useDebouncedValue(statusId);
-const search = ref("");
-const page = ref(1);
-const pageSize = ref(20);
+const searchInput = ref(initialTicketQuery);
+const search = ref(initialTicketQuery);
+const page = ref(props.selected ? readIntParam(route.query, "page", 1) : 1);
+const pageSize = ref<number>(
+  props.selected ? readPageSizeParam(route.query, "pageSize", 20) : 20,
+);
+const { syncToUrl } = useUrlQuerySync(
+  () => ({
+    status: statusId.value === ALL_STATUSES ? undefined : statusId.value,
+    q: search.value.trim() || undefined,
+    page: page.value === 1 ? undefined : page.value,
+    pageSize: pageSize.value === 20 ? undefined : pageSize.value,
+  }),
+  { enabled: () => props.active && props.selected },
+);
+watch([statusId, search, page, pageSize, () => props.selected], () => {
+  if (props.selected) syncToUrl();
+});
 const enabled = computed(() => props.active && props.connection.hasCredential);
 const statuses = useQuery(
   computed(() => {
@@ -286,6 +314,7 @@ watch(
         />
         <AppSearch
           v-if="connection.hasCredential"
+          v-model="searchInput"
           @search="search = $event"
           :placeholder="tx('Cerca nei titoli dei ticket')"
         />

@@ -2,7 +2,7 @@
 const props = defineProps<{ existingUrl?: string; disabled?: boolean }>();
 const model = defineModel<File | null | undefined>();
 const { tx } = useAppLocale();
-const request = useCompanyFetch();
+const request = useOrganizationFetch();
 const picker = useTemplateRef<HTMLInputElement>("picker");
 const canvas = useTemplateRef<HTMLCanvasElement>("canvas");
 const image = shallowRef<HTMLImageElement>();
@@ -337,7 +337,7 @@ defineExpose({ prepare });
         </p>
       </div>
     </div>
-    <FormAlert :message="error" />
+    <AppNotice color="error" :description="error" />
     <AppConfirmModal
       v-model:open="confirmingRemoval"
       :title="tx('Rimuovi immagine')"

@@ -20,6 +20,9 @@ export default defineEventHandler(async (event) => {
       404,
       "Invito non valido, scaduto o già utilizzato. Chiedi un nuovo invito.",
     );
+  const organizationName = (
+    await getDatabase().query("SELECT name FROM forgia_instance WHERE id=1")
+  ).rows[0].name;
   return {
     ...invite,
     existingAccount: Boolean(
@@ -30,8 +33,7 @@ export default defineEventHandler(async (event) => {
         )
       ).rowCount,
     ),
-    companyName: (
-      await getDatabase().query("SELECT name FROM forgia_instance WHERE id=1")
-    ).rows[0].name,
+    organizationName,
+    companyName: organizationName,
   };
 });

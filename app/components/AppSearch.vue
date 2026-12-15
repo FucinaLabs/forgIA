@@ -1,6 +1,8 @@
 <script setup lang="ts">
 defineOptions({ inheritAttrs: false });
-withDefaults(defineProps<{ align?: "start" | "end" }>(), { align: "end" });
+withDefaults(defineProps<{ align?: "start" | "end" | "none" }>(), {
+  align: "end",
+});
 const attrs = useAttrs();
 const model = defineModel<string>({ default: "" });
 const emit = defineEmits<{ search: [value: string] }>();
@@ -12,7 +14,13 @@ watch(value, (query) => emit("search", query.trim()));
   <AppInput
     v-bind="$attrs"
     class="ds-search flex w-full min-w-0 sm:ds-w-search sm:max-w-full sm:flex-none"
-    :class="align === 'start' ? 'sm:mr-auto' : 'sm:ml-auto'"
+    :class="
+      align === 'start'
+        ? 'sm:mr-auto'
+        : align === 'end'
+          ? 'sm:ml-auto'
+          : undefined
+    "
     v-model="model"
     type="search"
     icon="i-lucide-search"

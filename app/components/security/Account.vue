@@ -72,7 +72,7 @@ const title = computed(() =>
               class="w-full"
               required
           /></UFormField>
-          <FormAlert :message="error" />
+          <AppNotice color="error" :description="error" />
           <AppFormActions
             ><UButton
               type="submit"
@@ -138,7 +138,7 @@ const title = computed(() =>
               :placeholder="tx('000000')"
               required
           /></UFormField>
-          <FormAlert :message="error" />
+          <AppNotice color="error" :description="error" />
           <AppFormActions
             ><UButton
               type="submit"
@@ -210,7 +210,7 @@ const title = computed(() =>
               class="w-full"
               required
           /></UFormField>
-          <FormAlert :message="error" />
+          <AppNotice color="error" :description="error" />
           <AppFormActions align="start"
             ><UButton
               type="submit"

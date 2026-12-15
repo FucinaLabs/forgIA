@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { getRootDatabase } from "../lib/database";
-import { defaultCompanyId } from "../domains/companies/schema";
+import { defaultOrganizationId } from "../domains/organizations/schema";
 import { fail } from "../lib/security";
 
 export default defineEventHandler(async (event) => {
@@ -8,21 +8,24 @@ export default defineEventHandler(async (event) => {
   if (
     event.path.startsWith("/api/auth/") ||
     event.path.startsWith("/api/companies") ||
+    event.path.startsWith("/api/organizations") ||
     event.path.startsWith("/api/setup") ||
     event.path.startsWith("/api/health")
   )
     return;
   const id =
+    getHeader(event, "x-forgia-organization") ||
     getHeader(event, "x-forgia-company") ||
+    getCookie(event, "forgia-organization") ||
     getCookie(event, "forgia-company") ||
-    defaultCompanyId;
-  if (!z.uuid().safeParse(id).success) fail(400, "Azienda non valida.");
+    defaultOrganizationId;
+  if (!z.uuid().safeParse(id).success) fail(400, "Organizzazione non valida.");
   const company = (
     await getRootDatabase().query<{ id: string; schema_name: string }>(
-      "SELECT id,schema_name FROM public.forgia_company WHERE id=$1",
+      "SELECT id,schema_name FROM public.forgia_organization WHERE id=$1",
       [id],
     )
   ).rows[0];
-  if (!company) fail(404, "Azienda non disponibile.");
-  event.context.company = company;
+  if (!company) fail(404, "Organizzazione non disponibile.");
+  event.context.organization = company;
 });

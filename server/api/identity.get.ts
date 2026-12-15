@@ -1,6 +1,6 @@
-import { listCompanies } from "../domains/companies/service";
+import { listOrganizations } from "../domains/organizations/service";
 import { getRootDatabase } from "../lib/database";
-import { getDatabase, getCompanyDatabase } from "../lib/database";
+import { getDatabase, getOrganizationDatabase } from "../lib/database";
 import { currentSession } from "../lib/identity";
 import type { Identity } from "../../shared/types/identity";
 import { readGlobalAccess } from "../domains/access/service";
@@ -25,20 +25,20 @@ export default defineEventHandler(async (event): Promise<Identity> => {
       capabilities: [],
     };
   const companies = session.preview
-    ? (await listCompanies(session.user.id)).filter(
-        (company) => company.id === event.context.company?.id,
+    ? (await listOrganizations(session.user.id)).filter(
+        (company) => company.id === event.context.organization?.id,
       )
-    : await listCompanies(session.user.id);
-  if (!event.context.companyMember && companies.length) {
+    : await listOrganizations(session.user.id);
+  if (!event.context.organizationMember && companies.length) {
     const company = (
       await getRootDatabase().query(
-        "SELECT id,schema_name FROM public.forgia_company WHERE id=$1",
+        "SELECT id,schema_name FROM public.forgia_organization WHERE id=$1",
         [companies[0]!.id],
       )
     ).rows[0];
-    event.context.company = company;
+    event.context.organization = company;
     instance = (
-      await getCompanyDatabase(company.id, company.schema_name).query(
+      await getOrganizationDatabase(company.id, company.schema_name).query(
         "SELECT name FROM forgia_instance WHERE id=1",
       )
     ).rows[0];
@@ -53,7 +53,9 @@ export default defineEventHandler(async (event): Promise<Identity> => {
         ? "reauthenticate"
         : "enroll",
     instanceName: instance.name,
-    companyId: event.context.company?.id,
+    organizationId: event.context.organization?.id,
+    organizations: companies,
+    companyId: event.context.organization?.id,
     companies,
     user,
     preview: session.preview

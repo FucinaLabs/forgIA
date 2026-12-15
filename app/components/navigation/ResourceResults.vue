@@ -8,8 +8,8 @@ const emit = defineEmits<{ select: [] }>();
 const { tx } = useAppLocale();
 const route = useRoute();
 const { fromClient, projectLink } = useProjectNavigation();
-const scope = useCompanyScope(),
-  request = useCompanyFetch();
+const scope = useOrganizationScope(),
+  request = useOrganizationFetch();
 const search = ref(""),
   state = ref<"active" | "archived" | "trash">("active"),
   page = ref(1);
@@ -73,8 +73,9 @@ const states = computed(() => [
       :aria-label="tx('Stato')"
       class="w-full"
     />
-    <FormAlert
-      :message="
+    <AppNotice
+      color="error"
+      :description="
         query.error.value ? formatActionError(query.error.value) : undefined
       "
     />

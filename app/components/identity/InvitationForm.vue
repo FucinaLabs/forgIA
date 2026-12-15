@@ -10,10 +10,10 @@ const invite = ref<{
   email: string;
   expiresAt: string;
   existingAccount: boolean;
-  companyName: string;
+  organizationName: string;
 } | null>(null);
 const company = ref("");
-const companyCookie = useCookie<string | null>("forgia-company", {
+const companyCookie = useCookie<string | null>("forgia-organization", {
   sameSite: "lax",
   maxAge: 31536000,
 });
@@ -53,7 +53,7 @@ async function acceptExisting() {
     }
     await $fetch("/api/invitations/accept", {
       method: "POST",
-      headers: company.value ? { "x-forgia-company": company.value } : {},
+      headers: company.value ? { "x-forgia-organization": company.value } : {},
       body: { token: token.value },
       retry: 0,
     });
@@ -82,7 +82,7 @@ onMounted(async () => {
   await run(async () => {
     invite.value = await $fetch("/api/invitations/preview", {
       method: "POST",
-      headers: company.value ? { "x-forgia-company": company.value } : {},
+      headers: company.value ? { "x-forgia-organization": company.value } : {},
       body: { token: token.value },
       retry: 0,
     });
@@ -97,7 +97,7 @@ async function submit() {
       acceptInvitationSchema.parse(state);
     await $fetch("/api/invitations/accept", {
       method: "POST",
-      headers: company.value ? { "x-forgia-company": company.value } : {},
+      headers: company.value ? { "x-forgia-organization": company.value } : {},
       body: { ...person, token: token.value, email: invite.value!.email },
       retry: 0,
     });
@@ -198,7 +198,12 @@ onBeforeUnmount(() => {
       @submit.prevent="acceptExisting"
     >
       <p class="ds-type-body">
-        {{ tx("Invito a {company}", { company: invite.companyName }) }} ·
+        {{
+          tx("Invito a {organization}", {
+            organization: invite.organizationName,
+          })
+        }}
+        ·
         {{ invite.email }}
       </p>
       <template
@@ -230,7 +235,7 @@ onBeforeUnmount(() => {
         tx("Accetta invito e continua")
       }}</UButton>
     </form>
-    <FormAlert :message="error" />
+    <AppNotice color="error" :description="error" />
     <UButton v-if="!loading && !invite" to="/accesso" variant="link" block>
       {{ tx("Vai all’accesso") }}
     </UButton>

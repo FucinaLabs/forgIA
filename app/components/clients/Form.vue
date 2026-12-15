@@ -60,7 +60,7 @@ const state = reactive<ClientFields>({
       />
     </UFormField>
     <UFormField :label="tx('Descrizione')" name="description">
-      <AppTextarea
+      <UTextarea
         v-model="state.description"
         :maxlength="4000"
         :rows="4"
@@ -75,7 +75,7 @@ const state = reactive<ClientFields>({
         :existing-url="logoUrl"
         :disabled="busy"
     /></UFormField>
-    <FormAlert :message="logoError || error" />
+    <AppNotice color="error" :description="logoError || error" />
     <AppFormActions>
       <UButton type="submit" :loading="busy">{{ submitLabel }}</UButton>
       <UButton

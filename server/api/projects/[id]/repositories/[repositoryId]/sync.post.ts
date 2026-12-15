@@ -7,7 +7,7 @@ import { repositorySyncSchema } from "../../../../../../shared/schemas/repositor
 export default defineEventHandler(async (event) => {
   const actor = await requireMember(event);
   const input = await body(event, repositorySyncSchema);
-  await limited(`git-sync:${event.context.company?.id}:${actor.id}`, 30);
+  await limited(`git-sync:${event.context.organization?.id}:${actor.id}`, 30);
   return synchronizeRepository(
     actor.id,
     projectId(event),

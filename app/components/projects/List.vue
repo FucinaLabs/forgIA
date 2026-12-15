@@ -67,10 +67,14 @@ async function save(input: ProjectCreateInput) {
 
 <template>
   <div :aria-busy="isFetching" class="min-w-0 ds-stack-section">
-    <AppPageActions v-if="data?.canCreate && showCreate">
-      <UButton icon="i-lucide-plus" @click="openCreate">
-        {{ tx("Nuovo progetto") }}
-      </UButton></AppPageActions
+    <ClientOnly
+      ><Teleport to="#section-actions"
+        ><AppFormActions v-if="data?.canCreate && showCreate">
+          <UButton icon="i-lucide-plus" @click="openCreate">
+            {{ tx("Nuovo progetto") }}
+          </UButton></AppFormActions
+        ></Teleport
+      ></ClientOnly
     >
     <AppSection class="ds-stack-section">
       <AppToolbar role="search">
@@ -117,7 +121,6 @@ async function save(input: ProjectCreateInput) {
           :aria-label="
             view === 'table' ? tx('Mostra a schede') : tx('Mostra tabella')
           "
-          class="sm:ml-0"
           @click="view = view === 'table' ? 'cards' : 'table'"
         />
       </AppToolbar>

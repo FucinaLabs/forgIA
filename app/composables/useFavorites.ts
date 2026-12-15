@@ -3,8 +3,8 @@ import type { FavoriteResourceType } from "#shared/types/favorites";
 import { favoriteKeys, favoriteListOptions } from "~/queries/favorites";
 
 export function useFavorites() {
-  const scope = useCompanyScope();
-  const request = useCompanyFetch();
+  const scope = useOrganizationScope();
+  const request = useOrganizationFetch();
   const { identity } = useIdentity();
   const { $queryClient } = useNuxtApp();
   const { run, busy } = useAction();

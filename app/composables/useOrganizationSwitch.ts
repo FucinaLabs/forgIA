@@ -1,14 +1,14 @@
-export function useCompanySwitch() {
+export function useOrganizationSwitch() {
   const { identity } = useIdentity();
   const { $queryClient } = useNuxtApp();
-  const selected = useCookie<string | null>("forgia-company", {
+  const selected = useCookie<string | null>("forgia-organization", {
     sameSite: "lax",
     maxAge: 31536000,
   });
   const busy = ref(false);
   async function change(id: string, path = "/") {
     if (busy.value) return;
-    if (id === identity.value?.companyId) {
+    if (id === identity.value?.organizationId) {
       await navigateTo(path);
       return;
     }

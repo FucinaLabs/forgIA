@@ -24,7 +24,7 @@ defineProps<{ person: Person }>();
             person.isInstallationAdmin
               ? tx("Amministratore di ForgIA")
               : person.isAdmin
-                ? tx("Amministratore dell’azienda")
+                ? tx("Amministratore dell’organizzazione")
                 : tx("Account personale")
           }}
         </dd>

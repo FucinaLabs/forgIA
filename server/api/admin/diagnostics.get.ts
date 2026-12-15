@@ -12,7 +12,8 @@ const schema = z.strictObject({
 
 export default defineEventHandler(async (event) => {
   const actor = await requireAdmin(event);
-  if (!actor.isInstallationAdmin) fail(403, "Operazione non consentita.");
+  if (!actor.isInstallationAdmin && !event.context.organization?.id)
+    fail(403, "Operazione non consentita.");
   const input = schema.safeParse(getQuery(event));
   if (!input.success) fail(400, "Filtri non validi.");
   setHeader(event, "Cache-Control", "no-store");
@@ -20,5 +21,6 @@ export default defineEventHandler(async (event) => {
     input.data.page,
     input.data.pageSize ?? 50,
     input.data.q,
+    actor.isInstallationAdmin ? null : event.context.organization.id,
   );
 });

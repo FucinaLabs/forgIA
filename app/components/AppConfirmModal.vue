@@ -81,7 +81,7 @@ const model = computed({
           v-model="confirmation"
           :expected="confirmationText"
         />
-        <FormAlert :message="error" />
+        <AppNotice color="error" :description="error" />
       </div>
     </template>
     <template #footer>

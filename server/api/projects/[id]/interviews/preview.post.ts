@@ -8,7 +8,7 @@ export default defineEventHandler(async (event) => {
   const actor = await requireInstallationAdmin(event);
   const input = await body(event, interviewTurnSchema);
   await limited(
-    `interview-preview:${event.context.company?.id}:${actor.id}`,
+    `interview-preview:${event.context.organization?.id}:${actor.id}`,
     10,
   );
   return previewInterview(actor.id, projectId(event), input);

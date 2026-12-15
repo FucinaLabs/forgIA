@@ -7,8 +7,8 @@ import {
 } from "#shared/schemas/smtp";
 const { tx, localizedSchema } = useAppLocale();
 const { identity } = useIdentity();
-const request = useCompanyFetch();
-const scope = useCompanyScope();
+const request = useOrganizationFetch();
+const scope = useOrganizationScope();
 const client = useQueryClient();
 const action = useAction();
 const confirmingPasswordRemoval = ref(false);
@@ -92,8 +92,9 @@ async function submit() {
     "
   >
     <div class="min-w-0 ds-width-form ds-stack-field">
-      <FormAlert
-        :message="
+      <AppNotice
+        color="error"
+        :description="
           action.error.value ||
           (query.error.value
             ? tx('Impossibile caricare le impostazioni SMTP.')
@@ -109,7 +110,7 @@ async function submit() {
       >
         <UCheckbox
           v-model="state.enabled"
-          :label="tx('Usa SMTP dedicato per questa azienda')"
+          :label="tx('Usa SMTP dedicato per questa organizzazione')"
         />
         <p v-if="!state.enabled" class="ds-type-body ds-text-muted">
           {{

@@ -20,8 +20,11 @@ export default defineEventHandler(async (event) => {
   if (!preview) return;
   if (preview.actorId !== actual.user.id || !actual.ready)
     fail(403, "Sessione di impersonazione non valida.");
-  if (!event.context.company || event.context.company.id !== preview.companyId)
-    fail(403, "Torna al tuo account prima di cambiare azienda.");
+  if (
+    !event.context.organization ||
+    event.context.organization.id !== preview.companyId
+  )
+    fail(403, "Torna al tuo account prima di cambiare organizzazione.");
   if (preview.mode === "role")
     fail(
       403,
@@ -34,6 +37,7 @@ export default defineEventHandler(async (event) => {
     event.path.startsWith("/api/profile/") ||
     event.path.startsWith("/api/security/") ||
     event.path.startsWith("/api/companies") ||
+    event.path.startsWith("/api/organizations") ||
     event.path === "/api/invitations/accept" ||
     event.path.startsWith("/api/setup") ||
     event.path.startsWith("/api/recovery") ||
@@ -41,13 +45,16 @@ export default defineEventHandler(async (event) => {
       event.path.endsWith("/recovery")) ||
     event.path.startsWith("/api/impersonation/")
   )
-    fail(403, "Torna al tuo account per modificare la sicurezza o l'azienda.");
+    fail(
+      403,
+      "Torna al tuo account per modificare la sicurezza o l'organizzazione.",
+    );
   const method = event.method;
   const path = event.path.split("?", 1)[0]!;
   // Persist the original actor before allowing a real write. A process failure
   // leaves status 0 (attempted), never an untracked impersonated mutation.
   const action = await getRootDatabase().query<{ id: string }>(
-    `INSERT INTO forgia_impersonation_action(actor_id,target_id,company_id,method,path,status)
+    `INSERT INTO forgia_impersonation_action(actor_id,target_id,organization_id,method,path,status)
      VALUES($1,$2,$3,$4,$5,0) RETURNING id`,
     [preview.actorId, preview.targetId, preview.companyId, method, path],
   );

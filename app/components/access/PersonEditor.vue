@@ -143,7 +143,7 @@ function save() {
         class="w-full"
       />
     </UFormField>
-    <FormAlert :message="error" />
+    <AppNotice color="error" :description="error" />
     <AppFormActions>
       <UButton type="submit" :loading="busy" :disabled="missingScope">{{
         tx("Salva ruoli")

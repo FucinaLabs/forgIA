@@ -10,7 +10,7 @@ useHead({
 <template>
   <section>
     <AppPageHeading :title="tx('Dashboard')" />
-    <AppStack gap="section">
+    <div class="flex min-w-0 flex-col ds-gap-section">
       <DashboardFavorites />
       <div class="grid items-stretch ds-gap-section lg:grid-cols-2">
         <DashboardResources
@@ -22,6 +22,6 @@ useHead({
           kind="projects"
         />
       </div>
-    </AppStack>
+    </div>
   </section>
 </template>

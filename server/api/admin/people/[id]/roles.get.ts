@@ -5,7 +5,7 @@ import { fail } from "../../../../lib/security";
 export default defineEventHandler(async (event) => {
   const actor = await requireAdmin(event);
   const id = z.uuid().safeParse(getRouterParam(event, "id"));
-  if (!id.success || !event.context.company?.id)
-    fail(400, "Persona o azienda non valida.");
-  return getRoleAssignments(actor.id, event.context.company.id, id.data);
+  if (!id.success || !event.context.organization?.id)
+    fail(400, "Persona o organizzazione non valida.");
+  return getRoleAssignments(actor.id, event.context.organization.id, id.data);
 });

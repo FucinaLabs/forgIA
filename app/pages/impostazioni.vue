@@ -50,10 +50,13 @@ const { data, error, isPending, isFetching, refetch } = useAdminOverview();
           :settings="data.settings"
           section="general"
         />
-        <AppStack v-show="hash === '#inviti'" gap="section">
+        <div
+          v-show="hash === '#inviti'"
+          class="flex min-w-0 flex-col ds-gap-section"
+        >
           <AdminSettingsForm :settings="data.settings" section="invitations" />
           <AdminSmtpForm />
-        </AppStack>
+        </div>
       </template>
     </div>
   </section>

@@ -29,8 +29,8 @@ const props = defineProps<{
 const { tx, locale, localizedSchema, formatDate } = useAppLocale();
 const formatTokens = (value: number) =>
   new Intl.NumberFormat(locale.value).format(value);
-const request = useCompanyFetch(),
-  scope = useCompanyScope();
+const request = useOrganizationFetch(),
+  scope = useOrganizationScope();
 const { $queryClient } = useNuxtApp();
 const action = useAction();
 const query = useQuery(
@@ -557,7 +557,7 @@ watch(
       :title="formatActionError(query.error.value)"
       color="error"
     />
-    <FormAlert :message="action.error.value" />
+    <AppNotice color="error" :description="action.error.value" />
     <template v-if="data && !query.error.value">
       <p v-if="data.usage" class="ds-type-metadata ds-text-muted">
         {{
@@ -687,7 +687,7 @@ watch(
                     >{{ tx("Annulla modifica") }}</AppIconAction
                   >
                 </div>
-                <AppTextarea
+                <UTextarea
                   v-model="editedAnswer"
                   :maxlength="12000"
                   :rows="4"
@@ -916,7 +916,7 @@ watch(
                   name="answer"
                   :label="tx('La tua risposta')"
                   required
-                  ><AppTextarea
+                  ><UTextarea
                     v-model="displayedAnswer"
                     :maxlength="12000"
                     :rows="4"
@@ -1184,7 +1184,7 @@ watch(
               </span>
             </summary>
             <div class="ds-stack-field ds-mt-field">
-              <AppTextarea
+              <UTextarea
                 v-model="displayedAdditional"
                 :maxlength="12000"
                 :rows="3"

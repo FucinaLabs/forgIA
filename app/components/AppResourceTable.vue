@@ -5,6 +5,7 @@ interface Resource {
   name: string;
   description?: string;
   clientName?: string;
+  clientId?: string;
   hasPhoto?: boolean;
   revision?: number;
   projectCount?: number | null;
@@ -25,6 +26,7 @@ const props = withDefaults(
 );
 const emit = defineEmits<{ projects: [client: Resource] }>();
 const { tx } = useAppLocale();
+const { identity } = useIdentity();
 const { projectLink } = useProjectNavigation();
 const path = computed(
   () => ({ clients: "/clienti", projects: "/progetti" })[props.kind],
@@ -173,6 +175,19 @@ const columns = computed<TableColumn<Resource>[]>(() => [
         >
       </div></template
     >
+    <template #clientName-cell="{ row }">
+      <AppInlineLink
+        v-if="
+          row.original.clientId &&
+          identity?.capabilities.includes('clients.view')
+        "
+        :to="`/clienti/${row.original.clientId}`"
+        tone="link"
+        class="text-left whitespace-normal"
+        >{{ row.original.clientName }}</AppInlineLink
+      >
+      <span v-else>{{ row.original.clientName }}</span>
+    </template>
     <template #description-cell="{ row }">
       <span :class="kind === 'clients' ? 'ds-clamp-2' : undefined">{{
         row.original.description

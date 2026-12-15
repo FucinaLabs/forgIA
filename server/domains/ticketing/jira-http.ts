@@ -1,3 +1,5 @@
+import { recordDiagnostic } from "../audit/diagnostics";
+import { failureCategory } from "../audit/failure";
 import type { z } from "zod";
 import type { TicketingSystemContext } from "./provider";
 import { TicketWriteFailure } from "./http";
@@ -21,7 +23,7 @@ export function jiraBase(raw: string): string {
   } catch {
     return fail(
       400,
-      "Inserisci l’URL del sito Jira Cloud, ad esempio https://azienda.atlassian.net.",
+      "Inserisci l’URL del sito Jira Cloud, ad esempio https://organizzazione.atlassian.net.",
     );
   }
 }
@@ -75,6 +77,7 @@ export async function jiraRequest<T>(
     fail(400, "Collegamento Jira non valido.");
   for (const [key, value] of Object.entries(query))
     if (value) url.searchParams.set(key, value);
+  let status: number | undefined;
   try {
     const response = await jiraFetch(url.href, {
       method: write?.method ?? "GET",
@@ -87,12 +90,14 @@ export async function jiraRequest<T>(
       redirect: "error",
       signal: AbortSignal.timeout(15000),
     });
+    status = response.status;
     if (write && !response.ok) {
       await response.body?.cancel();
       throw new TicketWriteFailure(
         response.status >= 400 &&
           response.status < 500 &&
           ![408, 429].includes(response.status),
+        "http-response",
       );
     }
     if (write && response.status === 204) return undefined;
@@ -101,7 +106,17 @@ export async function jiraRequest<T>(
     if (write)
       throw error instanceof TicketWriteFailure
         ? error
-        : new TicketWriteFailure(false);
+        : new TicketWriteFailure(false, failureCategory(error));
+    recordDiagnostic({
+      source: "server",
+      event: "ticketing-read-failed",
+      details: {
+        provider: "Jira",
+        reason:
+          status && status >= 400 ? "http-response" : failureCategory(error),
+        ...(status && status >= 400 ? { status } : {}),
+      },
+    });
     return fail(
       502,
       "Impossibile consultare Jira. Controlla il collegamento personale e i permessi.",

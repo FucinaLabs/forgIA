@@ -2,16 +2,16 @@ import type pg from "pg";
 import { getRootDatabase, transaction } from "../../lib/database";
 import { auditInstallation, fail } from "../../lib/security";
 
-async function clearCompany(
+async function clearOrganization(
   db: pg.PoolClient,
   schema: string,
   companyId: string,
   personId: string,
   email: string,
 ) {
-  if (!/^company_[a-z0-9_]+$/.test(schema))
+  if (!/^organization_[a-z0-9_]+$/.test(schema))
     throw new Error("Invalid company schema");
-  const business = schema === "company_default" ? "public" : schema;
+  const business = schema === "organization_default" ? "public" : schema;
   await db.query(`SET LOCAL search_path TO "${business}", public`);
   await db.query(
     `UPDATE forgia_project SET revision=revision+1, access_revision=access_revision+1
@@ -46,7 +46,7 @@ async function clearCompany(
     [email],
   );
   await db.query(
-    "DELETE FROM public.forgia_company_member WHERE company_id=$1 AND person_id=$2",
+    "DELETE FROM public.forgia_organization_member WHERE organization_id=$1 AND person_id=$2",
     [companyId, personId],
   );
 }
@@ -61,7 +61,7 @@ export async function removePerson(
     await db.query("SELECT pg_advisory_xact_lock(50481501)");
     const actor = (
       await db.query<{ global: boolean; member: boolean }>(
-        `SELECT u."isAdmin" AS global, coalesce(m.is_admin,false) AS member FROM public."user" u LEFT JOIN public.forgia_company_member m ON m.person_id=u.id AND m.company_id=$2 WHERE u.id=$1`,
+        `SELECT u."isAdmin" AS global, coalesce(m.is_admin,false) AS member FROM public."user" u LEFT JOIN public.forgia_organization_member m ON m.person_id=u.id AND m.organization_id=$2 WHERE u.id=$1`,
         [actorId, companyId],
       )
     ).rows[0];
@@ -72,7 +72,7 @@ export async function removePerson(
     if (actorId === personId) fail(400, "Non puoi rimuovere il tuo account.");
     const target = (
       await db.query<{ email: string; global: boolean; member: boolean }>(
-        `SELECT u.email,u."isAdmin" AS global, m.person_id IS NOT NULL AS member FROM public."user" u LEFT JOIN public.forgia_company_member m ON m.person_id=u.id AND m.company_id=$2 WHERE u.id=$1 AND u.id NOT LIKE 'preview:%' FOR UPDATE OF u`,
+        `SELECT u.email,u."isAdmin" AS global, m.person_id IS NOT NULL AS member FROM public."user" u LEFT JOIN public.forgia_organization_member m ON m.person_id=u.id AND m.organization_id=$2 WHERE u.id=$1 AND u.id NOT LIKE 'preview:%' FOR UPDATE OF u`,
         [personId, companyId],
       )
     ).rows[0];
@@ -83,7 +83,7 @@ export async function removePerson(
     if (target.global && scope === "company")
       fail(
         409,
-        "Un amministratore di ForgIA accede a tutte le aziende. Revoca prima la nomina globale.",
+        "Un amministratore di ForgIA accede a tutte le organizzazioni. Revoca prima la nomina globale.",
       );
     if (
       target.global &&
@@ -98,13 +98,13 @@ export async function removePerson(
     const companies = (
       await db.query<{ id: string; schema_name: string }>(
         scope === "company"
-          ? "SELECT id,schema_name FROM public.forgia_company WHERE id=$1"
-          : "SELECT id,schema_name FROM public.forgia_company ORDER BY id",
+          ? "SELECT id,schema_name FROM public.forgia_organization WHERE id=$1"
+          : "SELECT id,schema_name FROM public.forgia_organization ORDER BY id",
         scope === "company" ? [companyId] : [],
       )
     ).rows;
     for (const company of companies)
-      await clearCompany(
+      await clearOrganization(
         db,
         company.schema_name,
         company.id,
@@ -113,14 +113,14 @@ export async function removePerson(
       );
     await db.query(
       scope === "company"
-        ? "DELETE FROM public.forgia_impersonation_preview WHERE (target_id=$1 OR actor_id=$1) AND company_id=$2"
+        ? "DELETE FROM public.forgia_impersonation_preview WHERE (target_id=$1 OR actor_id=$1) AND organization_id=$2"
         : "DELETE FROM public.forgia_impersonation_preview WHERE target_id=$1 OR actor_id=$1",
       scope === "company" ? [personId, companyId] : [personId],
     );
     const previews = (
       await db.query<{ synthetic_id: string }>(
         scope === "company"
-          ? "DELETE FROM public.forgia_role_preview WHERE actor_id=$1 AND company_id=$2 RETURNING synthetic_id"
+          ? "DELETE FROM public.forgia_role_preview WHERE actor_id=$1 AND organization_id=$2 RETURNING synthetic_id"
           : "DELETE FROM public.forgia_role_preview WHERE actor_id=$1 RETURNING synthetic_id",
         scope === "company" ? [personId, companyId] : [personId],
       )

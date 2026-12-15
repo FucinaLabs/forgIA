@@ -126,7 +126,7 @@ onBeforeUnmount(() => {
     </template>
 
     <template v-else-if="token">
-      <FormAlert v-if="!preview" :message="error" />
+      <AppNotice color="error" v-if="!preview" :description="error" />
       <template v-else>
         <p class="ds-mb-field ds-type-metadata ds-text-muted">
           {{
@@ -167,7 +167,7 @@ onBeforeUnmount(() => {
               required
             />
           </UFormField>
-          <FormAlert :message="error" />
+          <AppNotice color="error" :description="error" />
           <UButton type="submit" block :loading="busy">
             {{ tx("Aggiorna password") }}
           </UButton>
@@ -209,11 +209,11 @@ onBeforeUnmount(() => {
             type="email"
             autocomplete="username"
             class="w-full"
-            :placeholder="tx('nome@azienda.it')"
+            :placeholder="tx('nome@organizzazione.it')"
             required
           />
         </UFormField>
-        <FormAlert :message="error" />
+        <AppNotice color="error" :description="error" />
         <UButton type="submit" block :loading="busy">
           {{ tx("Invia link di recupero") }}
         </UButton>

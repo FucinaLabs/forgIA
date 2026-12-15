@@ -206,7 +206,7 @@ function save() {
         </AppSection>
       </template>
       <template #colors
-        ><AppStack gap="section">
+        ><div class="flex min-w-0 flex-col ds-gap-section">
           <AppSection
             :title="tx('Colori dell’interfaccia')"
             :description="
@@ -360,12 +360,13 @@ function save() {
                 >{{ tx("Applica codice") }}</UButton
               >
               <AppNotice v-if="copied" color="success" :title="tx('Copiato')" />
-              <FormAlert
-                :message="codeError || copy.error.value"
+              <AppNotice
+                color="error"
+                :description="codeError || copy.error.value"
                 class="ds-mt-related"
               />
             </UFormField>
-          </AppSection> </AppStack
+          </AppSection></div
       ></template>
     </UTabs>
   </UForm>

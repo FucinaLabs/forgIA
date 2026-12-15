@@ -12,7 +12,7 @@ export function useRecentPages() {
   const route = useRoute();
   const { identity } = useIdentity();
   const { project, client } = useNavigationContext();
-  const scope = useCompanyScope();
+  const scope = useOrganizationScope();
   const items = useState<RecentPageItem[]>("recent-pages", () => []);
   const history = useState<string[]>("recent-history", () => []);
   const cursor = useState<number>("recent-history-cursor", () => -1);

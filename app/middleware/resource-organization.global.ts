@@ -11,8 +11,8 @@ export default defineNuxtRouteMiddleware(async (to, from) => {
     return;
   const match = to.path.match(/^\/(clienti|progetti)\/([^/]+)$/);
   if (!match || !z.uuid().safeParse(match[2]).success) return;
-  const request = useCompanyFetch();
-  let resolved: { companyId: string };
+  const request = useOrganizationFetch();
+  let resolved: { organizationId: string };
   try {
     resolved = await request("/api/navigation/resolve", {
       query: {
@@ -36,8 +36,8 @@ export default defineNuxtRouteMiddleware(async (to, from) => {
     }
     throw error;
   }
-  if (resolved.companyId === identity.value?.companyId) return;
-  await refreshIdentity(resolved.companyId);
+  if (resolved.organizationId === identity.value?.organizationId) return;
+  await refreshIdentity(resolved.organizationId);
   if (import.meta.client) {
     await nextTick();
     return navigateTo(to.fullPath, { external: true });

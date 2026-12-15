@@ -4,8 +4,8 @@ import { clientListOptions } from "~/queries/clients";
 import { projectListOptions } from "~/queries/projects";
 const props = defineProps<{ kind: "clients" | "projects" }>();
 const { tx } = useAppLocale();
-const scope = useCompanyScope();
-const request = useCompanyFetch();
+const scope = useOrganizationScope();
+const request = useOrganizationFetch();
 const input = { state: "active" as const, q: "", page: 1 };
 // Each mounted panel uses its resource's authorized list and canonical cache.
 const query =

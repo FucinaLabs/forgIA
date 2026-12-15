@@ -5,7 +5,7 @@ import type { RoleAssignmentsInput } from "#shared/types/assignments";
 import { formatActionError, isAccessError } from "~/utils/errors";
 const { tx } = useAppLocale();
 const { identity, refreshIdentity } = useIdentity();
-const request = useCompanyFetch();
+const request = useOrganizationFetch();
 const queryClient = useQueryClient();
 const impersonation = useImpersonation();
 const overview = useAdminOverview();
@@ -55,9 +55,9 @@ const removalScope = ref<"company" | "installation">("company");
 const removalOptions = computed(() => [
   {
     value: "company",
-    label: tx("Solo da questa azienda"),
+    label: tx("Solo da questa organizzazione"),
     description: tx(
-      "Rimuove accesso, ruoli e chiavi personali aziendali. L’account resta disponibile nelle altre aziende.",
+      "Rimuove accesso, ruoli e chiavi personali dell’organizzazione. L’account resta disponibile nelle altre organizzazioni.",
     ),
   },
   ...(identity.value?.user?.isInstallationAdmin
@@ -66,7 +66,7 @@ const removalOptions = computed(() => [
           value: "installation",
           label: tx("Da tutta l’installazione"),
           description: tx(
-            "Elimina definitivamente l’account e gli accessi a tutte le aziende.",
+            "Elimina definitivamente l’account e gli accessi a tutte le organizzazioni.",
           ),
         },
       ]
@@ -116,7 +116,7 @@ function scopeLabel(scope: RoleReference["scope"]) {
     scope === "installation"
       ? "ForgIA"
       : scope === "company"
-        ? "Azienda"
+        ? "Organizzazione"
         : scope === "client"
           ? "Cliente"
           : "Progetto",
@@ -175,13 +175,17 @@ async function savePerson(input: RoleAssignmentsInput) {
 </script>
 <template>
   <div v-if="identity?.user?.isAdmin" class="min-w-0 ds-stack-section">
-    <AppPageActions
-      ><UButton
-        v-if="tab === 'users' && overview.data.value"
-        icon="i-lucide-user-plus"
-        @click="inviting = true"
-        >{{ tx("Invita") }}</UButton
-      ></AppPageActions
+    <ClientOnly
+      ><Teleport to="#section-actions"
+        ><AppFormActions
+          ><UButton
+            v-if="tab === 'users' && overview.data.value"
+            icon="i-lucide-user-plus"
+            @click="inviting = true"
+            >{{ tx("Invita") }}</UButton
+          ></AppFormActions
+        ></Teleport
+      ></ClientOnly
     >
     <AppSection class="ds-stack-section">
       <AppNotice
@@ -252,7 +256,7 @@ async function savePerson(input: RoleAssignmentsInput) {
           />
           <AppSearch
             v-model="search"
-            class="sm:ml-0"
+            align="none"
             :aria-label="
               tab === 'users' ? tx('Cerca utenti') : tx('Cerca ruoli')
             "
@@ -266,7 +270,7 @@ async function savePerson(input: RoleAssignmentsInput) {
             :aria-label="
               view === 'table' ? tx('Mostra a schede') : tx('Mostra tabella')
             "
-            class="ml-auto sm:ml-0"
+            class="ml-auto sm:ds-ml-none"
             @click="view = view === 'table' ? 'cards' : 'table'"
           />
         </div>
@@ -411,9 +415,9 @@ async function savePerson(input: RoleAssignmentsInput) {
       :title="tx('Conferma rimozione utente')"
       :description="
         removalScope === 'company'
-          ? tx('La persona perderà l’accesso a questa azienda.')
+          ? tx('La persona perderà l’accesso a questa organizzazione.')
           : tx(
-              'L’account e gli accessi a tutte le aziende saranno eliminati definitivamente.',
+              'L’account e gli accessi a tutte le organizzazioni saranno eliminati definitivamente.',
             )
       "
       :confirmation-text="removingPerson?.email"

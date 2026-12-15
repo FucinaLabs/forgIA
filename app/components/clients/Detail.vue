@@ -18,9 +18,9 @@ const { data, error, isPending, isFetching, refetch, update, changeState } =
 const editing = ref(false);
 const logoBusy = ref(false);
 const logoError = ref("");
-const request = useCompanyFetch();
+const request = useOrganizationFetch();
 const { $queryClient } = useNuxtApp();
-const scope = useCompanyScope();
+const scope = useOrganizationScope();
 const actionButton = useTemplateRef<{
   focus?: () => void;
   focusMenu?: () => void;
@@ -244,39 +244,41 @@ useHead({
     </p>
     <template v-if="data">
       <AppPageHeading :title="title" />
-      <AppPageActions>
-        <AppSplitButton
-          v-if="primaryAction"
-          ref="actionButton"
-          :label="
-            primaryAction === 'edit'
-              ? tx('Modifica dati')
-              : primaryAction === 'restore'
-                ? tx('Ripristina cliente')
-                : tx('Nuovo progetto')
-          "
-          :icon="
-            primaryAction === 'edit'
-              ? 'i-lucide-pencil'
-              : primaryAction === 'restore'
-                ? 'i-lucide-undo-2'
-                : 'i-lucide-plus'
-          "
-          :items="actions"
-          :menu-label="tx('Azioni del cliente')"
-          @click="runPrimaryAction"
-        />
-        <UDropdownMenu
-          v-else-if="actions.length"
-          :items="actions"
-          :content="{ align: 'end' }"
-          ><UButton
-            ref="actionButton"
-            icon="i-lucide-chevron-down"
-            :aria-label="tx('Azioni del cliente')"
-        /></UDropdownMenu>
-      </AppPageActions>
-      <AppStack gap="section">
+      <ClientOnly
+        ><Teleport to="#section-actions"
+          ><AppFormActions>
+            <AppSplitButton
+              v-if="primaryAction"
+              ref="actionButton"
+              :label="
+                primaryAction === 'edit'
+                  ? tx('Modifica dati')
+                  : primaryAction === 'restore'
+                    ? tx('Ripristina cliente')
+                    : tx('Nuovo progetto')
+              "
+              :icon="
+                primaryAction === 'edit'
+                  ? 'i-lucide-pencil'
+                  : primaryAction === 'restore'
+                    ? 'i-lucide-undo-2'
+                    : 'i-lucide-plus'
+              "
+              :items="actions"
+              :menu-label="tx('Azioni del cliente')"
+              @click="runPrimaryAction"
+            />
+            <UDropdownMenu
+              v-else-if="actions.length"
+              :items="actions"
+              :content="{ align: 'end' }"
+              ><UButton
+                ref="actionButton"
+                icon="i-lucide-chevron-down"
+                :aria-label="tx('Azioni del cliente')"
+            /></UDropdownMenu> </AppFormActions></Teleport
+      ></ClientOnly>
+      <div class="flex min-w-0 flex-col ds-gap-section">
         <AppSection
           v-show="section === 'info'"
           id="descrizione"
@@ -334,7 +336,7 @@ useHead({
             :show-create="false"
           />
         </section>
-      </AppStack>
+      </div>
       <AppModal
         :content="{ onCloseAutoFocus: restoreActionFocus }"
         v-model:open="editing"

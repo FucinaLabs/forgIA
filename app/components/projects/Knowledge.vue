@@ -12,7 +12,7 @@ import { formatActionError } from "~/utils/errors";
 
 const props = defineProps<{ project: ProjectRecord }>();
 const { tx, localizedSchema } = useAppLocale();
-const request = useCompanyFetch();
+const request = useOrganizationFetch();
 const notifications = useAppNotification();
 const { data, error, isPending, refetch, invalidate } = useProjectKnowledge(
   computed(() => props.project.id),
@@ -303,8 +303,12 @@ defineExpose({ openCreate });
 
 <template>
   <AppSection>
-    <AppStack>
-      <FormAlert v-if="error" :message="formatActionError(error)" />
+    <div class="flex min-w-0 flex-col ds-gap-section">
+      <AppNotice
+        color="error"
+        v-if="error"
+        :description="formatActionError(error)"
+      />
       <AppDataTable
         v-else
         :data="data?.items ?? []"
@@ -356,7 +360,7 @@ defineExpose({ openCreate });
           </span>
         </template>
         <template #actions-cell="{ row }">
-          <AppTableActions
+          <AppIconAction
             :disabled="action.busy.value"
             :items="[
               {
@@ -383,7 +387,7 @@ defineExpose({ openCreate });
           />
         </template>
       </AppDataTable>
-    </AppStack>
+    </div>
 
     <AppModal
       v-model:open="editorOpen"
@@ -451,7 +455,11 @@ defineExpose({ openCreate });
                   {{ tx("Importa file") }}
                 </UButton>
               </div>
-              <FormAlert v-if="importError" :message="importError" />
+              <AppNotice
+                color="error"
+                v-if="importError"
+                :description="importError"
+              />
               <div class="grid grid-cols-1 sm:grid-cols-2 ds-gap-field">
                 <UFormField name="title" :label="tx('Titolo')" required>
                   <AppInput
@@ -587,7 +595,7 @@ defineExpose({ openCreate });
                       :text="form.content"
                     />
                     <div v-else ref="editorHost">
-                      <AppTextarea
+                      <UTextarea
                         v-model="form.content"
                         :rows="isFullscreen ? 22 : 10"
                         :disabled="action.busy.value"
@@ -644,9 +652,10 @@ defineExpose({ openCreate });
                 />
               </div>
             </AppSection>
-            <FormAlert
+            <AppNotice
+              color="error"
               v-if="action.error.value"
-              :message="action.error.value"
+              :description="action.error.value"
             />
             <AppFormActions>
               <UButton

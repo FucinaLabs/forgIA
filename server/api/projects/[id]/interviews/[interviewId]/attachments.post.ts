@@ -25,7 +25,7 @@ export default defineEventHandler(async (event) => {
   if (!z.uuid().safeParse(interviewId).success)
     fail(404, "Intervista non trovata.");
   await limited(
-    `interview-attachment:${event.context.company?.id}:${actor.id}`,
+    `interview-attachment:${event.context.organization?.id}:${actor.id}`,
     30,
   );
   const project = projectId(event);

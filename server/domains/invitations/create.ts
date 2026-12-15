@@ -1,3 +1,5 @@
+import { recordDiagnostic } from "../audit/diagnostics";
+import { failureCategory } from "../audit/failure";
 import { getEffectiveSmtp } from "../../lib/smtp";
 import { getCookie } from "h3";
 import {
@@ -72,7 +74,7 @@ export default defineEventHandler(async (event) => {
     return { id, email: input.email, expiresAt, instanceName: instance.name };
   });
   // Fragments never reach access logs or Referer headers; only this response/email contains the raw token.
-  const link = `${config.url}/invito#token=${token}&company=${event.context.company.id}`;
+  const link = `${config.url}/invito#token=${token}&company=${event.context.organization.id}`;
   let emailStatus = "not-requested";
   if (input.delivery === "email") {
     try {
@@ -84,7 +86,13 @@ export default defineEventHandler(async (event) => {
         normalizeLocale(getCookie(event, localeCookieName)),
       );
       emailStatus = "sent";
-    } catch {
+    } catch (error) {
+      recordDiagnostic({
+        source: "server",
+        referenceId: id,
+        event: "invitation-email-failed",
+        details: { reason: failureCategory(error) },
+      });
       emailStatus = "failed";
     }
     await getDatabase().query(

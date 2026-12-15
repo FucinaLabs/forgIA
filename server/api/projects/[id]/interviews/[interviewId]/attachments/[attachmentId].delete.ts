@@ -22,7 +22,7 @@ export default defineEventHandler(async (event) => {
   if (!parsed.success)
     fail(400, "Controlla i dati inseriti e i limiti indicati nei campi.");
   await limited(
-    `interview-attachment:${event.context.company?.id}:${actor.id}`,
+    `interview-attachment:${event.context.organization?.id}:${actor.id}`,
     30,
   );
   return removeInterviewAttachment(

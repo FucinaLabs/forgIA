@@ -44,7 +44,7 @@ async function copyExpected() {
       <p v-if="copied" role="status" class="sr-only">
         {{ tx("Copiato") }}
       </p>
-      <FormAlert :message="copy.error.value" />
+      <AppNotice color="error" :description="copy.error.value" />
     </UFormField>
     <UFormField :label="tx('Per confermare, inserisci:')">
       <AppInput

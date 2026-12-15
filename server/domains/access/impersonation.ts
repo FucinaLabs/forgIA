@@ -20,7 +20,7 @@ export async function activePreview(
   const role = await getRootDatabase().query<
     ActivePreview & { active: boolean }
   >(
-    `SELECT actor_id AS "actorId",synthetic_id AS "targetId",company_id::text AS "companyId",
+    `SELECT actor_id AS "actorId",synthetic_id AS "targetId",organization_id::text AS "companyId",
       'role' AS mode,role_name AS "roleName", expires_at>now() AS active
      FROM forgia_role_preview WHERE session_id=$1`,
     [sessionId],
@@ -33,7 +33,7 @@ export async function activePreview(
     }, getRootDatabase());
   const result = await getRootDatabase().query<ActivePreview>(
     `
-    SELECT actor_id AS "actorId",target_id AS "targetId",company_id::text AS "companyId",'user' AS mode
+    SELECT actor_id AS "actorId",target_id AS "targetId",organization_id::text AS "companyId",'user' AS mode
     FROM forgia_impersonation_preview WHERE session_id=$1 AND expires_at>now()`,
     [sessionId],
   );
@@ -80,20 +80,23 @@ export async function startRolePreview(input: {
   roleScope: "installation" | "company" | "project";
   roleId: string;
 }) {
-  if (!/^company_[a-z0-9_]+$/.test(input.companySchema))
-    fail(400, "Azienda non valida.");
+  if (!/^organization_[a-z0-9_]+$/.test(input.companySchema))
+    fail(400, "Organizzazione non valida.");
   return transaction(async (db) => {
     await db.query("SELECT pg_advisory_xact_lock(50481501)");
     const actor = (
       await db.query<{ isAdmin: boolean; isInstallationAdmin: boolean }>(
         `SELECT (u."isAdmin" OR m.is_admin) AS "isAdmin",u."isAdmin" AS "isInstallationAdmin"
-       FROM public."user" u LEFT JOIN public.forgia_company_member m ON m.person_id=u.id AND m.company_id=$2
+       FROM public."user" u LEFT JOIN public.forgia_organization_member m ON m.person_id=u.id AND m.organization_id=$2
        WHERE u.id=$1`,
         [input.actorId, input.companyId],
       )
     ).rows[0];
     if (!actor?.isAdmin)
-      fail(403, "Questa operazione richiede un amministratore dell’azienda.");
+      fail(
+        403,
+        "Questa operazione richiede un amministratore dell’organizzazione.",
+      );
     if (
       !(
         await db.query(
@@ -140,12 +143,12 @@ export async function startRolePreview(input: {
       ],
     );
     await db.query(
-      `INSERT INTO public.forgia_company_member(company_id,person_id,is_admin) VALUES($1,$2,$3)
-       ON CONFLICT(company_id,person_id) DO UPDATE SET is_admin=EXCLUDED.is_admin`,
+      `INSERT INTO public.forgia_organization_member(organization_id,person_id,is_admin) VALUES($1,$2,$3)
+       ON CONFLICT(organization_id,person_id) DO UPDATE SET is_admin=EXCLUDED.is_admin`,
       [input.companyId, syntheticId, input.roleId === "system-company-admin"],
     );
     await db.query(
-      "DELETE FROM public.forgia_company_member WHERE person_id=$1 AND company_id<>$2",
+      "DELETE FROM public.forgia_organization_member WHERE person_id=$1 AND organization_id<>$2",
       [syntheticId, input.companyId],
     );
     if (ordinary && input.roleScope === "company")
@@ -170,7 +173,7 @@ export async function startRolePreview(input: {
         );
     }
     await db.query(
-      `INSERT INTO public.forgia_role_preview(session_id,actor_id,synthetic_id,company_id,role_scope,role_id,role_name,expires_at)
+      `INSERT INTO public.forgia_role_preview(session_id,actor_id,synthetic_id,organization_id,role_scope,role_id,role_name,expires_at)
        VALUES($1,$2,$3,$4,$5,$6,$7,now()+interval '30 minutes')`,
       [
         input.sessionId,
@@ -206,7 +209,10 @@ export async function startPreview(input: {
       )
     ).rows[0];
     if (!actor?.isAdmin)
-      fail(403, "Questa operazione richiede un amministratore dell’azienda.");
+      fail(
+        403,
+        "Questa operazione richiede un amministratore dell’organizzazione.",
+      );
     const target = (
       await db.query<{
         id: string;
@@ -217,7 +223,7 @@ export async function startPreview(input: {
         [input.targetId],
       )
     ).rows[0];
-    if (!target) fail(404, "Utente non disponibile in questa azienda.");
+    if (!target) fail(404, "Utente non disponibile in questa organizzazione.");
     if (!target.twoFactorEnabled)
       fail(
         409,
@@ -231,16 +237,16 @@ export async function startPreview(input: {
     if (input.actorId === input.targetId)
       fail(400, "Seleziona un altro utente.");
     if (input.targetId.startsWith("preview:"))
-      fail(404, "Utente non disponibile in questa azienda.");
+      fail(404, "Utente non disponibile in questa organizzazione.");
     const session = await db.query(
       `SELECT 1 FROM public.session WHERE id=$1 AND "userId"=$2 AND "mfaVerified" AND "expiresAt">now()`,
       [input.sessionId, input.actorId],
     );
     if (!session.rowCount) fail(403, "Sessione non verificata.");
     await db.query(
-      `INSERT INTO public.forgia_impersonation_preview(session_id,actor_id,target_id,company_id,expires_at)
+      `INSERT INTO public.forgia_impersonation_preview(session_id,actor_id,target_id,organization_id,expires_at)
       VALUES($1,$2,$3,$4,now()+interval '30 minutes')
-      ON CONFLICT(session_id) DO UPDATE SET target_id=EXCLUDED.target_id,company_id=EXCLUDED.company_id,expires_at=EXCLUDED.expires_at`,
+      ON CONFLICT(session_id) DO UPDATE SET target_id=EXCLUDED.target_id,organization_id=EXCLUDED.organization_id,expires_at=EXCLUDED.expires_at`,
       [input.sessionId, input.actorId, input.targetId, input.companyId],
     );
     await removeRolePreview(db, input.sessionId);

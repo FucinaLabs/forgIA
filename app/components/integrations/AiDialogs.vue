@@ -12,8 +12,8 @@ import {
 } from "#shared/schemas/ai";
 
 const { tx } = useAppLocale(),
-  request = useCompanyFetch(),
-  scope = useCompanyScope();
+  request = useOrganizationFetch(),
+  scope = useOrganizationScope();
 const { $queryClient } = useNuxtApp(),
   action = useAction(),
   notice = useAppNotification();
@@ -299,7 +299,7 @@ defineExpose({
 });
 </script>
 <template>
-  <FormAlert :message="action.error.value" />
+  <AppNotice color="error" :description="action.error.value" />
   <AppModal
     size="sm"
     :open="!!target"
@@ -331,7 +331,7 @@ defineExpose({
           v-model="form.isDefault"
           :label="tx('Modello predefinito')"
         />
-        <FormAlert :message="action.error.value" />
+        <AppNotice color="error" :description="action.error.value" />
         <AppFormActions
           ><UButton
             type="submit"
@@ -348,7 +348,7 @@ defineExpose({
     :title="tx('Scollega account AI')"
     :body="
       tx(
-        'Rimuovi solo il tuo collegamento in questa azienda. Le interviste restano salvate; per continuare dovrai ricollegare l’account.',
+        'Rimuovi solo il tuo collegamento in questa organizzazione. Le interviste restano salvate; per continuare dovrai ricollegare l’account.',
       )
     "
     :confirmation-text="tx('SCOLLEGA')"
@@ -376,7 +376,7 @@ defineExpose({
     "
   >
     <template #body>
-      <AppStack gap="section">
+      <div class="flex min-w-0 flex-col ds-gap-section">
         <UTabs
           v-if="openAiMode"
           :model-value="openAiTab"
@@ -395,7 +395,7 @@ defineExpose({
           class="ds-stack-field"
           @submit.prevent="connectedRow ? saveInlineModel() : saveKey()"
         >
-          <FormAlert :message="action.error.value" />
+          <AppNotice color="error" :description="action.error.value" />
           <UFormField
             v-if="keyProvider === 'openai-compatible'"
             :label="tx('URL base')"
@@ -476,7 +476,7 @@ defineExpose({
           </AppFormActions>
         </form>
         <div v-if="!isKeyMode" class="ds-stack-section">
-          <FormAlert :message="action.error.value" />
+          <AppNotice color="error" :description="action.error.value" />
           <p v-if="login?.state === 'failed'">
             {{
               tx("Accesso AI non riuscito. Chiudi e riprova il collegamento.")
@@ -623,7 +623,7 @@ defineExpose({
             >
           </div>
         </div>
-      </AppStack>
+      </div>
     </template>
     <template #footer
       ><div v-show="!isKeyMode" class="flex w-full justify-end">

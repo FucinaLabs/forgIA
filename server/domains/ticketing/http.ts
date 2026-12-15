@@ -1,9 +1,14 @@
+import { recordDiagnostic } from "../audit/diagnostics";
+import { failureCategory } from "../audit/failure";
 import type { z } from "zod";
 import type { TicketingSystemContext } from "./provider";
 import { fail } from "../../lib/security";
 
 export class TicketWriteFailure extends Error {
-  constructor(readonly rejected: boolean) {
+  constructor(
+    readonly rejected: boolean,
+    readonly reason = "unknown",
+  ) {
     super("ticket-write-failed");
   }
 }
@@ -44,6 +49,7 @@ export async function ticketingWrite<T>(
         response.status >= 400 &&
           response.status < 500 &&
           response.status !== 408,
+        "http-response",
       );
     }
     if (response.status === 204) return undefined;
@@ -61,7 +67,7 @@ export async function ticketingWrite<T>(
     return schema.parse(JSON.parse(Buffer.concat(chunks).toString("utf8")));
   } catch (error) {
     if (error instanceof TicketWriteFailure) throw error;
-    throw new TicketWriteFailure(false);
+    throw new TicketWriteFailure(false, failureCategory(error));
   }
 }
 
@@ -99,6 +105,7 @@ export async function ticketingRequest<T>(
   const url = new URL(path, ticketingBase(context.url));
   for (const [key, value] of Object.entries(query))
     if (value !== "") url.searchParams.set(key, value);
+  let status: number | undefined;
   try {
     const response = await fetch(url, {
       headers:
@@ -117,6 +124,7 @@ export async function ticketingRequest<T>(
       redirect: "error",
       signal: AbortSignal.timeout(15000),
     });
+    status = response.status;
     if (!response.ok) {
       await response.body?.cancel();
       throw new Error();
@@ -139,7 +147,17 @@ export async function ticketingRequest<T>(
       data: schema.parse(JSON.parse(Buffer.concat(chunks).toString("utf8"))),
       headers: response.headers,
     };
-  } catch {
+  } catch (error) {
+    recordDiagnostic({
+      source: "server",
+      event: "ticketing-read-failed",
+      details: {
+        provider,
+        reason:
+          status && status >= 400 ? "http-response" : failureCategory(error),
+        ...(status && status >= 400 ? { status } : {}),
+      },
+    });
     fail(
       502,
       provider === "Redmine"

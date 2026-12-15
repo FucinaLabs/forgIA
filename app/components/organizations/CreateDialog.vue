@@ -4,9 +4,9 @@ import { formatActionError } from "~/utils/errors";
 const props = defineProps<{ returnFocus?: () => void }>();
 const open = defineModel<boolean>("open", { default: false });
 const { tx, localizedSchema } = useAppLocale();
-const create = useCreateCompany();
-const { change } = useCompanySwitch();
-const request = useCompanyFetch();
+const create = useCreateOrganization();
+const { change } = useOrganizationSwitch();
+const request = useOrganizationFetch();
 const state = reactive({ name: "" });
 const schema = z.object({ name: z.string().trim().min(1).max(120) });
 const logo = ref<File | null>();
@@ -23,7 +23,7 @@ async function submit() {
     if (!createdId.value)
       createdId.value = (await create.mutateAsync(schema.parse(state).name)).id;
     if (image)
-      await request(`/api/companies/${createdId.value}/photo`, {
+      await request(`/api/organizations/${createdId.value}/photo`, {
         method: "PUT",
         query: { revision: 0 },
         body: image,
@@ -43,7 +43,7 @@ async function submit() {
   <AppModal
     v-model:open="open"
     size="sm"
-    :title="tx('Crea azienda')"
+    :title="tx('Crea organizzazione')"
     :busy="busy"
     :content="{
       onCloseAutoFocus: (event: Event) => {
@@ -69,10 +69,10 @@ async function submit() {
         <UFormField :label="tx('Logo')"
           ><AppImageUpload ref="uploader" v-model="logo" :disabled="busy"
         /></UFormField>
-        <FormAlert :message="error" />
+        <AppNotice color="error" :description="error" />
         <AppFormActions>
           <UButton type="submit" :loading="busy">{{
-            tx("Crea azienda")
+            tx("Crea organizzazione")
           }}</UButton><UButton
             color="neutral"
             variant="outline"

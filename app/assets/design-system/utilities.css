@@ -23,6 +23,10 @@
   margin-block-start: calc(var(--ds-space-unit) * 1);
 }
 
+@utility ds-ml-none {
+  margin-left: 0;
+}
+
 @utility ds-ml-micro {
   margin-inline-start: calc(var(--ds-space-unit) * 1);
 }

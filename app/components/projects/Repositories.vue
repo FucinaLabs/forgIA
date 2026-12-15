@@ -16,8 +16,8 @@ const { data, error, refetch } = useProjectResource(
   computed(() => props.project.id),
   "repositories",
 );
-const request = useCompanyFetch();
-const scope = useCompanyScope();
+const request = useOrganizationFetch();
+const scope = useOrganizationScope();
 const { $queryClient } = useNuxtApp();
 const action = useAction();
 const open = ref(false);
@@ -203,9 +203,10 @@ function items(row: RepositoryRecord) {
           { label: tx('Riprova caricamento'), onClick: () => refetch() },
         ]"
       />
-      <FormAlert
+      <AppNotice
+        color="error"
         v-if="!open && !confirmation && !syncTarget"
-        :message="action.error.value"
+        :description="action.error.value"
       />
       <AppNotice v-if="syncMessage" color="success" :title="syncMessage" />
       <AppDataTable
@@ -259,7 +260,7 @@ function items(row: RepositoryRecord) {
           ></template
         >
         <template #actions-cell="{ row }">
-          <AppTableActions
+          <AppIconAction
             v-if="manages"
             :disabled="action.busy.value"
             :items="[
@@ -302,7 +303,7 @@ function items(row: RepositoryRecord) {
               class="w-full"
               :disabled="action.busy.value"
           /></UFormField>
-          <FormAlert :message="action.error.value" />
+          <AppNotice color="error" :description="action.error.value" />
           <AppFormActions>
             <UButton
               type="submit"
@@ -448,7 +449,7 @@ function items(row: RepositoryRecord) {
               class="w-full"
             />
           </UFormField>
-          <FormAlert :message="action.error.value" />
+          <AppNotice color="error" :description="action.error.value" />
           <AppFormActions>
             <UButton type="submit" :loading="action.busy.value">{{
               selected ? tx("Salva modifiche") : tx("Collega repository")

@@ -20,7 +20,8 @@ const identity = useState<import("#shared/types/identity").Identity | null>(
   "identity",
 );
 watch(
-  () => `${identity.value?.companyId || ""}:${identity.value?.user?.id || ""}`,
+  () =>
+    `${identity.value?.organizationId || ""}:${identity.value?.user?.id || ""}`,
   () => notifications.clear(),
 );
 useHead(() => ({

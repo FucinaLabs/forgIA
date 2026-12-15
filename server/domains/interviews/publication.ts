@@ -1,3 +1,5 @@
+import { recordDiagnostic } from "../audit/diagnostics";
+import { failureCategory } from "../audit/failure";
 import { runtimeStatus } from "./preview";
 import { randomUUID } from "node:crypto";
 import { getDatabase, transaction } from "../../lib/database";
@@ -76,6 +78,7 @@ export async function publishInterview(
   const database = getDatabase(),
     execution = randomUUID();
   let wasUncertain = false;
+  let publicationProvider = "unknown";
   let created: Ticket[] = [];
   let pending: number | undefined;
   await transaction(async (db) => {
@@ -251,6 +254,7 @@ export async function publishInterview(
         const index = created.length;
         const item = items[index]!;
         attempted = true;
+        publicationProvider = provider.id;
         const ticket = await provider.write(context, {
           id: index === 0 ? row.originalTicket?.id : undefined,
           expectedVersion,
@@ -293,6 +297,20 @@ export async function publishInterview(
           { interviewId: id },
         );
     }, database);
+    if (uncertain || error instanceof TicketWriteFailure)
+      recordDiagnostic({
+        source: "interview",
+        referenceId: id,
+        event: "interview-publication-failed",
+        details: {
+          outcome: uncertain ? "uncertain" : "rejected",
+          provider: publicationProvider,
+          reason:
+            error instanceof TicketWriteFailure
+              ? error.reason
+              : failureCategory(error),
+        },
+      });
     if (uncertain)
       fail(
         409,

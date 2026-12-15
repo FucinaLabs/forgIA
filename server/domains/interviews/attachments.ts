@@ -1,7 +1,9 @@
+import { recordDiagnostic } from "../audit/diagnostics";
+import { failureCategory } from "../audit/failure";
 import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import {
-  getCompanyDatabase,
+  getOrganizationDatabase,
   getDatabase,
   getRootDatabase,
   transaction,
@@ -71,7 +73,10 @@ export function extractLinkText(
   };
 }
 
-async function fetchLinkContext(url: string): Promise<string> {
+async function fetchLinkContext(
+  url: string,
+  interviewId: string,
+): Promise<string> {
   try {
     const response = await fetch(url, {
       method: "GET",
@@ -85,6 +90,12 @@ async function fetchLinkContext(url: string): Promise<string> {
     });
     if (!response.ok || !response.body) {
       await response.body?.cancel().catch(() => undefined);
+      recordDiagnostic({
+        source: "interview",
+        referenceId: interviewId,
+        event: "attachment-link-failed",
+        details: { reason: "http-response", status: response.status },
+      });
       return `Contenuto non leggibile pubblicamente (stato HTTP ${response.status}; potrebbe richiedere autenticazione).`;
     }
     const contentType = response.headers.get("content-type") || "";
@@ -108,7 +119,13 @@ async function fetchLinkContext(url: string): Promise<string> {
     const raw = Buffer.concat(chunks).toString("utf8");
     const extracted = extractLinkText(contentType, raw);
     return extracted.text;
-  } catch {
+  } catch (error) {
+    recordDiagnostic({
+      source: "interview",
+      referenceId: interviewId,
+      event: "attachment-link-failed",
+      details: { reason: failureCategory(error) },
+    });
     return "Contenuto non leggibile pubblicamente (connessione non riuscita, timeout o login richiesto).";
   }
 }
@@ -337,7 +354,10 @@ export async function readTurnAttachmentRows(
   ).rows;
 }
 
-export async function resolveTurnAttachments(rows: StoredTurnAttachment[]) {
+export async function resolveTurnAttachments(
+  rows: StoredTurnAttachment[],
+  interviewId: string,
+) {
   if (!rows.length) return undefined;
   const images: { name: string; mimeType: string; data: string }[] = [];
   const documents: {
@@ -370,7 +390,7 @@ export async function resolveTurnAttachments(rows: StoredTurnAttachment[]) {
         kind: "link",
         name: row.name,
         url: row.url,
-        content: await fetchLinkContext(row.url),
+        content: await fetchLinkContext(row.url, interviewId),
       });
     }
   }
@@ -388,7 +408,7 @@ export async function deleteInterviewAttachments(
   );
 }
 
-async function cleanupCompanyInterviews(database: pg.Pool) {
+async function cleanupOrganizationInterviews(database: pg.Pool) {
   await database.query(`
     DELETE FROM forgia_interview_attachment a
     USING forgia_interview i
@@ -412,18 +432,18 @@ export async function cleanupExpiredInterviews() {
   const root = getRootDatabase();
   const companies = (
     await root.query<{ id: string; schema_name: string }>(
-      "SELECT id,schema_name FROM public.forgia_company",
+      "SELECT id,schema_name FROM public.forgia_organization",
     )
   ).rows;
   if (!companies.length) {
-    await cleanupCompanyInterviews(root);
+    await cleanupOrganizationInterviews(root);
     return;
   }
   for (const company of companies) {
     const db =
-      company.schema_name === "company_default"
+      company.schema_name === "organization_default"
         ? root
-        : getCompanyDatabase(company.id, company.schema_name);
-    await cleanupCompanyInterviews(db);
+        : getOrganizationDatabase(company.id, company.schema_name);
+    await cleanupOrganizationInterviews(db);
   }
 }

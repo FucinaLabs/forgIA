@@ -444,7 +444,10 @@ export async function turnInterview(
         ai!.revision,
       );
     }, database);
-    const attachments = await resolveTurnAttachments(context.attachmentRows);
+    const attachments = await resolveTurnAttachments(
+      context.attachmentRows,
+      id,
+    );
     const output = await executeInterview(
       {
         topic: context.row.topic,

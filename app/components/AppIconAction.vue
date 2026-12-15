@@ -1,5 +1,6 @@
 <script lang="ts">
 import { UButton, UTooltip } from "#components";
+import type { DropdownMenuItem } from "@nuxt/ui";
 import { defineComponent, h, type VNode } from "vue";
 function text(nodes: VNode[] = []): string {
   return nodes
@@ -13,14 +14,34 @@ function text(nodes: VNode[] = []): string {
     .join("")
     .trim();
 }
-export default defineComponent({
+const AppIconAction = defineComponent({
   inheritAttrs: false,
   props: {
+    items: { type: Array as () => DropdownMenuItem[], default: undefined },
+    disabled: { type: Boolean, default: false },
     icon: { type: String, default: "i-lucide-pencil" },
     smallIcon: { type: Boolean, default: false },
   },
   setup(props, { attrs, slots }) {
-    return () => {
+    return (): VNode => {
+      if (props.items)
+        return h(
+          "div",
+          { class: ["flex flex-wrap items-center ds-gap-micro", attrs.class] },
+          props.items.map((item, index): VNode =>
+            h(
+              AppIconAction,
+              {
+                key: index,
+                icon: item.icon || "i-lucide-pencil",
+                disabled: props.disabled || item.disabled,
+                color: item.color || "neutral",
+                onClick: (event: Event) => item.onSelect?.(event),
+              },
+              { default: () => item.label },
+            ),
+          ),
+        );
       const children = slots.default?.();
       const label = String(attrs["aria-label"] || text(children));
       return h(
@@ -38,6 +59,7 @@ export default defineComponent({
               {
                 ...attrs,
                 icon: props.icon,
+                disabled: props.disabled,
                 square: true,
                 class: [
                   "ds-icon-action",
@@ -54,4 +76,5 @@ export default defineComponent({
     };
   },
 });
+export default AppIconAction;
 </script>

@@ -1,4 +1,4 @@
-export interface DiagnosticEntry {
+interface DiagnosticEntry {
   id: string;
   createdAt: string;
   source: "server" | "interview";

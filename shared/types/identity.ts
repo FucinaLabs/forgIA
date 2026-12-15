@@ -13,8 +13,10 @@ export interface Person {
 export interface Identity {
   state: "setup" | "anonymous" | "enroll" | "reauthenticate" | "authenticated";
   instanceName: string;
+  organizationId?: string;
+  organizations?: import("./organizations").OrganizationSummary[];
   companyId?: string;
-  companies?: import("./companies").CompanySummary[];
+  companies?: import("./organizations").OrganizationSummary[];
   user: Person | null;
   capabilities: GlobalCapabilityId[];
   preview?: {

@@ -53,7 +53,7 @@ onBeforeUnmount(() => {
           :maxlength="120"
           autocomplete="organization"
           class="w-full"
-          :placeholder="tx('La tua azienda')"
+          :placeholder="tx('La tua organizzazione')"
           required
       /></UFormField>
       <div class="grid ds-gap-group sm:grid-cols-2">
@@ -110,7 +110,7 @@ onBeforeUnmount(() => {
           class="w-full"
           required
       /></UFormField>
-      <FormAlert :message="error" />
+      <AppNotice color="error" :description="error" />
       <UButton
         type="submit"
         block

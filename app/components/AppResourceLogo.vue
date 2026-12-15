@@ -1,12 +1,12 @@
 <script setup lang="ts">
 const props = defineProps<{
-  kind?: "clients" | "projects" | "companies";
+  kind?: "clients" | "projects" | "organizations";
   id: string;
   name: string;
   hasPhoto: boolean;
   revision: number;
 }>();
-const request = useCompanyFetch();
+const request = useOrganizationFetch();
 const source = ref<string>();
 let controller: AbortController | undefined;
 function clear() {

@@ -20,7 +20,10 @@ export default defineEventHandler(async (event) => {
     fail(403, "Non hai la capability richiesta su questo cliente.");
   if (client.deletedAt)
     fail(409, "Ripristina il cliente prima di modificarlo.");
-  await limited(`client-photo:${event.context.company?.id}:${actor.id}`, 20);
+  await limited(
+    `client-photo:${event.context.organization?.id}:${actor.id}`,
+    20,
+  );
   const content = await readPhotoUpload(event);
   return writeClientPhoto(actor.id, id, input.data.revision, content);
 });

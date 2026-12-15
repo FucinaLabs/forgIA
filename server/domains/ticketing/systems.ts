@@ -26,7 +26,7 @@ export async function systemContext(
   credential = true,
 ) {
   if (!(await db.query('SELECT 1 FROM "user" WHERE id=$1', [actor])).rowCount)
-    fail(403, "Non hai accesso a questa azienda.");
+    fail(403, "Non hai accesso a questa organizzazione.");
   const row = (
     await db.query<{
       id: string;
@@ -107,7 +107,10 @@ export async function createSystem(
         )
       ).rowCount
     )
-      fail(409, "Questo sistema di ticketing è già configurato nell’azienda.");
+      fail(
+        409,
+        "Questo sistema di ticketing è già configurato nell’organizzazione.",
+      );
     const id = randomUUID();
     await db.query(
       "INSERT INTO forgia_ticketing_system(id,name,provider,url) VALUES($1,$2,$3,$4)",

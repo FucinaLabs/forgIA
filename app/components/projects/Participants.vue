@@ -1,5 +1,5 @@
 <script setup lang="ts">
-const request = useCompanyFetch();
+const request = useOrganizationFetch();
 const { tx, localizedSchema } = useAppLocale();
 import { projectLookupSchema } from "#shared/schemas/projects";
 import type { ProjectPerson, ProjectRecord } from "#shared/types/projects";
@@ -34,7 +34,7 @@ function personRole(person: ProjectPerson) {
   return tx(
     person.isInstallationAdmin
       ? "Amministratore di ForgIA"
-      : "Amministratore dell’azienda",
+      : "Amministratore dell’organizzazione",
   );
 }
 type Action = {
@@ -244,10 +244,11 @@ async function runAction() {
         >
       </AppSection>
     </template>
-    <FormAlert
+    <AppNotice
+      color="error"
       v-if="!action"
       class="ds-mt-field"
-      :message="
+      :description="
         command.error.value ? formatActionError(command.error.value) : ''
       "
     />
@@ -288,7 +289,11 @@ async function runAction() {
               </div>
             </UFormField>
           </UForm>
-          <FormAlert class="ds-mt-field" :message="lookup.error.value" />
+          <AppNotice
+            color="error"
+            class="ds-mt-field"
+            :description="lookup.error.value"
+          />
           <div
             v-if="searched"
             class="ds-mt-field ds-radius-container ds-outline ds-border ds-p-field"
@@ -339,9 +344,10 @@ async function runAction() {
                   )
           }}
         </p>
-        <FormAlert
+        <AppNotice
+          color="error"
           class="ds-mt-field"
-          :message="
+          :description="
             command.error.value ? formatActionError(command.error.value) : ''
           "
         />

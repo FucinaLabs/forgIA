@@ -1,8 +1,8 @@
 import { useQuery } from "@tanstack/vue-query";
 import type { TicketingSystem } from "#shared/schemas/ticketing";
 export function useTicketingSystems(enabled: Ref<boolean> = ref(true)) {
-  const request = useCompanyFetch();
-  const scope = useCompanyScope();
+  const request = useOrganizationFetch();
+  const scope = useOrganizationScope();
   return useQuery({
     queryKey: ["ticketing", scope, "systems"],
     queryFn: ({ signal }) =>

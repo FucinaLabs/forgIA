@@ -1,5 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { setHeader } from "h3";
+import {
+  diagnosticException,
+  diagnosticPath,
+} from "../domains/audit/request-diagnostics";
+import { failureCategory } from "../domains/audit/failure";
 import { recordDiagnostic } from "../domains/audit/diagnostics";
 
 // Stack frames are restricted to application paths and locations. Error messages,
@@ -60,6 +65,10 @@ export default defineNitroPlugin((nitro) => {
     const details = {
       method,
       route: safeRoute,
+      path: diagnosticPath(safeRoute, event?.path),
+      payload: event?.context.forgiaDiagnosticPayload,
+      reason: failureCategory(error),
+      exceptions: diagnosticException(error),
       status,
       errorType: knownName,
       frames: safeFrames(error),
@@ -70,6 +79,9 @@ export default defineNitroPlugin((nitro) => {
         : undefined;
     recordDiagnostic({
       source: "server",
+      ...(typeof event?.context.diagnosticOrganizationId === "string"
+        ? { organizationId: event.context.diagnosticOrganizationId }
+        : {}),
       referenceId: requestId,
       event: "server-error",
       details,

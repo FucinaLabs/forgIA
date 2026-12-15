@@ -254,7 +254,7 @@ const { visible: shortcutsVisible } = useAltShortcuts({
       aria-keyshortcuts="Alt+0"
       ><span v-if="!collapsed" class="min-w-0 flex-1 text-left">{{
         settingsPage
-          ? tx("Torna all’azienda")
+          ? tx("Torna all’organizzazione")
           : project
             ? fromClient && identity?.capabilities.includes("clients.view")
               ? tx("Torna al cliente")

@@ -187,7 +187,7 @@ const publishConfirmBody = computed(() => {
 });
 </script>
 <template>
-  <AppStack gap="section">
+  <div class="flex min-w-0 flex-col ds-gap-section">
     <div v-if="incoming" class="ds-stack-related">
       <p role="status" class="ds-type-body ds-text-muted">
         {{
@@ -315,7 +315,7 @@ const publishConfirmBody = computed(() => {
           "
           :label="tx('Descrizione proposta')"
           required
-          ><AppTextarea
+          ><UTextarea
             v-model="draft.description"
             :maxlength="16000"
             :rows="drafts.length > 1 ? 8 : 12"
@@ -329,7 +329,7 @@ const publishConfirmBody = computed(() => {
           :label="tx('Criteri di accettazione')"
           :description="tx('Un criterio per riga.')"
           required
-          ><AppTextarea
+          ><UTextarea
             v-model="draft.criteria"
             :maxlength="30000"
             :rows="drafts.length > 1 ? 6 : 10"
@@ -344,7 +344,7 @@ const publishConfirmBody = computed(() => {
           "
           :label="tx('Punti aperti')"
           :description="tx('Un punto per riga. Facoltativo.')"
-          ><AppTextarea
+          ><UTextarea
             v-model="draft.openQuestions"
             :maxlength="20000"
             :rows="4"
@@ -497,5 +497,5 @@ const publishConfirmBody = computed(() => {
         "
       />
     </AppConfirmModal>
-  </AppStack>
+  </div>
 </template>

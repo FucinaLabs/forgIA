@@ -8,8 +8,8 @@ import { formatActionError } from "~/utils/errors";
 const props = defineProps<{ id: string; busy: boolean; error?: string }>();
 const emit = defineEmits<{ save: [input: RoleAssignmentsInput]; cancel: [] }>();
 const { tx } = useAppLocale();
-const request = useCompanyFetch();
-const scope = useCompanyScope();
+const request = useOrganizationFetch();
+const scope = useOrganizationScope();
 const {
   data,
   error: readError,

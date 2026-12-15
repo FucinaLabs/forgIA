@@ -5,8 +5,8 @@ import { clientDetailOptions } from "~/queries/clients";
 export function useNavigationContext() {
   const route = useRoute();
   const { identity } = useIdentity();
-  const request = useCompanyFetch();
-  const scope = useCompanyScope();
+  const request = useOrganizationFetch();
+  const scope = useOrganizationScope();
   const resourceId = (kind: string) => {
     const match = route.path.match(new RegExp(`^/${kind}/([^/]+)$`));
     return match && z.uuid().safeParse(match[1]).success ? match[1]! : "";

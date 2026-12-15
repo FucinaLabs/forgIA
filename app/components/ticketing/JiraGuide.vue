@@ -32,7 +32,7 @@ const personal = computed(() => [
   {
     title: tx("Apri il collegamento Jira"),
     text: tx(
-      "In Integrazioni aggiungi il sito https://azienda.atlassian.net oppure scegli Collega account Jira sul sistema già presente.",
+      "In Integrazioni aggiungi il sito https://organizzazione.atlassian.net oppure scegli Collega account Jira sul sistema già presente.",
     ),
   },
   {
@@ -104,7 +104,7 @@ const personal = computed(() => [
                 <p>
                   {{
                     tx(
-                      "Apri Jira e copia soltanto l’indirizzo iniziale del sito, ad esempio https://azienda.atlassian.net, senza /jira o altri percorsi. Inseriscilo nel campo URL Jira Cloud; il nome del collegamento è libero. Se non hai un sito, crealo dalla pagina Jira Free. Jira Data Center e i container locali non sono supportati da questo collegamento.",
+                      "Apri Jira e copia soltanto l’indirizzo iniziale del sito, ad esempio https://organizzazione.atlassian.net, senza /jira o altri percorsi. Inseriscilo nel campo URL Jira Cloud; il nome del collegamento è libero. Se non hai un sito, crealo dalla pagina Jira Free. Jira Data Center e i container locali non sono supportati da questo collegamento.",
                     )
                   }}
                 </p>

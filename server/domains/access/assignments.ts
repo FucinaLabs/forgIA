@@ -31,7 +31,7 @@ async function snapshot(
     >(
       `
     SELECT u.id,u.name,u.email,u."isInstallationAdmin" AS "installationAdmin",coalesce(m.is_admin,false) AS "companyAdmin"
-    FROM "user" u LEFT JOIN public.forgia_company_member m ON m.person_id=u.id AND m.company_id=$2
+    FROM "user" u LEFT JOIN public.forgia_organization_member m ON m.person_id=u.id AND m.organization_id=$2
     WHERE u.id=$1 AND u.id NOT LIKE 'preview:%'`,
       [personId, companyId],
     )
@@ -173,8 +173,8 @@ export function saveRoleAssignments(
     )
       fail(400, "Progetto non disponibile per l’assegnazione.");
     await db.query(
-      `INSERT INTO public.forgia_company_member(company_id,person_id,is_admin) VALUES($1,$2,$3)
-      ON CONFLICT(company_id,person_id) DO UPDATE SET is_admin=EXCLUDED.is_admin`,
+      `INSERT INTO public.forgia_organization_member(organization_id,person_id,is_admin) VALUES($1,$2,$3)
+      ON CONFLICT(organization_id,person_id) DO UPDATE SET is_admin=EXCLUDED.is_admin`,
       [companyId, personId, input.companyAdmin],
     );
     if (input.companyAdmin !== current.assignments.companyAdmin)

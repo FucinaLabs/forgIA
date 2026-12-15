@@ -8,9 +8,9 @@ export const systemRoleCatalog = [
   },
   {
     id: "system-company-admin",
-    name: "Amministratore dell’azienda",
+    name: "Amministratore dell’organizzazione",
     scope: "company",
-    description: "Gestisce tutto nell’azienda assegnata.",
+    description: "Gestisce tutto nell’organizzazione assegnata.",
   },
   {
     id: "system-project-admin",

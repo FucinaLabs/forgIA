@@ -8,8 +8,8 @@ import { accessKeys } from "~/queries/access";
 import { isAccessError, formatActionError } from "~/utils/errors";
 
 export function useRoles() {
-  const request = useCompanyFetch();
-  const scope = useCompanyScope();
+  const request = useOrganizationFetch();
+  const scope = useOrganizationScope();
   const { identity, refreshIdentity } = useIdentity();
   const notice = useAppNotification();
   const allowed = computed(
@@ -48,8 +48,8 @@ export function useRoles() {
   };
 }
 export function useRolePeople(role: Ref<RoleReference | undefined>) {
-  const request = useCompanyFetch();
-  const scope = useCompanyScope();
+  const request = useOrganizationFetch();
+  const scope = useOrganizationScope();
   const { identity, refreshIdentity } = useIdentity();
   const allowed = computed(
     () =>

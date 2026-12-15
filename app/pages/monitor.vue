@@ -57,7 +57,7 @@ const diagnosticColumns = computed(() => [
   { accessorKey: "details", header: tx("Dettagli") },
 ]);
 const scopes = computed(() => [
-  { label: tx("Azienda selezionata"), value: "company" },
+  { label: tx("Organizzazione selezionata"), value: "company" },
   ...(identity.value?.user?.isInstallationAdmin
     ? [{ label: tx("Installazione"), value: "installation" }]
     : []),
@@ -133,7 +133,7 @@ const scopes = computed(() => [
                 icon: 'i-lucide-scroll-text',
                 badge: !error && !isPlaceholderData ? data?.total : undefined,
               },
-              ...(identity?.user?.isInstallationAdmin
+              ...(identity?.user?.isAdmin
                 ? [
                     {
                       label: tx('Log tecnici'),
@@ -216,9 +216,7 @@ const scopes = computed(() => [
           @page="page = $event"
           @page-size="pageSize = $event"
         />
-        <template
-          v-if="section === 'technical' && identity?.user?.isInstallationAdmin"
-        >
+        <template v-if="section === 'technical' && identity?.user?.isAdmin">
           <p class="ds-type-metadata ds-text-muted">
             {{
               tx(

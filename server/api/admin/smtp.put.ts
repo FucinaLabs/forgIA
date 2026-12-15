@@ -6,7 +6,7 @@ import { smtpSchema } from "../../../shared/schemas/smtp";
 export default defineEventHandler(async (event) => {
   const actor = await requireAdmin(event);
   const input = await body(event, smtpSchema);
-  await limited(`smtp:${event.context.company?.id}:${actor.id}`, 20);
+  await limited(`smtp:${event.context.organization?.id}:${actor.id}`, 20);
   await transaction(async (db) => {
     await db.query("SELECT pg_advisory_xact_lock(50481501)");
     if (
@@ -19,7 +19,7 @@ export default defineEventHandler(async (event) => {
       fail(403, "Permesso amministrativo revocato.");
     const current = (
       await db.query(
-        "SELECT revision,current_setting('forgia.company_id',true) AS scope FROM forgia_smtp_settings WHERE id=1 FOR UPDATE",
+        "SELECT revision,current_setting('forgia.organization_id',true) AS scope FROM forgia_smtp_settings WHERE id=1 FOR UPDATE",
       )
     ).rows[0];
     if (current.revision !== input.revision)

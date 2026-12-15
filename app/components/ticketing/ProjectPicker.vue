@@ -14,8 +14,8 @@ const props = defineProps<{
 const labels = computed(() => ticketingLabels[props.provider ?? "redmine"]);
 const selected = defineModel<string>({ required: true });
 const { tx } = useAppLocale();
-const request = useCompanyFetch();
-const scope = useCompanyScope();
+const request = useOrganizationFetch();
+const scope = useOrganizationScope();
 const search = ref("");
 const { value: q } = useDebouncedValue(search);
 const page = ref(1);
@@ -111,8 +111,11 @@ watch(
           >{{ tx("Altri progetti") }}</UButton
         ></template
       ></AppSelectMenu
-    ><FormAlert
-      :message="query.error.value ? formatActionError(query.error.value) : ''"
+    ><AppNotice
+      color="error"
+      :description="
+        query.error.value ? formatActionError(query.error.value) : ''
+      "
     />
   </div>
 </template>

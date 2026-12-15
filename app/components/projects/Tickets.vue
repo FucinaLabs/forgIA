@@ -14,8 +14,8 @@ const props = defineProps<{ project: ProjectRecord; active: boolean }>();
 
 const { tx, localizedSchema } = useAppLocale();
 const { identity } = useIdentity();
-const request = useCompanyFetch();
-const scope = useCompanyScope();
+const request = useOrganizationFetch();
+const scope = useOrganizationScope();
 const { $queryClient } = useNuxtApp();
 const actionState = useAction();
 const busy = actionState.busy;
@@ -178,7 +178,7 @@ async function remove() {
         { label: tx('Riprova caricamento'), onClick: () => query.refetch() },
       ]"
     />
-    <FormAlert :message="actionState.error.value" />
+    <AppNotice color="error" :description="actionState.error.value" />
     <AppNotice v-if="message" :title="message" color="success" />
     <p
       v-if="query.isPending.value"
@@ -304,8 +304,8 @@ async function remove() {
             {{
               tx(
                 chosenProvider === "jira"
-                  ? "Collega il tuo account Jira in Integrazioni dell’azienda per cercare i progetti esterni."
-                  : "Collega la tua chiave personale in Integrazioni dell’azienda per cercare i progetti esterni.",
+                  ? "Collega il tuo account Jira in Integrazioni dell’organizzazione per cercare i progetti esterni."
+                  : "Collega la tua chiave personale in Integrazioni dell’organizzazione per cercare i progetti esterni.",
               )
             }}
           </p>
@@ -354,7 +354,7 @@ async function remove() {
       :title="tx('Scollega associazione')"
       :body="
         tx(
-          'Sarà rimossa solo l’associazione a questo progetto. Il sistema aziendale, le chiavi personali e i ticket esterni resteranno invariati.',
+          'Sarà rimossa solo l’associazione a questo progetto. Il sistema dell’organizzazione, le chiavi personali e i ticket esterni resteranno invariati.',
         )
       "
       :confirmation-text="tx('SCOLLEGA')"

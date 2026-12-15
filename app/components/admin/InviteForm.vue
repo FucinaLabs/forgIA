@@ -1,6 +1,6 @@
 <script setup lang="ts">
-const request = useCompanyFetch();
-const actorScope = useCompanyScope();
+const request = useOrganizationFetch();
+const actorScope = useOrganizationScope();
 const { tx, localizedSchema } = useAppLocale();
 import type { AdminOverview } from "#shared/types/identity";
 import { createInvitationSchema } from "~/schemas/identity";
@@ -78,7 +78,7 @@ onBeforeUnmount(hide);
 </script>
 
 <template>
-  <AppStack gap="section">
+  <div class="flex min-w-0 flex-col ds-gap-section">
     <section class="min-w-0 ds-stack-field">
       <p class="ds-mt-related ds-type-body ds-text-muted">
         {{ tx("L’invito è personale e non concede il ruolo amministratore.") }}
@@ -94,7 +94,7 @@ onBeforeUnmount(hide);
             v-model="state.email"
             type="email"
             autocomplete="off"
-            :placeholder="tx('nome@azienda.it')"
+            :placeholder="tx('nome@organizzazione.it')"
             class="w-full"
             required
         /></UFormField>
@@ -112,7 +112,7 @@ onBeforeUnmount(hide);
             )
           }}
         </p>
-        <FormAlert :message="error" />
+        <AppNotice color="error" :description="error" />
         <AppFormActions>
           <UButton
             type="submit"
@@ -152,5 +152,5 @@ onBeforeUnmount(hide);
         </UButton>
       </div>
     </section>
-  </AppStack>
+  </div>
 </template>

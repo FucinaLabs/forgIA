@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { requireMember } from "../../lib/identity";
 import { fail } from "../../lib/security";
-import { resolveResourceCompany } from "../../domains/navigation/resolve";
+import { resolveResourceOrganization } from "../../domains/navigation/resolve";
 export default defineEventHandler(async (event) => {
   const actor = await requireMember(event);
   const input = z
@@ -9,10 +9,10 @@ export default defineEventHandler(async (event) => {
     .strict()
     .safeParse(getQuery(event));
   if (!input.success) fail(400, "Filtri non validi.");
-  return resolveResourceCompany(
+  return resolveResourceOrganization(
     actor.id,
     input.data.kind,
     input.data.id,
-    event.context.company?.id,
+    event.context.organization?.id,
   );
 });

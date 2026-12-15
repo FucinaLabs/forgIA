@@ -13,6 +13,9 @@ export default defineEventHandler(async (event) => {
       revision: z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
     }),
   );
-  await limited(`projects-photo:${event.context.company?.id}:${actor.id}`, 20);
+  await limited(
+    `projects-photo:${event.context.organization?.id}:${actor.id}`,
+    20,
+  );
   return writeProjectPhoto(actor.id, id, input.revision, null);
 });

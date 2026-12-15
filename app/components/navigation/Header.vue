@@ -21,7 +21,7 @@ const projectBlock = useTemplateRef<HTMLDivElement>("projectBlock");
       <li class="min-w-0 max-w-full">
         <span
           class="block ds-type-metadata leading-tight ds-font-normal ds-text-muted"
-          >{{ tx("Azienda") }}</span><CompanySelect />
+          >{{ tx("Organizzazione") }}</span><OrganizationSelect />
       </li>
       <template v-if="client">
         <li aria-hidden="true" class="self-end ds-pb-compact ds-text-muted">

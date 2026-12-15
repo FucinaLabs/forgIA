@@ -4,8 +4,8 @@ import { isAccessError } from "~/utils/errors";
 
 export function useAdminOverview() {
   const { identity, refreshIdentity } = useIdentity();
-  const request = useCompanyFetch();
-  const actorId = useCompanyScope();
+  const request = useOrganizationFetch();
+  const actorId = useOrganizationScope();
   const query = useQuery(
     computed(() => ({
       ...adminOverviewOptions(actorId, request),

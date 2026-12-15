@@ -34,7 +34,11 @@ function resolveRedirectTarget(
     return PUBLIC_PATHS.has(path) ? null : "/accesso";
   if (AUTH_REDIRECT_PATHS.has(path)) return "/";
   if (ADMIN_PATHS.has(path) && !identity.user?.isAdmin) return "/";
-  if (path === "/aziende" && !identity.user?.isInstallationAdmin) return "/";
+  if (
+    ["/aziende", "/organizzazioni"].includes(path) &&
+    !identity.user?.isInstallationAdmin
+  )
+    return "/";
   if (path in SECTION_CAPABILITIES) {
     const required =
       SECTION_CAPABILITIES[path as keyof typeof SECTION_CAPABILITIES];

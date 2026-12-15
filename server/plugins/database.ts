@@ -1,11 +1,14 @@
 import { closeDatabases, getRootDatabase } from "../lib/database";
 import {
-  configureCompanyMigrations,
-  verifyCompanySchemas,
-} from "../domains/companies/schema";
+  configureOrganizationMigrations,
+  verifyOrganizationSchemas,
+} from "../domains/organizations/schema";
 import { migrate } from "../lib/migrations";
 import { cleanupExpiredInterviews } from "../domains/interviews/attachments";
-import { cleanupDiagnostics } from "../domains/audit/diagnostics";
+import {
+  cleanupDiagnostics,
+  encryptLegacyDiagnostics,
+} from "../domains/audit/diagnostics";
 
 export default defineNitroPlugin(async (nitro) => {
   const storage = useStorage("assets:migrations");
@@ -18,9 +21,10 @@ export default defineNitroPlugin(async (nitro) => {
       sql: (await storage.getItem<string>(name)) || "",
     })),
   );
-  configureCompanyMigrations(migrations);
+  configureOrganizationMigrations(migrations);
   await migrate(getRootDatabase(), migrations);
-  await verifyCompanySchemas();
+  await encryptLegacyDiagnostics(getRootDatabase());
+  await verifyOrganizationSchemas();
   const cleanup = setInterval(
     () => {
       void getRootDatabase()

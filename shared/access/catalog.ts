@@ -28,7 +28,7 @@ export const globalCapabilityCatalog = [
   {
     id: "integrations.view",
     label: "Vedere la sezione Integrazioni",
-    description: "Consultare i sistemi collegati nell’azienda.",
+    description: "Consultare i sistemi collegati nell’organizzazione.",
     module: "Integrazioni",
     available: true,
   },
@@ -48,8 +48,9 @@ export const globalCapabilityCatalog = [
   },
   {
     id: "ticketing.systems.manage",
-    label: "Gestire sistemi ticketing aziendali",
-    description: "Configurare i sistemi di ticketing disponibili nell’azienda.",
+    label: "Gestire sistemi ticketing dell’organizzazione",
+    description:
+      "Configurare i sistemi di ticketing disponibili nell’organizzazione.",
     module: "Integrazioni",
     available: true,
   },

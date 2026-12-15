@@ -13,7 +13,7 @@ const authenticated = computed(() => identity.value?.state === "authenticated");
     :data-ds-mode="!authenticated && palette !== 'custom' ? 'dark' : undefined"
     :data-collapsed="collapsed"
   >
-    <AppAuthBackground v-if="!authenticated" />
+    <div v-if="!authenticated" class="ds-auth-background" aria-hidden="true" />
     <a
       href="#main-content"
       class="sr-only focus:not-sr-only focus:absolute focus:ds-layer-overlay focus:ds-bg-canvas focus:ds-p-field"

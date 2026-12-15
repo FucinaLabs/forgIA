@@ -4,10 +4,10 @@ import { adminKeys } from "~/queries/admin";
 import { isAccessError } from "~/utils/errors";
 
 export function useAdminMutations() {
-  const request = useCompanyFetch();
+  const request = useOrganizationFetch();
   const { refreshIdentity } = useIdentity();
   const { $queryClient } = useNuxtApp();
-  const actorId = useCompanyScope();
+  const actorId = useOrganizationScope();
   const invalidate = () =>
     $queryClient.invalidateQueries({ queryKey: adminKeys.all(actorId) });
   async function recheckAccess(error: unknown) {

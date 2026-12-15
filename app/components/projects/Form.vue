@@ -67,7 +67,7 @@ async function submit() {
         class="w-full"
     /></UFormField>
     <UFormField :label="tx('Descrizione')" name="description"
-      ><AppTextarea
+      ><UTextarea
         v-model="state.description"
         :maxlength="4000"
         :rows="4"
@@ -81,7 +81,7 @@ async function submit() {
         :existing-url="logoUrl"
         :disabled="busy"
     /></UFormField>
-    <FormAlert :message="logoError || error" />
+    <AppNotice color="error" :description="logoError || error" />
     <AppFormActions>
       <UButton type="submit" :loading="busy">{{
         initial ? tx("Salva modifiche") : tx("Crea progetto")

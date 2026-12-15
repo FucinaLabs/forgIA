@@ -7,8 +7,8 @@ export function useDiagnostics(
   pageSize: Ref<number>,
   search: Ref<string>,
 ) {
-  const request = useCompanyFetch();
-  const scope = useCompanyScope();
+  const request = useOrganizationFetch();
+  const scope = useOrganizationScope();
   const { identity } = useIdentity();
   const query = useQuery(
     computed(() => ({
@@ -32,14 +32,14 @@ export function useDiagnostics(
       enabled:
         enabled.value &&
         identity.value?.state === "authenticated" &&
-        identity.value.user?.isInstallationAdmin === true,
+        identity.value.user?.isAdmin === true,
       staleTime: 0,
     })),
   );
   return {
     ...query,
     data: computed(() =>
-      !query.error.value && identity.value?.user?.isInstallationAdmin
+      !query.error.value && identity.value?.user?.isAdmin
         ? query.data.value
         : undefined,
     ),

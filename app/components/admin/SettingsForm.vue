@@ -22,13 +22,15 @@ const dirty = computed(
 );
 const saved = ref(false);
 const { identity, refreshIdentity } = useIdentity();
-const request = useCompanyFetch();
+const request = useOrganizationFetch();
 const uploader = ref<{ prepare: () => Promise<File | null | undefined> }>();
 const logo = ref<File | null>();
 const logoError = ref("");
 const logoBusy = ref(false);
 const company = computed(() =>
-  identity.value?.companies?.find((c) => c.id === identity.value?.companyId),
+  identity.value?.organizations?.find(
+    (c) => c.id === identity.value?.organizationId,
+  ),
 );
 const schema = computed(() =>
   props.section === "invitations"
@@ -64,7 +66,7 @@ async function submit() {
     await mutation.mutateAsync(schema.value.parse(state));
     if (image !== undefined && company.value) {
       await request(
-        `/api/companies/${company.value.id}/photo`,
+        `/api/organizations/${company.value.id}/photo`,
         image === null
           ? {
               method: "DELETE",
@@ -97,7 +99,7 @@ async function submit() {
     :title="
       section === 'invitations'
         ? tx('Scadenza degli inviti')
-        : tx('Dati aziendali')
+        : tx('Dati dell’organizzazione')
     "
   >
     <UForm
@@ -140,12 +142,17 @@ async function submit() {
           ref="uploader"
           v-model="logo"
           :existing-url="
-            company?.hasPhoto ? `/api/companies/${company.id}/photo` : undefined
+            company?.hasPhoto
+              ? `/api/organizations/${company.id}/photo`
+              : undefined
           "
           :disabled="isPending || logoBusy"
       /></UFormField>
-      <FormAlert
-        :message="logoError || (error ? formatActionError(error) : undefined)"
+      <AppNotice
+        color="error"
+        :description="
+          logoError || (error ? formatActionError(error) : undefined)
+        "
       />
       <AppNotice
         v-if="saved"

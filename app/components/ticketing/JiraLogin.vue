@@ -2,8 +2,8 @@
 const props = defineProps<{ systemId: string }>();
 const open = defineModel<boolean>("open", { default: false });
 const { tx } = useAppLocale(),
-  request = useCompanyFetch(),
-  scope = useCompanyScope();
+  request = useOrganizationFetch(),
+  scope = useOrganizationScope();
 const { $queryClient } = useNuxtApp();
 const action = useAction(),
   notice = useAppNotification();
@@ -103,7 +103,7 @@ onBeforeUnmount(() => {
         <p v-if="login" role="status" class="ds-type-body ds-text-muted">
           {{ tx("In attesa dell’autorizzazione…") }}
         </p>
-        <FormAlert :message="action.error.value" />
+        <AppNotice color="error" :description="action.error.value" />
         <TicketingJiraGuide />
         <AppFormActions>
           <UButton color="neutral" variant="outline" @click="open = false">{{

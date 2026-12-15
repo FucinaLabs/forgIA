@@ -15,8 +15,8 @@ export function getRootDatabase() {
 }
 
 const companyPools = new Map<string, pg.Pool>();
-export function getCompanyDatabase(id: string, schema: string) {
-  if (!/^company_[a-z0-9_]+$/.test(schema) || !/^[a-f0-9-]{36}$/.test(id))
+export function getOrganizationDatabase(id: string, schema: string) {
+  if (!/^organization_[a-z0-9_]+$/.test(schema) || !/^[a-f0-9-]{36}$/.test(id))
     throw new Error("Invalid company database scope");
   let database = companyPools.get(id);
   if (!database) {
@@ -24,7 +24,7 @@ export function getCompanyDatabase(id: string, schema: string) {
       connectionString: getConfig().databaseUrl,
       max: 5,
       idleTimeoutMillis: 30000,
-      options: `-c search_path=${schema}${schema === "company_default" ? ",public" : ""} -c forgia.company_id=${id}`,
+      options: `-c search_path=${schema}${schema === "organization_default" ? ",public" : ""} -c forgia.organization_id=${id}`,
     });
     companyPools.set(id, database);
   }
@@ -33,9 +33,9 @@ export function getCompanyDatabase(id: string, schema: string) {
 export function getDatabase() {
   const event = getContext<{ event: H3Event }>("nitro-app").tryUse()?.event;
   if (!event) return getRootDatabase();
-  const company = event.context.company;
+  const company = event.context.organization;
   if (!company) return getRootDatabase(); // Auth, bootstrap and installation administration.
-  return getCompanyDatabase(company.id, company.schema_name);
+  return getOrganizationDatabase(company.id, company.schema_name);
 }
 
 export function getLockDatabase() {

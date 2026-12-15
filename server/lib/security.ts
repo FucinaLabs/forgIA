@@ -1,3 +1,4 @@
+import { diagnosticPayload } from "../domains/audit/request-diagnostics";
 import { createHash, timingSafeEqual } from "node:crypto";
 import {
   createError,
@@ -106,6 +107,9 @@ export async function jsonBody(
   }
   if (!input || typeof input !== "object" || Array.isArray(input))
     fail(400, "Inviare un oggetto JSON.");
+  event.context.forgiaDiagnosticPayload = diagnosticPayload(
+    input as Record<string, unknown>,
+  );
   return input as Record<string, unknown>;
 }
 

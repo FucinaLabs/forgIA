@@ -79,6 +79,9 @@ const items = computed(() =>
     >
       {{ tx("Nessun cliente disponibile con il permesso Creare progetti.") }}
     </p>
-    <FormAlert :message="error ? formatActionError(error) : ''" />
+    <AppNotice
+      color="error"
+      :description="error ? formatActionError(error) : ''"
+    />
   </div>
 </template>

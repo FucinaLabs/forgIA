@@ -1,7 +1,7 @@
 import { formatActionError } from "~/utils/errors";
 
 export function useImpersonation() {
-  const request = useCompanyFetch();
+  const request = useOrganizationFetch();
   const { identity, refreshIdentity } = useIdentity();
   const notice = useAppNotification();
   const router = useRouter();

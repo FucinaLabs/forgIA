@@ -20,7 +20,10 @@ export default defineEventHandler(async (event) => {
     .safeParse(getQuery(event));
   if (!input.success)
     fail(400, "Controlla i dati inseriti e i limiti indicati nei campi.");
-  await limited(`projects-photo:${event.context.company?.id}:${actor.id}`, 20);
+  await limited(
+    `projects-photo:${event.context.organization?.id}:${actor.id}`,
+    20,
+  );
   const project = await getProject(actor.id, id);
   assertProjectCapability(project, "project.update");
   assertProjectEditable(project);

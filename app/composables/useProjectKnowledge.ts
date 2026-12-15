@@ -2,8 +2,8 @@ import { useQuery, useQueryClient } from "@tanstack/vue-query";
 import type { ProjectKnowledgeList } from "#shared/schemas/knowledge";
 
 export function useProjectKnowledge(projectId: Ref<string>) {
-  const request = useCompanyFetch();
-  const scope = useCompanyScope();
+  const request = useOrganizationFetch();
+  const scope = useOrganizationScope();
   const queryClient = useQueryClient();
 
   const query = useQuery({

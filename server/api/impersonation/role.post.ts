@@ -13,17 +13,20 @@ export default defineEventHandler(async (event) => {
   if (!actual) fail(401, "Accedi per continuare.");
   if (!actual.ready) fail(403, "Completa la verifica MFA prima di continuare.");
   if (
-    !event.context.company ||
-    !event.context.companyMember ||
+    !event.context.organization ||
+    !event.context.organizationMember ||
     !actual.user.isAdmin
   )
-    fail(403, "Questa operazione richiede un amministratore dell’azienda.");
+    fail(
+      403,
+      "Questa operazione richiede un amministratore dell’organizzazione.",
+    );
   const input = await body(event, schema);
   await startRolePreview({
     sessionId: actual.sessionId,
     actorId: actual.user.id,
-    companyId: event.context.company.id,
-    companySchema: event.context.company.schema_name,
+    companyId: event.context.organization.id,
+    companySchema: event.context.organization.schema_name,
     roleScope: input.scope,
     roleId: input.id,
   });

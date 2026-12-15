@@ -13,7 +13,7 @@ const accountRole = computed(() =>
   identity.value?.user?.isInstallationAdmin
     ? tx("Amministratore di ForgIA")
     : identity.value?.user?.isAdmin
-      ? tx("Amministratore dell’azienda")
+      ? tx("Amministratore dell’organizzazione")
       : tx("Account personale"),
 );
 const compactRole = computed(() =>
@@ -22,7 +22,7 @@ const compactRole = computed(() =>
     : identity.value?.user?.isInstallationAdmin
       ? tx("Admin ForgIA")
       : identity.value?.user?.isAdmin
-        ? tx("Admin azienda")
+        ? tx("Admin organizzazione")
         : tx("Account personale"),
 );
 const items = computed<DropdownMenuItem[][]>(() => [
@@ -160,6 +160,6 @@ async function logout() {
       />
     </UTooltip>
     <AccountAppearanceDialog v-model:open="appearanceOpen" />
-    <FormAlert :message="error" />
+    <AppNotice color="error" :description="error" />
   </div>
 </template>

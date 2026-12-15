@@ -6,7 +6,7 @@ import { getDatabase } from "../../../lib/database";
 
 export default defineEventHandler(async (event) => {
   const session = await currentSession(event);
-  if (!session?.ready || !event.context.companyMember || session.preview)
+  if (!session?.ready || !event.context.organizationMember || session.preview)
     fail(403, "Accedi con il tuo account e completa la verifica MFA.");
   await assertGlobalCapability(
     getDatabase(),

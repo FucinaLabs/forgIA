@@ -89,7 +89,7 @@ onBeforeUnmount(() => {
             type="email"
             autocomplete="username"
             class="w-full"
-            :placeholder="tx('nome@azienda.it')"
+            :placeholder="tx('nome@organizzazione.it')"
             required
         /></UFormField>
         <UFormField :label="tx('Password')" name="password" required
@@ -122,7 +122,7 @@ onBeforeUnmount(() => {
           />
         </UFormField>
       </template>
-      <FormAlert :message="error" />
+      <AppNotice color="error" :description="error" />
       <UButton
         type="submit"
         block

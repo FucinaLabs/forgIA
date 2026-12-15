@@ -7,7 +7,7 @@ export default defineEventHandler(async (event) => {
   const actor = await requireMember(event);
   const input = await body(event, interviewCreateSchema);
   await limited(
-    `interview-create:${event.context.company?.id}:${actor.id}`,
+    `interview-create:${event.context.organization?.id}:${actor.id}`,
     20,
   );
   return createInterview(actor.id, projectId(event), input);

@@ -3,7 +3,7 @@ import type {
   SavedInterview,
   InterviewSummary,
 } from "#shared/schemas/saved-interviews";
-type Request = ReturnType<typeof useCompanyFetch>;
+type Request = ReturnType<typeof useOrganizationFetch>;
 export const interviewKeys = {
   project: (scope: string, projectId: string) =>
     ["interviews", scope, projectId] as const,

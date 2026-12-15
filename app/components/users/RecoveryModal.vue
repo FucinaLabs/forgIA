@@ -8,7 +8,7 @@ const props = defineProps<{
 const emit = defineEmits<{ close: []; updated: [] }>();
 
 const { tx } = useAppLocale();
-const request = useCompanyFetch();
+const request = useOrganizationFetch();
 const { run, busy, error } = useAction();
 
 const mode = ref<AdminRecoveryMode>("reset-mfa");
@@ -144,7 +144,7 @@ onBeforeUnmount(resetState);
                   )
           }}
         </p>
-        <FormAlert :message="error" />
+        <AppNotice color="error" :description="error" />
         <AppNotice
           v-if="resultNotice"
           :color="resultError ? 'warning' : 'success'"

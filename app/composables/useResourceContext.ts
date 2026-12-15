@@ -6,10 +6,10 @@ import { isAccessError } from "~/utils/errors";
 export function useResourceContext() {
   const { identity, refreshIdentity } = useIdentity();
   const { $queryClient } = useNuxtApp();
-  const scope = useCompanyScope();
+  const scope = useOrganizationScope();
   const actorId = computed(() => scope);
   const enabled = computed(() => identity.value?.state === "authenticated");
-  const request = useCompanyFetch();
+  const request = useOrganizationFetch();
   async function invalidate() {
     await Promise.all([
       $queryClient.invalidateQueries({ queryKey: clientKeys.all(scope) }),

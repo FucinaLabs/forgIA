@@ -55,8 +55,8 @@ export default defineEventHandler(async (event) => {
         fail(403, "Accedi con l’account invitato e completa la MFA.");
       personId = existing.id;
       await client.query(
-        "INSERT INTO public.forgia_company_member(company_id,person_id) VALUES($1,$2) ON CONFLICT DO NOTHING",
-        [event.context.company.id, personId],
+        "INSERT INTO public.forgia_organization_member(organization_id,person_id) VALUES($1,$2) ON CONFLICT DO NOTHING",
+        [event.context.organization.id, personId],
       );
     } else {
       if (!person) fail(400, "Compila i dati per creare l’account.");

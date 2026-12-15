@@ -6,8 +6,8 @@ export function useAuditLog(
   filters: Ref<Record<string, string>> = ref({}),
   pageSize: Ref<number> = ref(50),
 ) {
-  const request = useCompanyFetch();
-  const actor = useCompanyScope();
+  const request = useOrganizationFetch();
+  const actor = useOrganizationScope();
   const { identity } = useIdentity();
   const query = useQuery(
     computed(() => ({

@@ -1,13 +1,13 @@
 import { createHash } from "node:crypto";
 import { migrate } from "../../lib/migrations";
-import { getCompanyDatabase } from "../../lib/database";
+import { getOrganizationDatabase } from "../../lib/database";
 import type pg from "pg";
 import { getRootDatabase } from "../../lib/database";
 
-export const defaultCompanyId = "00000000-0000-4000-8000-000000000001";
+export const defaultOrganizationId = "00000000-0000-4000-8000-000000000001";
 let expectedBusinessMigrations = 0;
 let businessMigrations: { name: string; sql: string }[] = [];
-export function configureCompanyMigrations(
+export function configureOrganizationMigrations(
   migrations: { name: string; sql: string }[],
 ) {
   // Every migration must explicitly declare whether it belongs to company business data or the installation.
@@ -44,6 +44,7 @@ export function configureCompanyMigrations(
     "038_user_favorites.sql",
     "039_ai_providers.sql",
     "040_interview_usage.sql",
+    "044_organization_photos.sql",
   ]);
   expectedBusinessMigrations = companyNames.size;
   const installationNames = new Set([
@@ -56,6 +57,9 @@ export function configureCompanyMigrations(
     "031_person_deletion_installation.sql",
     "037_account_recovery.sql",
     "041_diagnostics.sql",
+    "042_diagnostic_encryption.sql",
+    "043_organizations.sql",
+    "045_organization_schemas.sql",
   ]);
   if (
     migrations.some(
@@ -63,7 +67,7 @@ export function configureCompanyMigrations(
     )
   )
     throw new Error(
-      "Declare the scope of each new migration in configureCompanyMigrations",
+      "Declare the scope of each new migration in configureOrganizationMigrations",
     );
   businessMigrations = migrations
     .filter((m) => companyNames.has(m.name))
@@ -76,13 +80,13 @@ export function configureCompanyMigrations(
       ).replaceAll('REFERENCES "user"(id)', 'REFERENCES public."user"(id)'),
     }));
 }
-export async function initializeCompany(
+export async function initializeOrganization(
   client: pg.PoolClient,
   id: string,
   schema: string,
   name: string,
 ) {
-  if (!/^company_[a-z0-9_]+$/.test(schema) || !/^[a-f0-9-]{36}$/.test(id))
+  if (!/^organization_[a-z0-9_]+$/.test(schema) || !/^[a-f0-9-]{36}$/.test(id))
     throw new Error("Invalid company schema");
   if (
     !expectedBusinessMigrations ||
@@ -94,8 +98,8 @@ export async function initializeCompany(
   await client.query(`CREATE VIEW "user" AS
     SELECT u.id,u.name,u.email,u."emailVerified",u.image,u."createdAt",u."updatedAt",u."twoFactorEnabled",
       (u."isAdmin" OR coalesce(m.is_admin,false)) AS "isAdmin", u."isAdmin" AS "isInstallationAdmin"
-    FROM public."user" u LEFT JOIN public.forgia_company_member m
-    ON m.person_id=u.id AND m.company_id='${id}' WHERE u."isAdmin" OR m.person_id IS NOT NULL`);
+    FROM public."user" u LEFT JOIN public.forgia_organization_member m
+    ON m.person_id=u.id AND m.organization_id='${id}' WHERE u."isAdmin" OR m.person_id IS NOT NULL`);
   await client.query(
     "CREATE TABLE forgia_migration(name text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())",
   );
@@ -116,9 +120,9 @@ export async function initializeCompany(
 }
 // Used only for registry display; schema identifiers originate in the validated registry.
 export async function companyName(schema: string) {
-  if (!/^company_[a-z0-9_]+$/.test(schema))
+  if (!/^organization_[a-z0-9_]+$/.test(schema))
     throw new Error("Invalid company schema");
-  const business = schema === "company_default" ? "public" : schema;
+  const business = schema === "organization_default" ? "public" : schema;
   return (
     (
       await getRootDatabase().query(
@@ -128,15 +132,15 @@ export async function companyName(schema: string) {
   );
 }
 
-export async function verifyCompanySchemas() {
+export async function verifyOrganizationSchemas() {
   const companies = (
     await getRootDatabase().query<{ id: string; schema_name: string }>(
-      "SELECT id,schema_name FROM public.forgia_company WHERE schema_name <> 'company_default'",
+      "SELECT id,schema_name FROM public.forgia_organization WHERE schema_name <> 'organization_default'",
     )
   ).rows;
   for (const company of companies)
     await migrate(
-      getCompanyDatabase(company.id, company.schema_name),
+      getOrganizationDatabase(company.id, company.schema_name),
       businessMigrations,
     );
 }

@@ -6,7 +6,7 @@ export default defineEventHandler(async (event) => {
   const actor = await requireMember(event),
     input = await body(event, aiCommandSchema);
   await limited(
-    `ai:${event.context.company?.id}:${actor.id}:${input.action}`,
+    `ai:${event.context.organization?.id}:${actor.id}:${input.action}`,
     input.action === "poll" ? 300 : 30,
   );
   return aiCommand(actor.id, input);

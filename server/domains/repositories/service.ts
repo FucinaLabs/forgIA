@@ -39,7 +39,7 @@ type Stored = {
 const companyScope = async (db: pg.PoolClient) =>
   (
     await db.query(
-      "SELECT coalesce(nullif(current_setting('forgia.company_id',true),''),'00000000-0000-4000-8000-000000000001') AS id",
+      "SELECT coalesce(nullif(current_setting('forgia.organization_id',true),''),'00000000-0000-4000-8000-000000000001') AS id",
     )
   ).rows[0].id as string;
 const aad = (company: string, id: string) => `${company}:${id}`;
@@ -258,12 +258,12 @@ export async function saveRepository(
       const identity = repositoryIdentity(connection.identity);
       if (id)
         await db.query(
-          "UPDATE public.forgia_repository_key SET identity_hash=$1 WHERE id=$2 AND company_id=$3",
+          "UPDATE public.forgia_repository_key SET identity_hash=$1 WHERE id=$2 AND organization_id=$3",
           [identity, id, lock.company],
         );
       else
         await db.query(
-          "INSERT INTO public.forgia_repository_key(id,company_id,identity_hash) VALUES($1,$2,$3)",
+          "INSERT INTO public.forgia_repository_key(id,organization_id,identity_hash) VALUES($1,$2,$3)",
           [repositoryId, lock.company, identity],
         );
       const encryptedToken =

@@ -18,9 +18,9 @@ const { tx } = useAppLocale();
 const { identity } = useIdentity();
 const { project } = useNavigationContext();
 const { projectLink } = useProjectNavigation();
-const { change: switchCompany } = useCompanySwitch();
-const request = useCompanyFetch();
-const scope = useCompanyScope();
+const { change: switchOrganization } = useOrganizationSwitch();
+const request = useOrganizationFetch();
+const scope = useOrganizationScope();
 const router = useRouter();
 
 const open = ref(false);
@@ -235,18 +235,18 @@ const items = computed<PaletteItem[]>(() => {
     }),
   );
 
-  const companyItems: PaletteItem[] = (identity.value?.companies ?? [])
+  const companyItems: PaletteItem[] = (identity.value?.organizations ?? [])
     .filter((company) => matches(company.name))
     .map((company) => ({
       id: `company:${company.id}`,
-      group: tx("Aziende"),
+      group: tx("Organizzazioni"),
       label: company.name,
       hint:
-        company.id === identity.value?.companyId
-          ? tx("Azienda attuale")
+        company.id === identity.value?.organizationId
+          ? tx("Organizzazione attuale")
           : undefined,
       icon: "i-lucide-briefcase",
-      onSelect: () => switchCompany(company.id),
+      onSelect: () => switchOrganization(company.id),
     }));
 
   const sectionItems = sections.value.filter(

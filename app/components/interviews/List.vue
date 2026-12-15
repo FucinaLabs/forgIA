@@ -23,8 +23,8 @@ const props = defineProps<{
 }>();
 const { tx, localizedSchema, formatDate } = useAppLocale();
 const { designUi } = useDesignSystem();
-const request = useCompanyFetch(),
-  scope = useCompanyScope(),
+const request = useOrganizationFetch(),
+  scope = useOrganizationScope(),
   route = useRoute(),
   router = useRouter();
 const { $queryClient } = useNuxtApp();
@@ -599,7 +599,10 @@ async function create() {
               v-model="modelChoice"
               :items="modelChoices"
               class="w-full" /></UFormField
-          ><FormAlert :message="action.error.value" /><AppFormActions
+          ><AppNotice
+            color="error"
+            :description="action.error.value"
+          /><AppFormActions
             ><UButton
               :loading="action.busy.value"
               :disabled="
@@ -736,7 +739,7 @@ async function create() {
         ></template
       >
       <template #actions-cell="{ row }"
-        ><AppTableActions
+        ><AppIconAction
           :items="[
             ...(row.original.state === 'ready'
               ? [
@@ -801,7 +804,7 @@ async function create() {
             name="topic"
             :label="tx('Esigenza da chiarire')"
             required
-            ><AppTextarea
+            ><UTextarea
               v-model="form.topic"
               autofocus
               :placeholder="
@@ -997,7 +1000,10 @@ async function create() {
               )
             }}
           </p>
-          <FormAlert :message="createAttachmentError || action.error.value" />
+          <AppNotice
+            color="error"
+            :description="createAttachmentError || action.error.value"
+          />
           <AppFormActions>
             <UButton
               type="button"

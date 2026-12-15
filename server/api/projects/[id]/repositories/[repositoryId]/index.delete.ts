@@ -7,7 +7,7 @@ import { repositoryDeleteSchema } from "../../../../../../shared/schemas/reposit
 export default defineEventHandler(async (event) => {
   const actor = await requireMember(event);
   const input = await body(event, repositoryDeleteSchema);
-  await limited(`git:${event.context.company?.id}:${actor.id}`, 30);
+  await limited(`git:${event.context.organization?.id}:${actor.id}`, 30);
   return disconnectRepository(
     actor.id,
     projectId(event),

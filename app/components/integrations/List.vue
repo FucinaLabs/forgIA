@@ -27,8 +27,8 @@ const manages = computed(
     identity.value?.user?.isAdmin,
 );
 const systems = useTicketingSystems();
-const request = useCompanyFetch();
-const scope = useCompanyScope();
+const request = useOrganizationFetch();
+const scope = useOrganizationScope();
 const { $queryClient } = useNuxtApp();
 const ai = useQuery(aiOptions(request, scope));
 const aiDialogs = ref<{
@@ -229,25 +229,27 @@ async function remove() {
 }
 </script>
 <template>
-  <AppStack gap="section">
-    <AppPageActions
-      ><IntegrationsServiceMenu
-        :ticketing="!!manages"
-        include-ai
-        :disabled="busy || aiDialogs?.busy"
-        @ai="(provider) => aiDialogs?.start(provider)"
-        @ai-key="(provider) => aiDialogs?.openKey(provider)"
-        @ai-open-ai="aiDialogs?.openOpenAi()"
-        @select="
-          (provider) => {
-            state.provider = provider;
-            state.url = provider === 'github' ? 'https://github.com' : '';
-            open = true;
-          }
-        "
-    /></AppPageActions>
+  <div class="flex min-w-0 flex-col ds-gap-section">
+    <ClientOnly
+      ><Teleport to="#section-actions"
+        ><AppFormActions
+          ><IntegrationsServiceMenu
+            :ticketing="!!manages"
+            include-ai
+            :disabled="busy || aiDialogs?.busy"
+            @ai="(provider) => aiDialogs?.start(provider)"
+            @ai-key="(provider) => aiDialogs?.openKey(provider)"
+            @ai-open-ai="aiDialogs?.openOpenAi()"
+            @select="
+              (provider) => {
+                state.provider = provider;
+                state.url = provider === 'github' ? 'https://github.com' : '';
+                open = true;
+              }
+            " /></AppFormActions></Teleport
+    ></ClientOnly>
     <AppSection class="ds-stack-section">
-      <FormAlert :message="action.error.value" /><AppNotice
+      <AppNotice color="error" :description="action.error.value" /><AppNotice
         v-if="systems.error.value"
         :title="formatActionError(systems.error.value)"
         color="error"
@@ -291,7 +293,7 @@ async function remove() {
         />
         <AppSearch
           v-model="search"
-          class="sm:ml-0"
+          align="none"
           :aria-label="tx('Cerca integrazioni')"
           :placeholder="tx('Cerca nella tabella')"
           @search="searchQuery = $event"
@@ -304,7 +306,7 @@ async function remove() {
           :aria-label="
             view === 'table' ? tx('Mostra a schede') : tx('Mostra tabella')
           "
-          class="ml-auto sm:ml-0"
+          class="ml-auto sm:ds-ml-none"
           @click="view = view === 'table' ? 'cards' : 'table'"
         />
       </AppToolbar>
@@ -447,7 +449,7 @@ async function remove() {
           </AppStatusBadge>
         </template>
         <template #actions-cell="{ row }"
-          ><AppTableActions
+          ><AppIconAction
             :items="rowActions(row.original)"
             :disabled="busy || aiDialogs?.busy"
         /></template>
@@ -489,7 +491,7 @@ async function remove() {
                 {{ row.service }}
               </div>
             </div>
-            <AppTableActions
+            <AppIconAction
               :items="rowActions(row)"
               :disabled="busy || aiDialogs?.busy"
               class="ml-auto shrink-0"
@@ -600,8 +602,9 @@ async function remove() {
               v-model="state.url"
               type="url"
               class="w-full" /></UFormField
-          ><TicketingJiraGuide v-if="state.provider === 'jira'" /><FormAlert
-            :message="action.error.value"
+          ><TicketingJiraGuide v-if="state.provider === 'jira'" /><AppNotice
+            color="error"
+            :description="action.error.value"
           /><AppFormActions
             ><UButton icon="i-lucide-pencil" type="submit" :loading="busy">{{
               tx("Collega")
@@ -636,8 +639,8 @@ async function remove() {
         removing === 'credential'
           ? tx(
               target?.provider === 'jira'
-                ? 'Il tuo collegamento Jira sarà rimosso per tutti i progetti di questo sistema nell’azienda.'
-                : 'La tua chiave sarà rimossa per tutti i progetti collegati a questo sistema nell’azienda.',
+                ? 'Il tuo collegamento Jira sarà rimosso per tutti i progetti di questo sistema nell’organizzazione.'
+                : 'La tua chiave sarà rimossa per tutti i progetti collegati a questo sistema nell’organizzazione.',
             )
           : tx(
               'Il sistema e le chiavi personali saranno rimossi da ForgIA. Le risorse esterne resteranno invariate.',
@@ -653,5 +656,5 @@ async function remove() {
       @update:open="!$event && (removing = null)"
       @confirm="remove"
     />
-  </AppStack>
+  </div>
 </template>

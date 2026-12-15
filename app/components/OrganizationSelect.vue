@@ -2,19 +2,19 @@
 const { designUi } = useDesignSystem();
 const { tx } = useAppLocale();
 const { identity } = useIdentity();
-const { change: switchCompany, busy } = useCompanySwitch();
+const { change: switchOrganization, busy } = useOrganizationSwitch();
 const open = ref(false);
 const creating = ref(false);
 const block = useTemplateRef<HTMLDivElement>("block");
 const switcher = useTemplateRef<{ focus: () => void }>("switcher");
 const company = computed(() =>
-  identity.value?.companies?.find(
-    (item) => item.id === identity.value?.companyId,
+  identity.value?.organizations?.find(
+    (item) => item.id === identity.value?.organizationId,
   ),
 );
 async function change(id: string) {
   open.value = false;
-  await switchCompany(id);
+  await switchOrganization(id);
 }
 </script>
 <template>
@@ -24,7 +24,7 @@ async function change(id: string) {
   >
     <AppResourceLogo
       v-if="company?.hasPhoto"
-      kind="companies"
+      kind="organizations"
       :id="company.id"
       :name="company.name"
       :has-photo="true"
@@ -42,7 +42,7 @@ async function change(id: string) {
       ref="switcher"
       v-model:open="open"
       :reference="block || undefined"
-      :label="tx('Cambia azienda')"
+      :label="tx('Cambia organizzazione')"
       :disabled="busy"
     >
       <div
@@ -58,14 +58,14 @@ async function change(id: string) {
             open = false;
             creating = true;
           "
-          >{{ tx("Crea azienda") }}</UButton
+          >{{ tx("Crea organizzazione") }}</UButton
         >
         <UButton
-          v-for="item in identity?.companies"
+          v-for="item in identity?.organizations"
           :key="item.id"
           :label="item.name"
           :trailing-icon="
-            item.id === identity?.companyId ? 'i-lucide-check' : undefined
+            item.id === identity?.organizationId ? 'i-lucide-check' : undefined
           "
           :disabled="busy"
           color="neutral"
@@ -76,7 +76,7 @@ async function change(id: string) {
         />
       </div>
     </AppContextSwitcher>
-    <CompaniesCreateDialog
+    <OrganizationsCreateDialog
       v-if="creating"
       v-model:open="creating"
       :return-focus="() => switcher?.focus()"

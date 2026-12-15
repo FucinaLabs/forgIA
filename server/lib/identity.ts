@@ -21,14 +21,14 @@ export async function rawSession(event: H3Event) {
     [session.session.id],
   );
   const user = result.rows[0];
-  if (user && event.context.company) {
+  if (user && event.context.organization) {
     const membership = (
       await getRootDatabase().query(
-        "SELECT is_admin FROM public.forgia_company_member WHERE company_id=$1 AND person_id=$2",
-        [event.context.company.id, user.id],
+        "SELECT is_admin FROM public.forgia_organization_member WHERE organization_id=$1 AND person_id=$2",
+        [event.context.organization.id, user.id],
       )
     ).rows[0];
-    event.context.companyMember =
+    event.context.organizationMember =
       user.isInstallationAdmin || Boolean(membership);
     user.isAdmin = user.isInstallationAdmin || membership?.is_admin === true;
   }
@@ -58,15 +58,15 @@ export async function currentSession(event: H3Event): Promise<
   if (!preview) return actual;
   if (preview.actorId !== actual.user.id || !actual.user.isAdmin)
     fail(403, "Sessione di impersonazione non valida. Torna al tuo account.");
-  if (event.context.company?.id !== preview.companyId)
-    fail(403, "Torna al tuo account prima di cambiare azienda.");
+  if (event.context.organization?.id !== preview.companyId)
+    fail(403, "Torna al tuo account prima di cambiare organizzazione.");
   const person = (
     await getRootDatabase().query<Person & { mfaVerified: boolean }>(
       `
     SELECT u.id,u.name,u.email,(u."isAdmin" OR m.is_admin) AS "isAdmin",
       u."isAdmin" AS "isInstallationAdmin",u."twoFactorEnabled",true AS "mfaVerified"
-    FROM public."user" u LEFT JOIN public.forgia_company_member m
-      ON m.person_id=u.id AND m.company_id=$2
+    FROM public."user" u LEFT JOIN public.forgia_organization_member m
+      ON m.person_id=u.id AND m.organization_id=$2
     WHERE u.id=$1 AND (u."isAdmin" OR m.person_id IS NOT NULL)`,
       [preview.targetId, preview.companyId],
     )
@@ -74,9 +74,9 @@ export async function currentSession(event: H3Event): Promise<
   if (!person || !person.twoFactorEnabled)
     fail(
       403,
-      "L'utente non ha più accesso a questa azienda. Torna al tuo account.",
+      "L'utente non ha più accesso a questa organizzazione. Torna al tuo account.",
     );
-  event.context.companyMember = true;
+  event.context.organizationMember = true;
   return {
     ...actual,
     user: person,
@@ -94,8 +94,10 @@ export async function requireMember(event: H3Event) {
   if (!session) fail(401, "Accedi per continuare.");
   if (!session.ready)
     fail(403, "Completa la verifica MFA prima di continuare.");
-  if (event.context.company && !event.context.companyMember)
-    fail(403, "Non hai accesso a questa azienda.");
+  if (event.context.organization && !event.context.organizationMember)
+    fail(403, "Non hai accesso a questa organizzazione.");
+  if (event.context.organization)
+    event.context.diagnosticOrganizationId = event.context.organization.id;
   return session.user;
 }
 

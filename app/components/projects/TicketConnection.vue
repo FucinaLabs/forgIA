@@ -33,8 +33,8 @@ const interviewCount = ref<number | null>(null);
 const interviews = ref<{ open: (ticket?: Ticket) => void } | null>(null);
 const { tx, formatDate } = useAppLocale();
 const { designUi } = useDesignSystem();
-const request = useCompanyFetch();
-const scope = useCompanyScope();
+const request = useOrganizationFetch();
+const scope = useOrganizationScope();
 const ALL_STATUSES = "__all__";
 const statusId = ref(ALL_STATUSES);
 const { value: filteredStatusId } = useDebouncedValue(statusId);
@@ -266,7 +266,7 @@ watch(
       <p v-if="!connection.hasCredential" class="ds-type-body ds-text-muted">
         {{
           tx(
-            "Collega la tua chiave personale in Integrazioni dell’azienda per consultare i ticket.",
+            "Collega la tua chiave personale in Integrazioni dell’organizzazione per consultare i ticket.",
           )
         }}
       </p>

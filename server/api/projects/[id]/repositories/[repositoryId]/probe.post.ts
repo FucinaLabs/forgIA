@@ -7,7 +7,7 @@ import { repositoryInputSchema } from "../../../../../../shared/schemas/reposito
 export default defineEventHandler(async (event) => {
   const actor = await requireMember(event);
   const input = await body(event, repositoryInputSchema);
-  await limited(`git:${event.context.company?.id}:${actor.id}`, 30);
+  await limited(`git:${event.context.organization?.id}:${actor.id}`, 30);
   return probeRepository(
     actor.id,
     projectId(event),

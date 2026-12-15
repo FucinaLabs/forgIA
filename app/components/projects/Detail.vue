@@ -74,8 +74,8 @@ const command = useProjectCommand(toRef(props, "id"));
 const editing = ref(false);
 const logoBusy = ref(false);
 const logoError = ref("");
-const request = useCompanyFetch();
-const scope = useCompanyScope();
+const request = useOrganizationFetch();
+const scope = useOrganizationScope();
 const { $queryClient } = useNuxtApp();
 const editRevision = ref(0);
 const transferring = ref(false);
@@ -284,29 +284,31 @@ useHead({
     </p>
     <template v-if="data">
       <AppPageHeading :title="title" />
-      <AppPageActions>
-        <IntegrationsServiceMenu
-          v-if="
-            section === 'tickets' &&
-            data.state === 'active' &&
-            identity?.capabilities.includes('integrations.view') &&
-            data.capabilities.includes('project.ticketing.manage')
-          "
-          label="Associa progetto al ticketing"
-          secondary
-          @select="(provider) => ticketList?.openAssociation(provider)"
-        />
-        <AppSplitButton
-          v-else-if="quickAction && section !== 'tickets'"
-          ref="actionButton"
-          :label="quickAction.label"
-          :icon="quickAction.icon"
-          :items="quickAction === actions[0] ? actions.slice(1) : actions"
-          :menu-label="tx('Azioni del progetto')"
-          @click="quickAction.onSelect()"
-        />
-      </AppPageActions>
-      <AppStack gap="section">
+      <ClientOnly
+        ><Teleport to="#section-actions"
+          ><AppFormActions>
+            <IntegrationsServiceMenu
+              v-if="
+                section === 'tickets' &&
+                data.state === 'active' &&
+                identity?.capabilities.includes('integrations.view') &&
+                data.capabilities.includes('project.ticketing.manage')
+              "
+              label="Associa progetto al ticketing"
+              secondary
+              @select="(provider) => ticketList?.openAssociation(provider)"
+            />
+            <AppSplitButton
+              v-else-if="quickAction && section !== 'tickets'"
+              ref="actionButton"
+              :label="quickAction.label"
+              :icon="quickAction.icon"
+              :items="quickAction === actions[0] ? actions.slice(1) : actions"
+              :menu-label="tx('Azioni del progetto')"
+              @click="quickAction.onSelect()"
+            /> </AppFormActions></Teleport
+      ></ClientOnly>
+      <div class="flex min-w-0 flex-col ds-gap-section">
         <AppSection v-show="section === 'overview'" class="min-w-0">
           <AppStatusBadge
             v-if="data.state !== 'active'"
@@ -370,7 +372,7 @@ useHead({
           v-show="section === 'participants'"
           :project="data"
         />
-      </AppStack>
+      </div>
       <AppModal
         v-model:open="editing"
         :content="{ onCloseAutoFocus: restoreActionFocus }"
@@ -409,8 +411,9 @@ useHead({
             </p>
             <UFormField :label="tx('Cliente di destinazione')" required
               ><ProjectsClientPicker v-model="destination" /></UFormField
-            ><FormAlert
-              :message="
+            ><AppNotice
+              color="error"
+              :description="
                 command.error.value
                   ? formatActionError(command.error.value)
                   : ''

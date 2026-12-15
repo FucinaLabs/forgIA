@@ -66,7 +66,7 @@ export async function adminRecoverPerson(input: {
       await db.query<{ global: boolean; member: boolean }>(
         `SELECT u."isAdmin" AS global, coalesce(m.is_admin, false) AS member
          FROM public."user" u
-         LEFT JOIN public.forgia_company_member m ON m.person_id = u.id AND m.company_id = $2
+         LEFT JOIN public.forgia_organization_member m ON m.person_id = u.id AND m.organization_id = $2
          WHERE u.id = $1`,
         [input.actorId, input.companyId],
       )
@@ -82,7 +82,7 @@ export async function adminRecoverPerson(input: {
       }>(
         `SELECT u.email, u."isAdmin" AS global, m.person_id IS NOT NULL AS member
          FROM public."user" u
-         LEFT JOIN public.forgia_company_member m ON m.person_id = u.id AND m.company_id = $2
+         LEFT JOIN public.forgia_organization_member m ON m.person_id = u.id AND m.organization_id = $2
          WHERE u.id = $1 AND u.id NOT LIKE 'preview:%'
          FOR UPDATE OF u`,
         [input.personId, input.companyId],

@@ -15,8 +15,8 @@ export default defineEventHandler(async (event) => {
   if (session?.preview)
     fail(403, "Torna al tuo account per modificare la sicurezza.");
   const id = z.uuid().safeParse(getRouterParam(event, "id"));
-  if (!id.success || !event.context.company?.id)
-    fail(400, "Persona o azienda non valida.");
+  if (!id.success || !event.context.organization?.id)
+    fail(400, "Persona o organizzazione non valida.");
   const input = await body(
     event,
     z
@@ -29,7 +29,7 @@ export default defineEventHandler(async (event) => {
   await limited(`admin-recovery:${actor.id}`, 20, 60);
   return adminRecoverPerson({
     actorId: actor.id,
-    companyId: event.context.company.id,
+    companyId: event.context.organization.id,
     personId: id.data,
     mode: input.mode,
     delivery: input.delivery,

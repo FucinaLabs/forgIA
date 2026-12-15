@@ -9,8 +9,8 @@ const props = defineProps<{
 const open = defineModel<boolean>("open", { default: false });
 const emit = defineEmits<{ saved: [] }>();
 const { tx, localizedSchema } = useAppLocale();
-const request = useCompanyFetch();
-const scope = useCompanyScope();
+const request = useOrganizationFetch();
+const scope = useOrganizationScope();
 const { $queryClient } = useNuxtApp();
 const action = useAction();
 const busy = action.busy;
@@ -58,7 +58,7 @@ async function save() {
         ><p class="ds-type-body ds-text-muted">
           {{
             tx(
-              "La chiave è personale, salvata cifrata e riutilizzata in tutti i progetti collegati a questo sistema nell’azienda.",
+              "La chiave è personale, salvata cifrata e riutilizzata in tutti i progetti collegati a questo sistema nell’organizzazione.",
             )
           }}
         </p>
@@ -78,7 +78,10 @@ async function save() {
             type="password"
             autocomplete="off"
             class="w-full" /></UFormField
-        ><FormAlert :message="action.error.value" /><AppFormActions
+        ><AppNotice
+          color="error"
+          :description="action.error.value"
+        /><AppFormActions
           ><UButton type="submit" :loading="busy">{{
             tx("Verifica e salva")
           }}</UButton></AppFormActions

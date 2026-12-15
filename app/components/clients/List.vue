@@ -18,9 +18,9 @@ const selectedClient = ref<{ id: string; name: string } | null>(null);
 const createdId = ref("");
 const savingLogo = ref(false);
 const logoError = ref("");
-const request = useCompanyFetch();
+const request = useOrganizationFetch();
 const { $queryClient } = useNuxtApp();
-const scope = useCompanyScope();
+const scope = useOrganizationScope();
 function cancelCreate() {
   creating.value = false;
   if (createdId.value) void router.push(`/clienti/${createdId.value}`);
@@ -68,19 +68,23 @@ async function save(input: ClientFields, logo?: File | null) {
 
 <template>
   <div :aria-busy="isFetching" class="min-w-0 ds-stack-section">
-    <AppPageActions>
-      <UButton
-        v-if="data?.canCreate"
-        icon="i-lucide-plus"
-        @click="
-          createdId = '';
-          logoError = '';
-          create.reset();
-          creating = true;
-        "
-      >
-        {{ tx("Nuovo cliente") }}
-      </UButton></AppPageActions
+    <ClientOnly
+      ><Teleport to="#section-actions"
+        ><AppFormActions>
+          <UButton
+            v-if="data?.canCreate"
+            icon="i-lucide-plus"
+            @click="
+              createdId = '';
+              logoError = '';
+              create.reset();
+              creating = true;
+            "
+          >
+            {{ tx("Nuovo cliente") }}
+          </UButton></AppFormActions
+        ></Teleport
+      ></ClientOnly
     >
     <AppSection class="ds-stack-section">
       <AppToolbar role="search">
@@ -120,7 +124,6 @@ async function save(input: ClientFields, logo?: File | null) {
           :aria-label="
             view === 'table' ? tx('Mostra a schede') : tx('Mostra tabella')
           "
-          class="sm:ml-0"
           @click="view = view === 'table' ? 'cards' : 'table'"
         />
       </AppToolbar>

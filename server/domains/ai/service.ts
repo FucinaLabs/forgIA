@@ -81,7 +81,7 @@ export async function aiCommand(
         );
       }, database);
     } catch (error) {
-      await aiRuntime({ action: "cancel", id: login.id }).catch(() => {});
+      await aiRuntime({ action: "cancel", id: login.id }, true).catch(() => {});
       throw error;
     }
     return login;
@@ -205,7 +205,7 @@ export async function aiCommand(
       "DELETE FROM forgia_ai_login WHERE id=$1 AND owner_id=$2",
       [input.id, actor],
     );
-    await aiRuntime(input).catch(() => {});
+    await aiRuntime(input, true).catch(() => {});
     return { ok: true };
   }
   const raw = await aiRuntime(input);
@@ -266,7 +266,7 @@ export async function aiCommand(
       );
       await audit(db, actor, "ai.connected", pending.provider);
     }, database);
-    await aiRuntime({ action: "cancel", id: input.id }).catch(() => {});
+    await aiRuntime({ action: "cancel", id: input.id }, true).catch(() => {});
   }
   if (internal.state !== "complete")
     await transaction(async (db) => {

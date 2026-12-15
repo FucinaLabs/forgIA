@@ -9,6 +9,6 @@ export function personRoleLabel(
 ) {
   const tx = tryUseNuxtApp()?.$tx ?? ((value: string) => value);
   if (person.isInstallationAdmin) return tx("Amministratore di ForgIA");
-  if (person.isAdmin) return tx("Amministratore dell’azienda");
+  if (person.isAdmin) return tx("Amministratore dell’organizzazione");
   return roles.map(roleLabel).join(", ") || tx("Utente");
 }

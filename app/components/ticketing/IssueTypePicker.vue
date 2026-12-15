@@ -8,8 +8,8 @@ const props = defineProps<{
 }>();
 const selected = defineModel<string>({ required: true });
 const { tx } = useAppLocale(),
-  request = useCompanyFetch(),
-  scope = useCompanyScope();
+  request = useOrganizationFetch(),
+  scope = useOrganizationScope();
 watch(
   () => [props.systemId, props.externalProject],
   () => {
@@ -50,8 +50,11 @@ const query = useQuery(
       :aria-label="tx('Tipo di issue Jira')"
       class="w-full"
     />
-    <FormAlert
-      :message="query.error.value ? formatActionError(query.error.value) : ''"
+    <AppNotice
+      color="error"
+      :description="
+        query.error.value ? formatActionError(query.error.value) : ''
+      "
     />
   </div>
 </template>

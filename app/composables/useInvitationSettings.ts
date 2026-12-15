@@ -4,8 +4,8 @@ import { isAccessError } from "~/utils/errors";
 
 export function useInvitationSettings() {
   const { identity, refreshIdentity } = useIdentity();
-  const request = useCompanyFetch();
-  const actorId = useCompanyScope();
+  const request = useOrganizationFetch();
+  const actorId = useOrganizationScope();
   const router = useRouter();
   const allowed = computed(
     () =>

@@ -15,10 +15,15 @@ defineProps<{
         : variant === 'divided'
           ? 'ds-section-divided'
           : '',
-      title || description ? 'ds-stack-field' : '',
+      title || description
+        ? 'ds-stack-field ds-section-has-heading'
+        : '',
     ]"
   >
-    <div v-if="title || description" class="ds-stack-related">
+    <div
+      v-if="title || description"
+      class="ds-section-heading ds-stack-related"
+    >
       <h2 v-if="title" class="ds-type-section ds-font-semibold">{{ title }}</h2>
       <p v-if="description" class="ds-type-body ds-text-muted">
         {{ description }}

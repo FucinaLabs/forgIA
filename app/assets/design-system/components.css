@@ -385,7 +385,21 @@ summary:focus-visible {
 }
 .ds-section-surface {
   border-radius: var(--ds-radius-container);
+  border: var(--ds-border-width) solid var(--forgia-border);
   background: var(--forgia-panel);
+  box-shadow: none;
+  padding: var(--ds-card);
+}
+.ds-section-surface.ds-section-has-heading {
+  overflow: hidden;
+  padding: 0;
+}
+.ds-section-surface.ds-section-has-heading > .ds-section-heading {
+  margin-block-end: 0;
+  border-block-end: var(--ds-border-width) solid var(--forgia-border);
+  padding: var(--ds-card);
+}
+.ds-section-surface.ds-section-has-heading > :not(.ds-section-heading) {
   padding: var(--ds-card);
 }
 .ds-section-divided {
@@ -738,4 +752,38 @@ a[aria-label^="ForgIA — Vai alla panoramica"] > span:last-child {
   .ds-shortcut-badge {
     display: none;
   }
+}
+
+.ds-exclusions-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: calc(var(--ds-space-unit) * 6);
+  align-items: start;
+}
+@media (width >= 64rem) {
+  .ds-exclusions-layout {
+    grid-template-columns: minmax(0, 1fr) minmax(24rem, 30rem);
+  }
+}
+.ds-exclusions-main {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--ds-space-unit) * 6);
+  min-width: 0;
+}
+.ds-exclusions-check-success {
+  --tw-ring-color: var(--forgia-success);
+}
+.ds-exclusions-check-success [data-slot="base"],
+.ds-exclusions-check-success [data-slot="base"]:focus {
+  outline: var(--ds-focus-width) solid var(--forgia-success);
+  outline-offset: var(--ds-focus-offset);
+}
+.ds-exclusions-check-warning {
+  --tw-ring-color: var(--forgia-warning);
+}
+.ds-exclusions-check-warning [data-slot="base"],
+.ds-exclusions-check-warning [data-slot="base"]:focus {
+  outline: var(--ds-focus-width) solid var(--forgia-warning);
+  outline-offset: var(--ds-focus-offset);
 }

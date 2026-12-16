@@ -42,22 +42,43 @@ function pathMatches(pattern: string[], parts: string[]): boolean {
   }
   return current[parts.length] === 1;
 }
-export function createAiExclusionMatcher(rules: readonly string[]) {
-  const compiled = rules.map((rule) => ({
-    directory: rule.endsWith("/"),
-    rooted: rule.startsWith("/") || rule.replace(/\/$/, "").includes("/"),
-    parts: rule.replace(/^\/|\/$/g, "").split("/"),
+function compileRules(rules: readonly string[]) {
+  return rules.map((raw) => ({
+    raw,
+    directory: raw.endsWith("/"),
+    rooted: raw.startsWith("/") || raw.replace(/\/$/, "").includes("/"),
+    parts: raw.replace(/^\/|\/$/g, "").split("/"),
   }));
+}
+function ruleMatches(
+  rule: ReturnType<typeof compileRules>[number],
+  parts: string[],
+  directory: boolean,
+): boolean {
+  return parts.some((part, index) => {
+    if (rule.directory && index === parts.length - 1 && !directory)
+      return false;
+    return rule.rooted
+      ? pathMatches(rule.parts, parts.slice(0, index + 1))
+      : segmentMatches(rule.parts[0]!, part);
+  });
+}
+export function createAiExclusionMatcher(rules: readonly string[]) {
+  const compiled = compileRules(rules);
   return (path: string, directory = false): boolean => {
     const parts = path.split("/").filter(Boolean);
-    return compiled.some((rule) =>
-      parts.some((part, index) => {
-        if (rule.directory && index === parts.length - 1 && !directory)
-          return false;
-        return rule.rooted
-          ? pathMatches(rule.parts, parts.slice(0, index + 1))
-          : segmentMatches(rule.parts[0]!, part);
-      }),
-    );
+    return compiled.some((rule) => ruleMatches(rule, parts, directory));
   };
+}
+export function findMatchingAiExclusion(
+  rules: readonly string[],
+  path: string,
+  directory = false,
+): string | null {
+  const parts = path.split("/").filter(Boolean);
+  if (!parts.length) return null;
+  for (const rule of compileRules(rules)) {
+    if (ruleMatches(rule, parts, directory)) return rule.raw;
+  }
+  return null;
 }

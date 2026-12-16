@@ -25,6 +25,9 @@ export async function verifyCompaniesBrowser(
   await createDialog
     .getByLabel("Nome", { exact: true })
     .fill("Azienda browser B");
+  await createDialog
+    .getByLabel("Descrizione", { exact: true })
+    .fill("Descrizione dell'azienda browser");
   await createDialog.getByLabel("Logo", { exact: true }).setInputFiles({
     name: "company.png",
     mimeType: "image/png",
@@ -77,6 +80,13 @@ export async function verifyCompaniesBrowser(
     .getByRole("link", { name: "Azienda browser B", exact: true })
     .waitFor();
   await page.locator('header img[src^="blob:"]').waitFor();
+  await page
+    .getByLabel("Descrizione", { exact: true })
+    .fill("Descrizione aggiornata dal browser");
+  await page
+    .getByRole("button", { name: "Salva modifiche", exact: true })
+    .click();
+  await page.getByText("Impostazioni salvate.", { exact: true }).waitFor();
   const companyIdentity = await (
     await page.context().request.get(base + "/api/identity")
   ).json();

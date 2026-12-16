@@ -5,10 +5,10 @@ export function useCreateOrganization() {
   const { refreshIdentity } = useIdentity();
   const { $queryClient } = useNuxtApp();
   return useMutation({
-    mutationFn: (name: string) =>
+    mutationFn: (input: { name: string; description: string }) =>
       request<{ id: string }>("/api/organizations", {
         method: "POST",
-        body: { name },
+        body: input,
         retry: 0,
       }),
     onSuccess: async () => {

@@ -13,7 +13,7 @@ export default defineEventHandler(async (event) => {
       CASE WHEN accepted_at IS NOT NULL THEN 'accepted' WHEN revoked_at IS NOT NULL THEN 'revoked'
       WHEN expires_at <= now() THEN 'expired' ELSE 'pending' END AS status FROM forgia_invitation ORDER BY created_at DESC LIMIT 100`),
     db.query(
-      'SELECT name, invitation_ttl_hours AS "invitationTtlHours" FROM forgia_instance WHERE id = 1',
+      'SELECT name, description, invitation_ttl_hours AS "invitationTtlHours" FROM forgia_instance WHERE id = 1',
     ),
     db.query(`SELECT a.id::text, a.action, u.email AS actor,
       COALESCE(t.email, i.email, a.target_id) AS target, a.created_at AS "createdAt"

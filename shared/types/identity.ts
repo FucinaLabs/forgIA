@@ -41,6 +41,7 @@ export interface AdminOverview {
   invitations: Invitation[];
   settings: {
     name: string;
+    description: string;
     invitationTtlHours: number;
     smtpConfigured: boolean;
   };
@@ -55,5 +56,6 @@ export interface AdminOverview {
 
 export interface InstanceSettingsInput {
   name: string;
+  description: string;
   invitationTtlHours: number;
 }

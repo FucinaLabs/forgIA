@@ -12,12 +12,14 @@ const props = defineProps<{
 }>();
 const state = reactive<InstanceSettingsInput>({
   name: props.settings.name,
+  description: props.settings.description,
   invitationTtlHours: props.settings.invitationTtlHours,
 });
 const baseline = ref({ ...state });
 const dirty = computed(
   () =>
     state.name !== baseline.value.name ||
+    state.description !== baseline.value.description ||
     state.invitationTtlHours !== baseline.value.invitationTtlHours,
 );
 const saved = ref(false);
@@ -35,12 +37,13 @@ const company = computed(() =>
 const schema = computed(() =>
   props.section === "invitations"
     ? settingsSchema.pick({ invitationTtlHours: true })
-    : settingsSchema.pick({ name: true }),
+    : settingsSchema.pick({ name: true, description: true }),
 );
 const { settings: mutation } = useAdminMutations();
 const { isPending, error } = mutation;
 function sync(settings: InstanceSettingsInput) {
   state.name = settings.name;
+  state.description = settings.description;
   state.invitationTtlHours = settings.invitationTtlHours;
   baseline.value = { ...state };
 }
@@ -155,6 +158,14 @@ async function submit() {
             :maxlength="120"
             class="w-full"
             required
+        /></UFormField>
+        <UFormField :label="tx('Descrizione')" name="description"
+          ><UTextarea
+            v-model="state.description"
+            :maxlength="4000"
+            :rows="4"
+            :disabled="isPending || logoBusy"
+            class="w-full"
         /></UFormField>
         <UFormField :label="tx('Logo')"
           ><AppImageUpload

@@ -7,8 +7,11 @@ const { tx, localizedSchema } = useAppLocale();
 const create = useCreateOrganization();
 const { change } = useOrganizationSwitch();
 const request = useOrganizationFetch();
-const state = reactive({ name: "" });
-const schema = z.object({ name: z.string().trim().min(1).max(120) });
+const state = reactive({ name: "", description: "" });
+const schema = z.object({
+  name: z.string().trim().min(1).max(120),
+  description: z.string().trim().max(4000),
+});
 const logo = ref<File | null>();
 const uploader = ref<{ prepare: () => Promise<File | null | undefined> }>();
 const busy = ref(false),
@@ -21,7 +24,7 @@ async function submit() {
   try {
     const image = await uploader.value?.prepare();
     if (!createdId.value)
-      createdId.value = (await create.mutateAsync(schema.parse(state).name)).id;
+      createdId.value = (await create.mutateAsync(schema.parse(state))).id;
     if (image)
       await request(`/api/organizations/${createdId.value}/photo`, {
         method: "PUT",
@@ -64,6 +67,14 @@ async function submit() {
             v-model="state.name"
             :disabled="busy || !!createdId"
             :maxlength="120"
+            class="w-full"
+        /></UFormField>
+        <UFormField :label="tx('Descrizione')" name="description"
+          ><UTextarea
+            v-model="state.description"
+            :maxlength="4000"
+            :rows="4"
+            :disabled="busy || !!createdId"
             class="w-full"
         /></UFormField>
         <UFormField :label="tx('Logo')"

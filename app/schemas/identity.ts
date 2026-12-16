@@ -46,6 +46,7 @@ export const createInvitationSchema = z.object({
 });
 export const settingsSchema = z.object({
   name,
+  description: z.string().trim().max(4000, "Massimo 4000 caratteri."),
   invitationTtlHours: z.number().int().min(1).max(720),
 });
 export const recoveryRequestSchema = z.object({ email });

@@ -49,6 +49,7 @@ export function configureOrganizationMigrations(
     "047_interview_session_cleanup.sql",
     "048_ai_exclusions.sql",
     "049_session_cleanup_retry.sql",
+    "050_organization_description.sql",
   ]);
   expectedBusinessMigrations = companyNames.size;
   const installationNames = new Set([
@@ -89,6 +90,7 @@ export async function initializeOrganization(
   id: string,
   schema: string,
   name: string,
+  description = "",
 ) {
   if (!/^organization_[a-z0-9_]+$/.test(schema) || !/^[a-f0-9-]{36}$/.test(id))
     throw new Error("Invalid company schema");
@@ -117,9 +119,10 @@ export async function initializeOrganization(
       ],
     );
   }
-  await client.query("INSERT INTO forgia_instance(id,name) VALUES(1,$1)", [
-    name,
-  ]);
+  await client.query(
+    "INSERT INTO forgia_instance(id,name,description) VALUES(1,$1,$2)",
+    [name, description],
+  );
   await client.query("SET LOCAL search_path TO public");
 }
 // Used only for registry display; schema identifiers originate in the validated registry.

@@ -23,6 +23,7 @@
   "Impedisci all’AI di consultare file e cartelle dei repository. Le regole di ForgIA e dell’installazione valgono per tutti. L’organizzazione e il repository possono aggiungerne altre.": "Prevent the AI from reading repository files and folders. ForgIA and installation rules apply to everyone. The organization and repository can add more.",
   "Installazione": "Installation",
   "Le interviste già avviate conservano le regole precedenti.": "Existing interviews keep their previous rules.",
+  "Le regole di ForgIA e dell’installazione valgono per tutti.": "ForgIA and installation rules apply to everyone.",
   "Nessuna regola configurata a questo livello.": "No rules configured at this level.",
   "Organizzazione": "Organization",
   "Protezioni predefinite di ForgIA, sempre attive.": "ForgIA default protections, always active.",

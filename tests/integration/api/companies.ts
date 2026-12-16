@@ -22,9 +22,13 @@ export async function verifyCompanies(input: {
     return response.json();
   };
   const first = (await json(await admin.get("/api/identity"))).companyId;
+  const createdDescription = "Descrizione dell'organizzazione di test";
   const company = await json(
     await admin.post("/api/companies", {
-      data: { name: "Organization roles fixture" },
+      data: {
+        name: "Organization roles fixture",
+        description: createdDescription,
+      },
     }),
     201,
   );
@@ -69,6 +73,21 @@ export async function verifyCompanies(input: {
     upgrade.release();
   }
   const headers = { "x-forgia-company": company.id };
+  const createdOverview = await json(
+    await admin.get("/api/admin/overview", { headers }),
+  );
+  assert.equal(createdOverview.settings.description, createdDescription);
+  const updatedDescription = "Descrizione aggiornata dell'organizzazione";
+  await json(
+    await admin.patch("/api/admin/settings", {
+      headers,
+      data: { description: updatedDescription },
+    }),
+  );
+  const updatedOverview = await json(
+    await admin.get("/api/admin/overview", { headers }),
+  );
+  assert.equal(updatedOverview.settings.description, updatedDescription);
   const client = await json(
     await admin.post("/api/clients", {
       headers,

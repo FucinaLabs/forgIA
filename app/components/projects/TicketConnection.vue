@@ -407,8 +407,20 @@ const childCounts = computed(() => {
                     })
                   }}
                 </UBadge>
+                <span
+                  v-if="childCounts.get(row.original.id)"
+                  class="ds-type-metadata ds-text-muted break-words"
+                >
+                  #{{ row.original.id
+                  }}<template v-if="row.original.priority">
+                    · {{ row.original.priority }}</template
+                  ></span
+                >
               </div>
-              <div class="ds-type-metadata ds-text-muted break-words">
+              <div
+                v-if="!childCounts.get(row.original.id)"
+                class="ds-type-metadata ds-text-muted break-words"
+              >
                 #{{ row.original.id
                 }}<template v-if="row.original.priority">
                   · {{ row.original.priority }}</template

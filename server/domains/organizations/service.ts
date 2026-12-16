@@ -56,7 +56,11 @@ export async function installationCommand<T>(
     return work(client);
   }, getRootDatabase());
 }
-export async function createOrganization(event: H3Event, name: string) {
+export async function createOrganization(
+  event: H3Event,
+  name: string,
+  description = "",
+) {
   setDiagnosticOperation(event, {
     area: "organizations",
     name: "organizations.create",
@@ -70,7 +74,7 @@ export async function createOrganization(event: H3Event, name: string) {
       "INSERT INTO public.forgia_organization(id,schema_name) VALUES($1,$2)",
       [id, schema],
     );
-    await initializeOrganization(client, id, schema, name);
+    await initializeOrganization(client, id, schema, name, description);
     await auditInstallation(client, actor.id, "company.created", id);
     return { id };
   });

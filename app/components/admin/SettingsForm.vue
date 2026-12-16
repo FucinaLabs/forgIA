@@ -96,6 +96,7 @@ async function submit() {
 
 <template>
   <AppSection
+    variant="surface"
     :title="
       section === 'invitations'
         ? tx('Scadenza degli inviti')

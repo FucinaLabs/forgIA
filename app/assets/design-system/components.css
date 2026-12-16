@@ -396,11 +396,31 @@ summary:focus-visible {
 }
 .ds-section-surface.ds-section-has-heading > .ds-section-heading {
   margin-block-end: 0;
-  border-block-end: var(--ds-border-width) solid var(--forgia-border);
   padding: var(--ds-card);
+  padding-block-end: var(--ds-field);
 }
 .ds-section-surface.ds-section-has-heading > :not(.ds-section-heading) {
   padding: var(--ds-card);
+  padding-block-start: 0;
+}
+.ds-section-filled {
+  overflow: hidden;
+  border-radius: var(--ds-radius-container);
+  background: var(--forgia-panel);
+  box-shadow: none;
+  padding: var(--ds-card);
+}
+.ds-section-filled.ds-section-has-heading {
+  padding: 0;
+}
+.ds-section-filled.ds-section-has-heading > .ds-section-heading {
+  margin-block-end: 0;
+  padding: var(--ds-card);
+  padding-block-end: var(--ds-field);
+}
+.ds-section-filled.ds-section-has-heading > :not(.ds-section-heading) {
+  padding: var(--ds-card);
+  padding-block-start: 0;
 }
 .ds-section-divided {
   border-block-start: var(--ds-border-width) solid var(--forgia-border);

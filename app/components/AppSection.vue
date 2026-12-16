@@ -2,7 +2,7 @@
 defineProps<{
   title?: string;
   description?: string;
-  variant?: "plain" | "surface" | "divided";
+  variant?: "plain" | "surface" | "divided" | "filled";
 }>();
 </script>
 
@@ -10,11 +10,13 @@ defineProps<{
   <section
     class="ds-section"
     :class="[
-      variant === 'surface'
-        ? 'ds-section-surface'
-        : variant === 'divided'
-          ? 'ds-section-divided'
-          : '',
+      variant === 'filled'
+        ? 'ds-section-filled'
+        : variant === 'surface'
+          ? 'ds-section-surface'
+          : variant === 'divided'
+            ? 'ds-section-divided'
+            : '',
       title || description
         ? 'ds-stack-field ds-section-has-heading'
         : '',

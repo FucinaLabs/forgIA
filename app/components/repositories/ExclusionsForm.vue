@@ -126,6 +126,7 @@ async function save() {
     <div v-if="baseline" class="ds-exclusions-layout">
       <div class="ds-exclusions-main">
         <AppSection
+          variant="surface"
           :title="
             organization
               ? tx('Regole dell’organizzazione')
@@ -141,10 +142,10 @@ async function save() {
             <UFormField name="text">
               <UTextarea
                 v-model="state.text"
-                :rows="8"
+                :rows="4"
                 :maxlength="8192"
                 :disabled="action.busy.value || !editable"
-                class="w-full ds-font-mono"
+                class="w-full resize-y ds-font-mono"
                 :placeholder="'secrets/\n/private/\n*.p12'"
                 :aria-label="
                   organization
@@ -203,7 +204,7 @@ async function save() {
       </div>
 
       <AppSection
-        variant="surface"
+        variant="filled"
         :title="tx('Protezioni attive')"
         :description="
           tx(
@@ -225,7 +226,11 @@ async function save() {
                 <h3 class="ds-type-component">
                   {{ groupLabels[group.source] }}
                 </h3>
-                <UBadge color="neutral" variant="soft">
+                <UBadge
+                  v-if="group.rules.length"
+                  color="neutral"
+                  variant="soft"
+                >
                   {{ group.rules.length }}
                   {{ tx(group.rules.length === 1 ? "regola" : "regole") }}
                 </UBadge>
@@ -236,12 +241,12 @@ async function save() {
             </div>
             <ul
               v-if="group.rules.length"
-              class="grid ds-gap-micro sm:grid-cols-2"
+              class="flex flex-wrap ds-gap-micro"
             >
               <li
                 v-for="rule in group.rules"
                 :key="rule"
-                class="ds-type-metadata ds-font-mono ds-bg-elevated ds-radius-control ds-px-compact ds-py-related break-all"
+                class="w-fit max-w-full ds-type-metadata ds-font-mono ds-bg-elevated ds-radius-control ds-px-compact ds-py-related break-all"
               >
                 {{ rule }}
               </li>

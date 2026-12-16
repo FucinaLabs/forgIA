@@ -85,7 +85,7 @@ async function submit() {
 </script>
 <template>
   <AppSection
-    variant="divided"
+    variant="surface"
     :title="tx('Invio email')"
     :description="
       tx('Configura il server SMTP usato per inviare gli inviti via email.')

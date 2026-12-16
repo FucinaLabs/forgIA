@@ -58,6 +58,27 @@ const categoryOptions = computed(() =>
     value,
   })),
 );
+const categoryFilter = ref<KnowledgeCategory | "all">("all");
+const statusFilter = ref<"all" | "enabled" | "disabled">("all");
+const filteredKnowledge = computed(() =>
+  (data.value?.items ?? []).filter((item) => {
+    const matchesCategory =
+      categoryFilter.value === "all" || item.category === categoryFilter.value;
+    const matchesStatus =
+      statusFilter.value === "all" ||
+      (statusFilter.value === "enabled" ? item.enabled : !item.enabled);
+    return matchesCategory && matchesStatus;
+  }),
+);
+const categoryFilterOptions = computed(() => [
+  { label: tx("Tutti"), value: "all" as const },
+  ...categoryOptions.value,
+]);
+const statusFilterOptions = computed(() => [
+  { label: tx("Tutti"), value: "all" as const },
+  { label: tx("Attivo"), value: "enabled" as const },
+  { label: tx("Disattivato"), value: "disabled" as const },
+]);
 
 const editorTabs = computed(() => [
   { label: tx("Scrivi"), value: "write", icon: "i-lucide-pencil" },
@@ -311,7 +332,7 @@ defineExpose({ openCreate });
       />
       <AppDataTable
         v-else
-        :data="data?.items ?? []"
+        :data="filteredKnowledge"
         :loading="isPending"
         :empty-title="tx('Nessun documento knowledge')"
         :empty-description="
@@ -328,6 +349,22 @@ defineExpose({ openCreate });
         ]"
         @retry="refetch"
       >
+        <template #filters>
+          <AppSelectMenu
+            v-model="categoryFilter"
+            :filter-label="tx('Categoria')"
+            :items="categoryFilterOptions"
+            :aria-label="tx('Categoria')"
+            class="w-full sm:w-fit sm:ds-max-w-filter"
+          />
+          <AppSelectMenu
+            v-model="statusFilter"
+            :filter-label="tx('Interviste')"
+            :items="statusFilterOptions"
+            :aria-label="tx('Interviste')"
+            class="w-full sm:w-fit sm:ds-max-w-filter"
+          />
+        </template>
         <template #title-cell="{ row }">
           <button
             type="button"

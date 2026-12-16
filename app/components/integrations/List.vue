@@ -306,24 +306,29 @@ async function remove() {
             },
           ]"
         />
-        <AppSearch
-          v-model="search"
-          align="none"
-          :aria-label="tx('Cerca integrazioni')"
-          :placeholder="tx('Cerca nella tabella')"
-          @search="searchQuery = $event"
-        />
-        <UButton
-          type="button"
-          color="neutral"
-          variant="outline"
-          :icon="view === 'table' ? 'i-lucide-layout-grid' : 'i-lucide-list'"
-          :aria-label="
-            view === 'table' ? tx('Mostra a schede') : tx('Mostra tabella')
-          "
-          class="ml-auto sm:ds-ml-none"
-          @click="view = view === 'table' ? 'cards' : 'table'"
-        />
+        <div
+          class="flex w-full min-w-0 items-center justify-end ds-gap-related sm:ml-auto sm:w-auto"
+        >
+          <AppSearch
+            v-model="search"
+            align="none"
+            :aria-label="tx('Cerca integrazioni')"
+            :placeholder="tx('Cerca nella tabella')"
+            class="flex-1 sm:flex-none"
+            @search="searchQuery = $event"
+          />
+          <UButton
+            type="button"
+            color="neutral"
+            variant="outline"
+            :icon="view === 'table' ? 'i-lucide-layout-grid' : 'i-lucide-list'"
+            :aria-label="
+              view === 'table' ? tx('Mostra a schede') : tx('Mostra tabella')
+            "
+            class="shrink-0"
+            @click="view = view === 'table' ? 'cards' : 'table'"
+          />
+        </div>
       </AppToolbar>
       <AppDataTable
         v-if="view === 'table'"

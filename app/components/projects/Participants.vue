@@ -30,6 +30,10 @@ const editable = computed(() => props.project.state !== "archived");
 const manages = computed(() =>
   props.project.capabilities.includes("project.participants.manage"),
 );
+const statusFilter = ref<"all" | "active" | "excluded">("all");
+const roleFilter = ref<"all" | "admin" | "client-manager" | "participant">(
+  "all",
+);
 function personRole(person: ProjectPerson) {
   return tx(
     person.isInstallationAdmin
@@ -37,6 +41,33 @@ function personRole(person: ProjectPerson) {
       : "Amministratore dell’organizzazione",
   );
 }
+function personRoleFilter(person: ProjectPerson) {
+  if (person.isGlobalAdmin || person.isProjectAdmin) return "admin";
+  if (person.isClientManager) return "client-manager";
+  return "participant";
+}
+const filteredPeople = computed(() =>
+  (data.value?.people || []).filter((person) => {
+    const matchesStatus =
+      statusFilter.value === "all" ||
+      (statusFilter.value === "excluded" ? person.excluded : !person.excluded);
+    const matchesRole =
+      roleFilter.value === "all" ||
+      personRoleFilter(person) === roleFilter.value;
+    return matchesStatus && matchesRole;
+  }),
+);
+const statusFilterOptions = computed(() => [
+  { label: tx("Tutti"), value: "all" as const },
+  { label: tx("Attivi"), value: "active" as const },
+  { label: tx("Esclusi"), value: "excluded" as const },
+]);
+const roleFilterOptions = computed(() => [
+  { label: tx("Tutti"), value: "all" as const },
+  { label: tx("Amministratore"), value: "admin" as const },
+  { label: tx("Gestore cliente"), value: "client-manager" as const },
+  { label: tx("Partecipante"), value: "participant" as const },
+]);
 type Action = {
   kind: "exclude" | "readmit" | "admin";
   person: Pick<ProjectPerson, "id" | "name">;
@@ -152,7 +183,7 @@ async function runAction() {
     <template v-if="data">
       <AppSection class="ds-stack-field">
         <AppDataTable
-          :data="data.people"
+          :data="filteredPeople"
           :columns="[
             { accessorKey: 'name', header: tx('Persona') },
             { accessorKey: 'email', header: tx('Email') },
@@ -173,6 +204,20 @@ async function runAction() {
             { id: 'actions', header: tx('Azioni') },
           ]"
           :aria-label="tx('Persone del progetto')"
+          ><template #filters
+            ><AppSelectMenu
+              v-model="statusFilter"
+              :filter-label="tx('Stato')"
+              :items="statusFilterOptions"
+              :aria-label="tx('Stato')"
+              class="w-full sm:w-fit sm:ds-max-w-filter"
+            /><AppSelectMenu
+              v-model="roleFilter"
+              :filter-label="tx('Ruolo')"
+              :items="roleFilterOptions"
+              :aria-label="tx('Ruolo')"
+              class="w-full sm:w-fit sm:ds-max-w-filter"
+            /> </template
           ><template #details-cell="{ row: { original: person } }"
             ><div class="min-w-0">
               <p class="ds-mt-related ds-type-body ds-text-muted">

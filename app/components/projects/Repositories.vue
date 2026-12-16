@@ -25,6 +25,21 @@ const syncTarget = ref<RepositoryRecord | null>(null);
 const syncToken = ref("");
 const syncingId = ref<string | null>(null);
 const syncMessage = ref("");
+const visibilityFilter = ref<"all" | "public" | "private">("all");
+const credentialFilter = ref<"all" | "saved" | "missing">("all");
+const filteredRepositories = computed(() =>
+  (data.value?.items || []).filter((repository) => {
+    const matchesVisibility =
+      visibilityFilter.value === "all" ||
+      repository.visibility === visibilityFilter.value;
+    const matchesCredential =
+      credentialFilter.value === "all" ||
+      (credentialFilter.value === "saved"
+        ? repository.hasCredential
+        : repository.visibility !== "public" && !repository.hasCredential);
+    return matchesVisibility && matchesCredential;
+  }),
+);
 watch(syncTarget, () => {
   syncToken.value = "";
 });
@@ -219,64 +234,147 @@ function items(row: RepositoryRecord) {
       />
       <AppNotice v-if="syncMessage" color="success" :title="syncMessage" />
       <AppDataTable
-        :data="data?.items || []"
+        :data="filteredRepositories"
         :aria-label="tx('Repository del progetto')"
         :columns="[
           { accessorKey: 'name', header: tx('Repository') },
-          {
-            accessorKey: 'referenceBranch',
-            header: tx('Branch di riferimento'),
-          },
-          { accessorKey: 'visibility', header: tx('Visibilità') },
-          { id: 'credential', header: tx('Credenziale') },
-          { accessorKey: 'syncedAt', header: tx('Ultima sincronizzazione') },
-          { accessorKey: 'headOid', header: tx('Commit') },
+          { accessorKey: 'referenceBranch', header: tx('Branch') },
+          { id: 'access', header: tx('Accesso') },
+          { id: 'sync', header: tx('Ultima sincronizzazione') },
           { id: 'actions', header: tx('Azioni') },
         ]"
       >
+        <template #filters>
+          <AppSelectMenu
+            v-model="visibilityFilter"
+            :filter-label="tx('Visibilità')"
+            :items="[
+              { label: tx('Tutti'), value: 'all' },
+              { label: tx('Pubblico'), value: 'public' },
+              { label: tx('Privato'), value: 'private' },
+            ]"
+            :aria-label="tx('Filtra per visibilità')"
+            class="w-full sm:w-fit sm:ds-max-w-filter"
+          />
+          <AppSelectMenu
+            v-model="credentialFilter"
+            :filter-label="tx('Credenziale')"
+            :items="[
+              { label: tx('Tutti'), value: 'all' },
+              { label: tx('Salvata'), value: 'saved' },
+              { label: tx('Senza credenziale'), value: 'missing' },
+            ]"
+            :aria-label="tx('Filtra per credenziale')"
+            class="w-full sm:w-fit sm:ds-max-w-filter"
+          />
+        </template>
         <template #name-cell="{ row }">
-          <div class="min-w-0 ds-stack-micro">
-            <div class="ds-font-semibold break-words">
-              {{ row.original.name }}
-            </div>
-            <div class="ds-type-metadata ds-text-muted break-all">
-              {{ row.original.url }}
+          <div class="flex items-center ds-gap-compact">
+            <span
+              aria-hidden="true"
+              class="ds-provider-mask ds-provider-github inline-block ds-size-icon-large shrink-0 ds-bg-current"
+            />
+            <div class="min-w-0 ds-stack-micro">
+              <div class="ds-font-semibold break-words">
+                {{ row.original.name }}
+              </div>
+              <AppInlineLink
+                :href="row.original.url"
+                tone="link"
+                :title="row.original.url"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="ds-type-metadata break-all"
+              >
+                {{ row.original.url }}
+              </AppInlineLink>
             </div>
           </div>
         </template>
-        <template #referenceBranch-cell="{ row }">{{
-          row.original.referenceBranch || tx("Repository vuoto")
-        }}</template>
-        <template #visibility-cell="{ row }">{{
-          row.original.visibility === "public" ? tx("Pubblico") : tx("Privato")
-        }}</template>
-        <template #credential-cell="{ row }">
-          <AppStatusBadge
-            icon="i-lucide-key-round"
-            v-if="
-              row.original.visibility !== 'public' && row.original.hasCredential
-            "
-          >
-            {{ tx("Salvata") }}
-          </AppStatusBadge>
-          <span v-else>{{
-            row.original.visibility === "public"
-              ? tx("Non richiesta")
-              : tx("Token a ogni operazione")
-          }}</span>
+        <template #referenceBranch-cell="{ row }">
+          <div class="flex items-center ds-gap-compact">
+            <UIcon
+              name="i-lucide-git-branch"
+              class="ds-size-icon ds-text-muted shrink-0"
+              aria-hidden="true"
+            />
+            <UBadge
+              v-if="row.original.referenceBranch"
+              color="neutral"
+              variant="soft"
+            >
+              {{ row.original.referenceBranch }}
+            </UBadge>
+            <span v-else class="ds-type-metadata ds-text-muted">
+              {{ tx("Repository vuoto") }}
+            </span>
+          </div>
         </template>
-        <template #syncedAt-cell="{ row }">{{
-          row.original.syncedAt
-            ? formatDate(row.original.syncedAt)
-            : tx("Mai sincronizzato")
-        }}</template>
-        <template #headOid-cell="{ row }"
-          ><span
-            class="ds-font-mono"
-            :title="row.original.headOid || undefined"
-            >{{ row.original.headOid?.slice(0, 8) || "—" }}</span
-          ></template
-        >
+        <template #access-cell="{ row }">
+          <div class="ds-stack-micro">
+            <div class="flex items-center ds-gap-compact">
+              <UIcon
+                v-if="row.original.visibility === 'public'"
+                name="i-lucide-globe-2"
+                class="ds-size-icon-small ds-text-muted shrink-0"
+                aria-hidden="true"
+              />
+              {{
+                row.original.visibility === "public"
+                  ? tx("Pubblico")
+                  : tx("Privato")
+              }}
+            </div>
+            <AppStatusBadge
+              v-if="
+                row.original.visibility !== 'public' &&
+                row.original.hasCredential
+              "
+              status="success"
+              icon="i-lucide-key-round"
+            >
+              {{ tx("Salvata") }}
+            </AppStatusBadge>
+            <div
+              v-else
+              class="flex items-center ds-gap-compact ds-type-metadata ds-text-muted"
+            >
+              <UIcon
+                name="i-lucide-unplug"
+                class="ds-size-icon-small shrink-0"
+                aria-hidden="true"
+              />
+              {{
+                row.original.visibility === "public"
+                  ? tx("Non richiesta")
+                  : tx("Token a ogni operazione")
+              }}
+            </div>
+          </div>
+        </template>
+        <template #sync-cell="{ row }">
+          <div class="ds-stack-micro">
+            <div>
+              {{
+                row.original.syncedAt
+                  ? formatDate(row.original.syncedAt)
+                  : tx("Mai sincronizzato")
+              }}
+            </div>
+            <UBadge
+              v-if="row.original.headOid"
+              color="neutral"
+              variant="soft"
+              class="ds-font-mono"
+              :title="row.original.headOid"
+            >
+              {{ row.original.headOid.slice(0, 8) }}
+            </UBadge>
+            <span v-else class="ds-type-metadata ds-font-mono ds-text-muted">
+              {{ row.original.headOid?.slice(0, 8) || "—" }}
+            </span>
+          </div>
+        </template>
         <template #actions-cell="{ row }">
           <AppIconAction
             v-if="manages"

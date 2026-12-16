@@ -581,6 +581,9 @@ summary:focus-visible {
   mask-repeat: no-repeat;
   mask-position: center;
 }
+.ds-provider-github {
+  mask-image: url("/brand/providers/github.svg");
+}
 .forgia-notification {
   background: var(--forgia-panel);
   color: var(--forgia-text);

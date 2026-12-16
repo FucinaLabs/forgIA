@@ -148,6 +148,39 @@ export const themePresets: ThemePreset[] = [
     },
   },
   {
+    id: "scoria",
+    name: "Scoria",
+    mode: "dark",
+    colors: {
+      sidebar: "#3b1b26",
+      selected: "#743344",
+      accent: "#ffb15c",
+      background: "#211319",
+    },
+  },
+  {
+    id: "aurora",
+    name: "Aurora",
+    mode: "dark",
+    colors: {
+      sidebar: "#102e3c",
+      selected: "#1c5367",
+      accent: "#eaa5ff",
+      background: "#101f2b",
+    },
+  },
+  {
+    id: "terminale",
+    name: "Terminale",
+    mode: "dark",
+    colors: {
+      sidebar: "#242b12",
+      selected: "#475522",
+      accent: "#d1f756",
+      background: "#171b11",
+    },
+  },
+  {
     id: "porcellana",
     name: "Porcellana",
     mode: "light",
@@ -211,6 +244,39 @@ export const themePresets: ThemePreset[] = [
       selected: "#e5d2ba",
       accent: "#8b5631",
       background: "#faf7f2",
+    },
+  },
+  {
+    id: "meriggio",
+    name: "Meriggio",
+    mode: "light",
+    colors: {
+      sidebar: "#183d33",
+      selected: "#2d6452",
+      accent: "#a03417",
+      background: "#f7e5cb",
+    },
+  },
+  {
+    id: "riso",
+    name: "Riso",
+    mode: "light",
+    colors: {
+      sidebar: "#f7d5e4",
+      selected: "#e9aad0",
+      accent: "#173f8a",
+      background: "#fff3e8",
+    },
+  },
+  {
+    id: "ghiacciaio",
+    name: "Ghiacciaio",
+    mode: "light",
+    colors: {
+      sidebar: "#112b49",
+      selected: "#235781",
+      accent: "#6534ab",
+      background: "#dceff7",
     },
   },
 ];

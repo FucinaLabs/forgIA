@@ -181,7 +181,7 @@ async function runAction() {
       ]"
     />
     <template v-if="data">
-      <AppSection class="ds-stack-field">
+      <AppSection variant="framed" class="ds-stack-field">
         <AppDataTable
           :data="filteredPeople"
           :columns="[

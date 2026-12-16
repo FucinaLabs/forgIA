@@ -5,7 +5,7 @@ defineProps<{ person: Person }>();
 </script>
 
 <template>
-  <AppSection class="min-w-0">
+  <AppSection variant="framed" class="min-w-0">
     <div class="flex items-center ds-gap-field">
       <UAvatar :alt="person.name" size="xl" aria-hidden="true" />
       <h2 class="min-w-0 ds-type-section ds-font-semibold break-words">

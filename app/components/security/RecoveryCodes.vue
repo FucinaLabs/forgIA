@@ -24,7 +24,7 @@ function download() {
 </script>
 
 <template>
-  <AppSection>
+  <AppSection variant="framed">
     <UIcon
       name="i-lucide-shield-check"
       class="ds-mb-field ds-size-control-compact ds-text-link"

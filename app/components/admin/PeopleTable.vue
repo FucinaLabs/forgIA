@@ -71,7 +71,7 @@ const columns: TableColumn<Person>[] = [
       <AppSection
         v-for="person in people"
         :key="person.id"
-        variant="plain"
+        variant="framed"
         class="ds-stack-field min-w-0"
       >
         <div class="flex items-center ds-gap-compact min-w-0">

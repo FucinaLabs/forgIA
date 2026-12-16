@@ -123,7 +123,6 @@ async function save() {
               ? tx('Regole dell’organizzazione')
               : tx('Esclusioni aggiuntive del repository')
           "
-          icon="i-lucide-shield-ban"
         >
           <UForm
             :schema="localizedSchema(aiExclusionEditorSchema)"
@@ -167,11 +166,7 @@ async function save() {
           </UForm>
         </AppSection>
 
-        <AppSection
-          variant="framed"
-          :title="tx('Verifica un percorso')"
-          icon="i-lucide-search"
-        >
+        <AppSection variant="framed" :title="tx('Verifica un percorso')">
           <div class="ds-stack-field">
             <p class="ds-type-metadata ds-text-muted">
               {{ tx("Verifica basata sulle regole salvate.") }}
@@ -202,11 +197,7 @@ async function save() {
         </AppSection>
       </div>
 
-      <AppSection
-        variant="framed"
-        :title="tx('Protezioni attive')"
-        icon="i-lucide-shield-check"
-      >
+      <AppSection variant="framed" :title="tx('Protezioni attive')">
         <div class="ds-stack-field">
           <p class="ds-type-body ds-text-muted">
             {{

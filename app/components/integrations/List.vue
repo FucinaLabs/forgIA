@@ -263,7 +263,7 @@ async function remove() {
               }
             " /></AppFormActions></Teleport
     ></ClientOnly>
-    <AppSection class="ds-stack-section">
+    <AppSection variant="framed" class="ds-stack-section">
       <AppNotice color="error" :description="action.error.value" /><AppNotice
         v-if="systems.error.value"
         :title="formatActionError(systems.error.value)"
@@ -485,7 +485,7 @@ async function remove() {
         <AppSection
           v-for="row in filteredRows"
           :key="row.id"
-          variant="plain"
+          variant="framed"
           class="ds-stack-field min-w-0"
         >
           <div class="flex items-center ds-gap-compact min-w-0">

@@ -111,7 +111,7 @@ async function save(input: ProjectCreateInput) {
         ></Teleport
       ></ClientOnly
     >
-    <AppSection class="ds-stack-section">
+    <AppSection variant="framed" class="ds-stack-section">
       <AppToolbar role="search">
         <UTabs
           :model-value="filters.state"

@@ -78,7 +78,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <AppSection>
+  <AppSection variant="framed">
     <div class="ds-mb-section ds-stack-related">
       <UIcon
         :name="token ? 'i-lucide-lock-keyhole' : 'i-lucide-life-buoy'"

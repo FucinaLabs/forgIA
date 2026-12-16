@@ -32,7 +32,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <AppSection>
+  <AppSection variant="framed">
     <div class="ds-mb-section ds-stack-related">
       <h2 class="ds-type-metric ds-font-semibold ds-tracking-tight">
         {{ tx("Crea il primo amministratore") }}

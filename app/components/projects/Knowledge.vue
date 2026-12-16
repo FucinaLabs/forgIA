@@ -323,7 +323,7 @@ defineExpose({ openCreate });
 </script>
 
 <template>
-  <AppSection>
+  <AppSection variant="framed">
     <div class="flex min-w-0 flex-col ds-gap-section">
       <AppNotice
         color="error"
@@ -523,7 +523,7 @@ defineExpose({ openCreate });
                   <span aria-hidden="true">*</span>
                 </span>
               </div>
-              <AppSection variant="plain">
+              <AppSection variant="framed">
                 <div class="ds-stack-compact">
                   <div
                     class="flex flex-wrap items-center justify-between ds-gap-related ds-pb-compact ds-divider-bottom ds-border"
@@ -664,7 +664,7 @@ defineExpose({ openCreate });
                 </div>
               </AppSection>
             </div>
-            <AppSection variant="plain">
+            <AppSection variant="framed">
               <div class="flex items-center justify-between ds-gap-field">
                 <div class="flex items-center ds-gap-compact min-w-0">
                   <UIcon name="i-lucide-message-square-text" class="shrink-0" />

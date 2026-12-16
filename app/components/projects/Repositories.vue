@@ -217,7 +217,7 @@ function items(row: RepositoryRecord) {
 </script>
 <template>
   <div class="min-w-0 ds-stack-field">
-    <AppSection class="ds-stack-section">
+    <AppSection variant="framed" class="ds-stack-section">
       <AppNotice
         v-if="error"
         :trigger="error"

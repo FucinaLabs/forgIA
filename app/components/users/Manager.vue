@@ -217,7 +217,7 @@ async function savePerson(input: RoleAssignmentsInput) {
         ></Teleport
       ></ClientOnly
     >
-    <AppSection class="ds-stack-section">
+    <AppSection variant="framed" class="ds-stack-section">
       <AppNotice
         v-if="
           overview.error.value ||
@@ -339,7 +339,7 @@ async function savePerson(input: RoleAssignmentsInput) {
         <AppSection
           v-for="role in roleRows"
           :key="role.id"
-          variant="plain"
+          variant="framed"
           class="ds-stack-field min-w-0"
         >
           <div class="flex items-start justify-between ds-gap-related">

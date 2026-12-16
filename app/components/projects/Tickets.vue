@@ -246,6 +246,7 @@ async function remove() {
       </UTabs>
     </div>
     <AppSection
+      variant="framed"
       v-for="item in connections"
       v-show="selectedConnection === item.id"
       :key="`${scope}:${project.id}:${item.id}`"

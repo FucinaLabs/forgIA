@@ -116,7 +116,7 @@ async function save(input: ClientFields, logo?: File | null) {
         ></Teleport
       ></ClientOnly
     >
-    <AppSection class="ds-stack-section">
+    <AppSection variant="framed" class="ds-stack-section">
       <AppToolbar role="search">
         <UTabs
           :model-value="filters.state"

@@ -35,7 +35,11 @@ const icon = computed(
 );
 </script>
 <template>
-  <AppSection :aria-busy="isFetching" class="flex h-full flex-col">
+  <AppSection
+    variant="framed"
+    :aria-busy="isFetching"
+    class="flex h-full flex-col"
+  >
     <div class="flex items-start justify-between ds-gap-compact">
       <div>
         <h2 class="ds-type-section ds-font-semibold">{{ title }}</h2>

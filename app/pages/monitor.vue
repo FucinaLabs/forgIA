@@ -275,7 +275,7 @@ function applyCorrelationFilter(id: string) {
           /> </template
       ></UButton>
     </AppPageHeading>
-    <AppSection class="ds-stack-section">
+    <AppSection variant="framed" class="ds-stack-section">
       <AppNotice
         v-if="section === 'logs' && error"
         :trigger="error"

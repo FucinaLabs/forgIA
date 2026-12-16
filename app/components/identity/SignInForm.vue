@@ -55,7 +55,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <AppSection>
+  <AppSection variant="framed">
     <div class="ds-mb-section ds-stack-related">
       <UIcon
         :name="challenge ? 'i-lucide-shield-check' : 'i-lucide-key-round'"

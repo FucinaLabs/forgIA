@@ -42,7 +42,7 @@ const title = computed(() =>
       :email="identity?.user?.email || ''"
       @complete="backupCodes = []"
     />
-    <AppSection v-else-if="enrolling">
+    <AppSection variant="framed" v-else-if="enrolling">
       <template v-if="!qr">
         <h2 class="ds-type-section ds-font-semibold">
           {{ tx("Configura l’app autenticatore") }}
@@ -155,14 +155,8 @@ const title = computed(() =>
       <AppSection variant="framed">
         <template #heading>
           <div class="flex items-center justify-between ds-gap-field">
-            <h2
-              class="flex items-center ds-gap-related ds-type-section ds-font-semibold"
-            >
-              <UIcon
-                name="i-lucide-shield-check"
-                class="ds-size-icon-large ds-text-link"
-                aria-hidden="true"
-              />{{ tx("App autenticatore") }}
+            <h2 class="ds-type-section ds-font-semibold">
+              {{ tx("App autenticatore") }}
             </h2>
             <AppStatusBadge icon="i-lucide-shield-check">{{
               tx("Attiva")
@@ -181,14 +175,8 @@ const title = computed(() =>
       </AppSection>
       <AppSection variant="framed">
         <template #heading>
-          <h2
-            class="flex items-center ds-gap-related ds-type-section ds-font-semibold"
-          >
-            <UIcon
-              name="i-lucide-key-round"
-              class="ds-size-icon-large ds-text-link"
-              aria-hidden="true"
-            />{{ tx("Codici di recupero") }}
+          <h2 class="ds-type-section ds-font-semibold">
+            {{ tx("Codici di recupero") }}
           </h2>
         </template>
         <div class="ds-stack-section">

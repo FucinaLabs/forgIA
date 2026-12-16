@@ -160,7 +160,7 @@ function save() {
       :aria-label="tx('Sezioni Aspetto')"
     >
       <template #language>
-        <AppSection :title="tx('Lingua')">
+        <AppSection variant="framed" :title="tx('Lingua')">
           <UFormField
             :description="
               tx(
@@ -181,6 +181,7 @@ function save() {
       </template>
       <template #size>
         <AppSection
+          variant="framed"
           :title="tx('Dimensione dell’interfaccia')"
           :description="
             tx('Scegli la densità di testi e controlli nell’interfaccia.')
@@ -208,12 +209,13 @@ function save() {
       <template #colors
         ><div class="flex min-w-0 flex-col ds-gap-section">
           <AppSection
+            variant="framed"
             :title="tx('Colori dell’interfaccia')"
             :description="
               tx('Scegli un preset o personalizza i colori del tema.')
             "
           />
-          <AppSection class="ds-stack-field">
+          <AppSection variant="framed" class="ds-stack-field">
             <div
               class="flex flex-wrap items-center justify-between ds-gap-related"
             >
@@ -269,7 +271,7 @@ function save() {
           </div>
           <div class="grid items-stretch ds-gap-section md:grid-cols-2">
             <div>
-              <AppSection class="h-full">
+              <AppSection variant="framed" class="h-full">
                 <fieldset
                   class="grid min-w-0 grid-cols-1 ds-gap-field sm:grid-cols-2"
                 >
@@ -313,7 +315,10 @@ function save() {
               </AppSection>
             </div>
             <div class="flex min-w-0 flex-col ds-gap-section">
-              <AppSection class="flex h-full flex-col ds-gap-field">
+              <AppSection
+                variant="framed"
+                class="flex h-full flex-col ds-gap-field"
+              >
                 <h3 class="ds-type-body ds-font-semibold">
                   {{ tx("Anteprima del tema") }}
                 </h3>
@@ -327,6 +332,7 @@ function save() {
             </div>
           </div>
           <AppSection
+            variant="framed"
             class="ds-stack-field ds-divider-top ds-border ds-pt-group"
           >
             <h3 class="ds-type-body ds-font-semibold">

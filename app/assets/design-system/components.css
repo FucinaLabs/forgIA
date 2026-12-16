@@ -385,10 +385,12 @@ summary:focus-visible {
 }
 .ds-section-framed {
   overflow: hidden;
-  border: var(--ds-border-width) solid var(--forgia-border);
   border-radius: var(--ds-radius-container);
   box-shadow: none;
   padding: 0;
+}
+.ds-section-framed {
+  border: var(--ds-border-width) solid var(--forgia-border);
 }
 .ds-section-framed:not(.ds-section-has-heading) {
   background: var(--forgia-panel);

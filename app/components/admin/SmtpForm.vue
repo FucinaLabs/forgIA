@@ -84,7 +84,7 @@ async function submit() {
 }
 </script>
 <template>
-  <AppSection variant="framed" :title="tx('Invio email')" icon="i-lucide-mail">
+  <AppSection variant="framed" :title="tx('Invio email')">
     <div class="min-w-0 ds-stack-section">
       <p class="ds-type-body ds-text-muted">
         {{
@@ -100,7 +100,7 @@ async function submit() {
             : '')
         "
       />
-      <AppSection variant="plain">
+      <AppSection variant="framed">
         <div class="flex flex-wrap items-center justify-between ds-gap-compact">
           <UCheckbox
             v-model="state.enabled"

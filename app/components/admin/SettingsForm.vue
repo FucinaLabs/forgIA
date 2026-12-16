@@ -102,7 +102,6 @@ async function submit() {
         ? tx('Scadenza degli inviti')
         : tx('Dati dell’organizzazione')
     "
-    :icon="section === 'invitations' ? 'i-lucide-clock' : 'i-lucide-building-2'"
   >
     <UForm
       :schema="localizedSchema(schema)"

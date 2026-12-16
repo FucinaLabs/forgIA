@@ -8,7 +8,7 @@ onServerPrefetch(async () => {
 });
 </script>
 <template>
-  <AppSection :aria-busy="isFetching">
+  <AppSection variant="framed" :aria-busy="isFetching">
     <div class="flex items-start justify-between ds-gap-compact">
       <div>
         <h2 class="ds-type-section ds-font-semibold">{{ tx("Preferiti") }}</h2>
@@ -56,7 +56,7 @@ onServerPrefetch(async () => {
       <AppSection
         v-for="item in items"
         :key="`${item.type}:${item.id}`"
-        variant="plain"
+        variant="framed"
         class="flex items-start justify-between ds-gap-compact min-w-0"
       >
         <div class="flex min-w-0 flex-1 items-start ds-gap-compact">

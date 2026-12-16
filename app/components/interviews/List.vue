@@ -446,7 +446,11 @@ async function create() {
 }
 </script>
 <template>
-  <AppSection class="ds-stack-section" :aria-label="tx('Le mie interviste')">
+  <AppSection
+    variant="framed"
+    class="ds-stack-section"
+    :aria-label="tx('Le mie interviste')"
+  >
     <AppNotice
       v-if="list.error.value"
       :trigger="list.error.value"

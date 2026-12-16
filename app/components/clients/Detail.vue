@@ -281,6 +281,7 @@ useHead({
       ></ClientOnly>
       <div class="flex min-w-0 flex-col ds-gap-section">
         <AppSection
+          variant="framed"
           v-show="section === 'info'"
           id="descrizione"
           class="min-w-0"

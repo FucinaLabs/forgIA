@@ -124,7 +124,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <AppSection>
+  <AppSection variant="framed">
     <AppPageHeading :title="tx('Accetta l’invito')" />
     <p v-if="loading" role="status" class="ds-type-body ds-text-muted">
       {{ tx("Verifica dell’invito…") }}

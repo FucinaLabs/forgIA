@@ -309,7 +309,11 @@ useHead({
             /> </AppFormActions></Teleport
       ></ClientOnly>
       <div class="flex min-w-0 flex-col ds-gap-section">
-        <AppSection v-show="section === 'overview'" class="min-w-0">
+        <AppSection
+          variant="framed"
+          v-show="section === 'overview'"
+          class="min-w-0"
+        >
           <AppStatusBadge
             v-if="data.state !== 'active'"
             status="neutral"

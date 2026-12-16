@@ -11,7 +11,14 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { listSessionCandidates, pruneSessionEpochs } from "../session-files.ts";
+import {
+  decryptSessionPayload,
+  encryptSessionPayload,
+  listSessionCandidates,
+  pruneSessionEpochs,
+  readDecryptedSessionFile,
+  writeEncryptedSessionFile,
+} from "../session-files.ts";
 
 test("Session inventory has a grace period and pruning retains the current epoch", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "forgia-sessions-"));
@@ -38,4 +45,37 @@ test("Session inventory has a grace period and pruning retains the current epoch
   await access(join(root, oldId, "epoch-1.jsonl"));
   await access(join(root, oldId, "epoch-2.jsonl"));
   await access(join(root, newId, "epoch-0.jsonl"));
+});
+
+test("Session files encrypt and decrypt with installation secret and sessionKey", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "forgia-session-enc-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const file = join(root, "epoch-0.jsonl");
+  const secret = "test-runtime-secret";
+  const sessionKey = "00000000-0000-4000-8000-000000000010";
+  const plaintext = Buffer.from('{"type":"session","id":"1"}\n', "utf8");
+
+  await writeEncryptedSessionFile(file, plaintext, secret, sessionKey);
+  const decrypted = await readDecryptedSessionFile(file, secret, sessionKey);
+  assert.deepEqual(decrypted, plaintext);
+
+  const encrypted = encryptSessionPayload(plaintext, secret, sessionKey);
+  assert.notDeepEqual(encrypted, plaintext);
+  assert.throws(() =>
+    decryptSessionPayload(
+      encrypted,
+      secret,
+      "00000000-0000-4000-8000-000000000011",
+    ),
+  );
+  assert.throws(() =>
+    decryptSessionPayload(encrypted, "wrong-secret", sessionKey),
+  );
+
+  const legacyFile = join(root, "legacy.jsonl");
+  await writeFile(legacyFile, plaintext);
+  assert.deepEqual(
+    await readDecryptedSessionFile(legacyFile, secret, sessionKey),
+    plaintext,
+  );
 });

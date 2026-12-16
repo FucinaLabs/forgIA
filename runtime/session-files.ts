@@ -1,10 +1,97 @@
-import { lstat, opendir, rm } from "node:fs/promises";
+import {
+  createCipheriv,
+  createDecipheriv,
+  hkdfSync,
+  randomBytes,
+} from "node:crypto";
+import {
+  lstat,
+  opendir,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import type { IncomingMessage } from "node:http";
 import { readJson } from "./contract.ts";
 
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const GRACE_MS = 24 * 60 * 60 * 1000;
+const SESSION_MAGIC = Buffer.from("FGENC1", "ascii");
+const IV_BYTES = 12;
+const TAG_BYTES = 16;
+
+function deriveSessionKey(secret: string, sessionKey: string): Buffer {
+  return Buffer.from(
+    hkdfSync("sha256", secret, sessionKey, "forgia-pi-session-v1", 32),
+  );
+}
+
+export function encryptSessionPayload(
+  plaintext: Buffer,
+  secret: string,
+  sessionKey: string,
+): Buffer {
+  const key = deriveSessionKey(secret, sessionKey);
+  const iv = randomBytes(IV_BYTES);
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  const encrypted = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return Buffer.concat([SESSION_MAGIC, iv, tag, encrypted]);
+}
+
+export function decryptSessionPayload(
+  payload: Buffer,
+  secret: string,
+  sessionKey: string,
+): Buffer {
+  if (
+    payload.length < SESSION_MAGIC.length + IV_BYTES + TAG_BYTES ||
+    !payload.subarray(0, SESSION_MAGIC.length).equals(SESSION_MAGIC)
+  ) {
+    return payload;
+  }
+  const key = deriveSessionKey(secret, sessionKey);
+  const ivStart = SESSION_MAGIC.length;
+  const tagStart = ivStart + IV_BYTES;
+  const dataStart = tagStart + TAG_BYTES;
+  const iv = payload.subarray(ivStart, tagStart);
+  const tag = payload.subarray(tagStart, dataStart);
+  const ciphertext = payload.subarray(dataStart);
+  const decipher = createDecipheriv("aes-256-gcm", key, iv);
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+}
+
+export async function readDecryptedSessionFile(
+  path: string,
+  secret: string | undefined,
+  sessionKey: string,
+): Promise<Buffer | null> {
+  try {
+    const raw = await readFile(path);
+    return secret ? decryptSessionPayload(raw, secret, sessionKey) : raw;
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT")
+      return null;
+    throw error;
+  }
+}
+
+export async function writeEncryptedSessionFile(
+  path: string,
+  plaintext: Buffer,
+  secret: string | undefined,
+  sessionKey: string,
+): Promise<void> {
+  const payload = secret
+    ? encryptSessionPayload(plaintext, secret, sessionKey)
+    : plaintext;
+  const tmpPath = `${path}.${randomBytes(6).toString("hex")}.tmp`;
+  await writeFile(tmpPath, payload, { mode: 0o600 });
+  await rename(tmpPath, path);
+}
 export async function listSessionCandidates(
   root: string,
   after = "",

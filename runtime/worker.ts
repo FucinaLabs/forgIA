@@ -1,5 +1,6 @@
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Type } from "typebox";
 import {
@@ -31,6 +32,10 @@ import {
   workerFailure,
 } from "./errors.ts";
 import { interviewProposalSchema } from "../shared/schemas/interviews.ts";
+import {
+  readDecryptedSessionFile,
+  writeEncryptedSessionFile,
+} from "./session-files.ts";
 
 function emitStream(event: RuntimeStreamEvent) {
   process.stdout.write(JSON.stringify({ stream: event }) + "\n");
@@ -197,21 +202,63 @@ function readWorkerLimits() {
   return { maxToolCalls, agentTimeout };
 }
 
-function openInterviewSessionManager(
+function sessionEncryptionSecret(): string | undefined {
+  return (
+    process.env.FORGIA_SESSION_ENCRYPTION_KEY ||
+    process.env.BETTER_AUTH_SECRET ||
+    undefined
+  );
+}
+
+async function openInterviewSessionManager(
   input: InterviewInput,
   workspaceCwd: string,
-): Promise<SessionManager> {
+): Promise<{
+  sessionManager: SessionManager;
+  persistAndCleanup: () => Promise<void>;
+}> {
   const sessionsRoot = process.env.FORGIA_SESSIONS_DIR;
-  if (!input.sessionKey || !sessionsRoot)
-    return Promise.resolve(SessionManager.inMemory(workspaceCwd));
-  const sessionDir = join(sessionsRoot, input.sessionKey);
+  if (!input.sessionKey || !sessionsRoot) {
+    return {
+      sessionManager: SessionManager.inMemory(workspaceCwd),
+      persistAndCleanup: async () => {},
+    };
+  }
+  const sessionKey = input.sessionKey;
+  const sessionDir = join(sessionsRoot, sessionKey);
   const sessionFile = join(
     sessionDir,
     `epoch-${input.sessionEpoch ?? 0}.jsonl`,
   );
-  return mkdir(sessionDir, { recursive: true }).then(() =>
-    SessionManager.open(sessionFile, sessionDir, workspaceCwd),
+  await mkdir(sessionDir, { recursive: true });
+  const secret = sessionEncryptionSecret();
+  const tempDir = await mkdtemp(join(tmpdir(), "forgia-session-"));
+  const tempFile = join(tempDir, `epoch-${input.sessionEpoch ?? 0}.jsonl`);
+  const existing = await readDecryptedSessionFile(
+    sessionFile,
+    secret,
+    sessionKey,
   );
+  if (existing) await writeFile(tempFile, existing, { mode: 0o600 });
+  const sessionManager = SessionManager.open(tempFile, tempDir, workspaceCwd);
+  return {
+    sessionManager,
+    persistAndCleanup: async () => {
+      try {
+        const updated = await readFile(tempFile).catch(() => null);
+        if (updated) {
+          await writeEncryptedSessionFile(
+            sessionFile,
+            updated,
+            secret,
+            sessionKey,
+          );
+        }
+      } finally {
+        await rm(tempDir, { recursive: true, force: true });
+      }
+    },
+  };
 }
 
 function buildInitialSkillPrompt(
@@ -277,7 +324,8 @@ async function main(input: InterviewInput) {
     input.repositories,
   );
   const workspaceCwd = resolveWorkspaceCwd(confinedRepos, reposRoot);
-  const sessionManager = await openInterviewSessionManager(input, workspaceCwd);
+  const { sessionManager, persistAndCleanup } =
+    await openInterviewSessionManager(input, workspaceCwd);
 
   const isExistingSession = sessionManager
     .getEntries()
@@ -738,6 +786,7 @@ async function main(input: InterviewInput) {
     unsubscribe();
     session.dispose();
     credentialMap.clear();
+    await persistAndCleanup();
   }
 }
 

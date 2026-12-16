@@ -247,31 +247,23 @@ const publishConfirmBody = computed(() => {
       class="ds-stack-field"
       @submit="if (recoveryReady) confirming = true;"
     >
-      <div
-        v-for="(draft, index) in drafts"
-        :key="index"
-        :class="['ds-stack-field', index > 0 ? 'ds-section-divided' : '']"
-      >
-        <div
-          v-if="drafts.length > 1"
-          class="flex flex-wrap items-center justify-between ds-gap-related"
-        >
-          <div class="flex flex-wrap items-center ds-gap-related">
-            <h4 class="ds-type-component ds-font-semibold">
-              {{
-                index === 0
-                  ? tx("Ticket principale / Epic")
-                  : tx("Sotto-task {value0}", { value0: index })
-              }}
-            </h4>
-            <AppStatusBadge
-              v-if="publishedTickets[index]"
-              icon="i-lucide-circle-check"
-              status="success"
-              >{{ tx("Pubblicata") }}</AppStatusBadge
-            >
-          </div>
-          <div class="flex items-center ds-gap-related">
+      <div v-for="(draft, index) in drafts" :key="index" class="ds-stack-field">
+        <template v-if="index === 0">
+          <div
+            v-if="drafts.length > 1"
+            class="flex flex-wrap items-center justify-between ds-gap-related"
+          >
+            <div class="flex flex-wrap items-center ds-gap-related">
+              <h4 class="ds-type-component ds-font-semibold">
+                {{ tx("Ticket principale / Epic") }}
+              </h4>
+              <AppStatusBadge
+                v-if="publishedTickets[index]"
+                icon="i-lucide-circle-check"
+                status="success"
+                >{{ tx("Pubblicata") }}</AppStatusBadge
+              >
+            </div>
             <UButton
               v-if="publishedTickets[index]?.url"
               :to="publishedTickets[index]?.url"
@@ -284,73 +276,153 @@ const publishConfirmBody = computed(() => {
               icon="i-lucide-external-link"
               >{{ tx("Apri ticket pubblicato") }}</UButton
             >
-            <UButton
-              v-if="index > 0 && !publishedTickets[index] && !uncertain"
-              type="button"
-              color="neutral"
-              variant="ghost"
-              size="sm"
-              icon="i-lucide-trash-2"
-              :disabled="busy"
-              @click="removeTicket(index)"
-              >{{ tx("Rimuovi") }}</UButton
-            >
           </div>
-        </div>
-        <UFormField
-          :name="index === 0 ? 'title' : `additionalTickets.${index - 1}.title`"
-          :label="tx('Titolo proposto')"
-          required
-          ><AppInput
-            v-model="draft.title"
-            :maxlength="240"
-            :disabled="busy || uncertain || !!publishedTickets[index]"
-            class="w-full"
-        /></UFormField>
-        <UFormField
-          :name="
-            index === 0
-              ? 'description'
-              : `additionalTickets.${index - 1}.description`
-          "
-          :label="tx('Descrizione proposta')"
-          required
-          ><UTextarea
-            v-model="draft.description"
-            :maxlength="16000"
-            :rows="drafts.length > 1 ? 8 : 12"
-            :disabled="busy || uncertain || !!publishedTickets[index]"
-            class="w-full"
-        /></UFormField>
-        <UFormField
-          :name="
-            index === 0 ? 'criteria' : `additionalTickets.${index - 1}.criteria`
-          "
-          :label="tx('Criteri di accettazione')"
-          :description="tx('Un criterio per riga.')"
-          required
-          ><UTextarea
-            v-model="draft.criteria"
-            :maxlength="30000"
-            :rows="drafts.length > 1 ? 6 : 10"
-            :disabled="busy || uncertain || !!publishedTickets[index]"
-            class="w-full"
-        /></UFormField>
-        <UFormField
-          :name="
-            index === 0
-              ? 'openQuestions'
-              : `additionalTickets.${index - 1}.openQuestions`
-          "
-          :label="tx('Punti aperti')"
-          :description="tx('Un punto per riga. Facoltativo.')"
-          ><UTextarea
-            v-model="draft.openQuestions"
-            :maxlength="20000"
-            :rows="4"
-            :disabled="busy || uncertain || !!publishedTickets[index]"
-            class="w-full"
-        /></UFormField>
+          <UFormField name="title" :label="tx('Titolo proposto')" required
+            ><AppInput
+              v-model="draft.title"
+              :maxlength="240"
+              :disabled="busy || uncertain || !!publishedTickets[index]"
+              class="w-full"
+          /></UFormField>
+          <UFormField
+            name="description"
+            :label="tx('Descrizione proposta')"
+            required
+            ><UTextarea
+              v-model="draft.description"
+              :maxlength="16000"
+              :rows="drafts.length > 1 ? 8 : 12"
+              :disabled="busy || uncertain || !!publishedTickets[index]"
+              class="w-full"
+          /></UFormField>
+          <UFormField
+            name="criteria"
+            :label="tx('Criteri di accettazione')"
+            :description="tx('Un criterio per riga.')"
+            required
+            ><UTextarea
+              v-model="draft.criteria"
+              :maxlength="30000"
+              :rows="drafts.length > 1 ? 6 : 10"
+              :disabled="busy || uncertain || !!publishedTickets[index]"
+              class="w-full"
+          /></UFormField>
+          <UFormField
+            name="openQuestions"
+            :label="tx('Punti aperti')"
+            :description="tx('Un punto per riga. Facoltativo.')"
+            ><UTextarea
+              v-model="draft.openQuestions"
+              :maxlength="20000"
+              :rows="4"
+              :disabled="busy || uncertain || !!publishedTickets[index]"
+              class="w-full"
+          /></UFormField>
+        </template>
+        <details
+          v-else
+          class="ds-chat-details ds-bg-elevated ds-outline ds-border ds-radius-container ds-p-related"
+        >
+          <summary class="cursor-pointer">
+            <span class="flex items-center justify-between ds-gap-related">
+              <span class="flex min-w-0 flex-1 items-center ds-gap-related">
+                <span class="ds-type-component ds-font-semibold shrink-0">
+                  {{ tx("Sotto-task {value0}", { value0: index }) }}
+                </span>
+                <span
+                  v-if="draft.title.trim()"
+                  class="ds-type-body ds-text-muted min-w-0 truncate"
+                  :title="draft.title.trim()"
+                >
+                  · {{ draft.title.trim() }}
+                </span>
+                <AppStatusBadge
+                  v-if="publishedTickets[index]"
+                  icon="i-lucide-circle-check"
+                  status="success"
+                  >{{ tx("Pubblicata") }}</AppStatusBadge
+                >
+              </span>
+              <span class="flex items-center ds-gap-related shrink-0">
+                <UButton
+                  v-if="publishedTickets[index]?.url"
+                  :to="publishedTickets[index]?.url"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  color="neutral"
+                  variant="link"
+                  size="sm"
+                  class="ds-inline-link"
+                  icon="i-lucide-external-link"
+                  @click.stop
+                  >{{ tx("Apri ticket pubblicato") }}</UButton
+                >
+                <UButton
+                  v-if="!publishedTickets[index] && !uncertain"
+                  type="button"
+                  color="neutral"
+                  variant="ghost"
+                  size="sm"
+                  icon="i-lucide-trash-2"
+                  :disabled="busy"
+                  @click.prevent.stop="removeTicket(index)"
+                  >{{ tx("Rimuovi") }}</UButton
+                >
+                <UIcon
+                  name="i-lucide-chevron-down"
+                  class="ds-size-icon shrink-0 ds-chat-details-chevron"
+                  aria-hidden="true"
+                />
+              </span>
+            </span>
+          </summary>
+          <div class="ds-stack-field ds-mt-field">
+            <UFormField
+              :name="`additionalTickets.${index - 1}.title`"
+              :label="tx('Titolo proposto')"
+              required
+              ><AppInput
+                v-model="draft.title"
+                :maxlength="240"
+                :disabled="busy || uncertain || !!publishedTickets[index]"
+                class="w-full"
+            /></UFormField>
+            <UFormField
+              :name="`additionalTickets.${index - 1}.description`"
+              :label="tx('Descrizione proposta')"
+              required
+              ><UTextarea
+                v-model="draft.description"
+                :maxlength="16000"
+                :rows="8"
+                :disabled="busy || uncertain || !!publishedTickets[index]"
+                class="w-full"
+            /></UFormField>
+            <UFormField
+              :name="`additionalTickets.${index - 1}.criteria`"
+              :label="tx('Criteri di accettazione')"
+              :description="tx('Un criterio per riga.')"
+              required
+              ><UTextarea
+                v-model="draft.criteria"
+                :maxlength="30000"
+                :rows="6"
+                :disabled="busy || uncertain || !!publishedTickets[index]"
+                class="w-full"
+            /></UFormField>
+            <UFormField
+              :name="`additionalTickets.${index - 1}.openQuestions`"
+              :label="tx('Punti aperti')"
+              :description="tx('Un punto per riga. Facoltativo.')"
+              ><UTextarea
+                v-model="draft.openQuestions"
+                :maxlength="20000"
+                :rows="4"
+                :disabled="busy || uncertain || !!publishedTickets[index]"
+                class="w-full"
+            /></UFormField>
+          </div>
+        </details>
       </div>
       <UAlert
         v-if="!uncertain && hasOpenQuestions"

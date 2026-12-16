@@ -225,6 +225,37 @@ watch(
   },
   { immediate: true },
 );
+const orderedTickets = computed(() => {
+  const items = data.value?.items ?? [];
+  const byId = new Set(items.map((item) => item.id));
+  const childrenByParent = new Map<string, Ticket[]>();
+  const roots: Ticket[] = [];
+  for (const item of items) {
+    if (item.parentId && byId.has(item.parentId)) {
+      const list = childrenByParent.get(item.parentId) ?? [];
+      list.push(item);
+      childrenByParent.set(item.parentId, list);
+    } else {
+      roots.push(item);
+    }
+  }
+  const ordered: Array<Ticket & { isGroupedChild?: boolean }> = [];
+  for (const root of roots) {
+    ordered.push(root);
+    for (const child of childrenByParent.get(root.id) ?? []) {
+      ordered.push({ ...child, isGroupedChild: true });
+    }
+  }
+  return ordered;
+});
+const childCounts = computed(() => {
+  const counts = new Map<string, number>();
+  for (const item of orderedTickets.value) {
+    if (item.isGroupedChild && item.parentId)
+      counts.set(item.parentId, (counts.get(item.parentId) ?? 0) + 1);
+  }
+  return counts;
+});
 </script>
 <template>
   <section :aria-label="tx('Progetto esterno')" class="min-w-0 ds-stack-field">
@@ -321,7 +352,7 @@ watch(
       </AppToolbar>
       <AppDataTable
         fixed
-        :data="data?.items ?? []"
+        :data="orderedTickets"
         :search="false"
         :paginate="false"
         :loading="tickets.isFetching.value"
@@ -350,18 +381,48 @@ watch(
         ]"
       >
         <template #subject-cell="{ row }">
-          <div class="min-w-0 ds-stack-micro">
-            <div
-              class="ds-font-semibold break-words ds-clamp-2"
-              :title="row.original.subject"
-            >
-              {{ row.original.subject }}
-            </div>
-            <div class="ds-type-metadata ds-text-muted break-words">
-              #{{ row.original.id
-              }}<template v-if="row.original.priority">
-                · {{ row.original.priority }}</template
-              >
+          <div class="flex min-w-0 items-start ds-gap-related">
+            <UIcon
+              v-if="row.original.isGroupedChild"
+              name="i-lucide-corner-down-right"
+              class="ds-size-icon-small shrink-0 ds-text-muted ds-mt-micro"
+              aria-hidden="true"
+            />
+            <div class="min-w-0 flex-1 ds-stack-micro">
+              <div class="flex flex-wrap items-center ds-gap-micro">
+                <span
+                  class="ds-font-semibold break-words ds-clamp-2"
+                  :title="row.original.subject"
+                >
+                  {{ row.original.subject }}
+                </span>
+                <UBadge
+                  v-if="childCounts.get(row.original.id)"
+                  color="neutral"
+                  variant="soft"
+                >
+                  {{
+                    tx("Principale · {value0} sotto-task", {
+                      value0: childCounts.get(row.original.id)!,
+                    })
+                  }}
+                </UBadge>
+              </div>
+              <div class="ds-type-metadata ds-text-muted break-words">
+                #{{ row.original.id
+                }}<template v-if="row.original.priority">
+                  · {{ row.original.priority }}</template
+                ><template
+                  v-if="!row.original.isGroupedChild && row.original.parentId"
+                >
+                  ·
+                  {{
+                    tx("Sotto-task di #{value0}", {
+                      value0: row.original.parentId,
+                    })
+                  }}</template
+                >
+              </div>
             </div>
           </div>
         </template>

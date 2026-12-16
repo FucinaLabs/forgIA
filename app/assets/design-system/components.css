@@ -117,7 +117,8 @@
   top: 0;
   z-index: var(--ds-layer-sticky-z-index);
   background: var(--forgia-bg);
-  padding-block-end: calc(var(--ds-space-unit) * 2);
+  border: var(--ds-border-width) solid var(--forgia-border-strong);
+  border-radius: var(--ds-radius-container);
 }
 .ds-slideover-wide {
   max-width: var(--ds-modal-md);

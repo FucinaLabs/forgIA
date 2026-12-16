@@ -358,7 +358,7 @@ export async function removeInterviewAttachment(
   return listInterviewAttachmentsInScope(actor, projectId, interviewId);
 }
 
-export async function readInterviewAttachmentImage(
+export async function readInterviewAttachmentContent(
   actor: string,
   projectId: string,
   interviewId: string,
@@ -375,13 +375,27 @@ export async function readInterviewAttachmentImage(
     ).rowCount;
     if (!own) fail(404, "Intervista non trovata.");
     const row = (
-      await db.query<{ mimeType: string; content: Buffer | null }>(
-        "SELECT mime_type AS \"mimeType\",content FROM forgia_interview_attachment WHERE id=$1 AND interview_id=$2 AND kind='image'",
+      await db.query<{
+        kind: "image" | "text" | "link";
+        mimeType: string;
+        content: Buffer | null;
+        textContent: string | null;
+      }>(
+        "SELECT kind,mime_type AS \"mimeType\",content,text_content AS \"textContent\" FROM forgia_interview_attachment WHERE id=$1 AND interview_id=$2 AND kind IN ('image','text')",
         [attachmentId, interviewId],
       )
     ).rows[0];
-    if (!row?.content) fail(404, "Allegato non disponibile.");
-    return { mimeType: row.mimeType, content: row.content };
+    if (!row) fail(404, "Allegato non disponibile.");
+    if (row.kind === "image" && row.content) {
+      return { mimeType: row.mimeType, content: row.content };
+    }
+    if (row.kind === "text" && row.textContent !== null) {
+      return {
+        mimeType: "text/plain; charset=utf-8",
+        content: Buffer.from(row.textContent, "utf8"),
+      };
+    }
+    fail(404, "Allegato non disponibile.");
   });
 }
 

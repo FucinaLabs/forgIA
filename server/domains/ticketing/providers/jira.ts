@@ -26,6 +26,7 @@ const issue = z.object({
     assignee: z.object({ accountId: z.string() }).nullable(),
     status: reference,
     priority: z.object({ name: z.string() }).nullable().optional(),
+    parent: z.object({ id: z.string() }).nullable().optional(),
     updated: z.string(),
     description: z.unknown().optional(),
     comment: z
@@ -201,6 +202,7 @@ function normalize(
     subject: value.fields.summary,
     status: value.fields.status.name,
     priority: value.fields.priority?.name ?? "",
+    ...(value.fields.parent ? { parentId: value.fields.parent.id } : {}),
     updatedAt: value.fields.updated,
     url: new URL(
       `browse/${encodeURIComponent(value.key)}`,

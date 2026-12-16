@@ -81,6 +81,7 @@ export interface Ticket {
   revisionTag?: string;
   lockVersion?: number;
   id: string;
+  parentId?: string;
   subject: string;
   status: string;
   priority: string;

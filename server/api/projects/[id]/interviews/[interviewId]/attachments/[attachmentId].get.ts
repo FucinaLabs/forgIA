@@ -2,7 +2,7 @@ import { z } from "zod";
 import { requireMember } from "../../../../../../lib/identity";
 import { fail } from "../../../../../../lib/security";
 import { projectId } from "../../../../../../domains/projects/http";
-import { readInterviewAttachmentImage } from "../../../../../../domains/interviews/attachments";
+import { readInterviewAttachmentContent } from "../../../../../../domains/interviews/attachments";
 
 export default defineEventHandler(async (event) => {
   const actor = await requireMember(event);
@@ -13,7 +13,7 @@ export default defineEventHandler(async (event) => {
     !z.uuid().safeParse(attachmentId).success
   )
     fail(404, "Allegato non trovato.");
-  const file = await readInterviewAttachmentImage(
+  const file = await readInterviewAttachmentContent(
     actor.id,
     projectId(event),
     interviewId,

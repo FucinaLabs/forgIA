@@ -984,7 +984,7 @@ watch(
                       >
                       <a
                         v-else-if="
-                          att.kind === 'image' &&
+                          (att.kind === 'image' || att.kind === 'text') &&
                           activeAttachmentIds.has(att.id)
                         "
                         :href="`/api/projects/${props.projectId}/interviews/${props.id}/attachments/${att.id}`"
@@ -1271,7 +1271,10 @@ watch(
                       >{{ tx("Allega file") }}</AppIconAction
                     >
                     <UButton
-                      v-if="data.state === 'question' && !publicationStarted"
+                      v-if="
+                        !publicationStarted &&
+                        ['ready', 'question', 'running'].includes(data.state)
+                      "
                       type="button"
                       color="neutral"
                       variant="outline"
@@ -1283,6 +1286,7 @@ watch(
                       "
                       :disabled="
                         busy ||
+                        data.state !== 'question' ||
                         showingPendingTurn ||
                         data.output?.contextDirty ||
                         (!!data.output?.pendingContext && !!data.draftAnswer)
@@ -1315,36 +1319,6 @@ watch(
                   </div>
                 </div>
               </UForm>
-              <details v-if="data.usage" class="ds-chat-details ds-stack-micro">
-                <summary
-                  class="flex items-center ds-gap-micro cursor-pointer ds-type-metadata ds-text-muted"
-                >
-                  <UIcon
-                    name="i-lucide-chevron-down"
-                    class="ds-size-icon-small ds-chat-details-chevron"
-                    aria-hidden="true"
-                  />
-                  <span>{{ tx("Consumo token") }}</span>
-                </summary>
-                <p class="ds-type-metadata ds-text-muted">
-                  {{
-                    tx(
-                      "Consumo rilevato: {input} token in ingresso · {output} in uscita",
-                      {
-                        input: formatTokens(
-                          data.usage.input +
-                            data.usage.cacheRead +
-                            data.usage.cacheWrite,
-                        ),
-                        output: formatTokens(data.usage.output),
-                      },
-                    )
-                  }}
-                </p>
-                <p class="ds-type-metadata ds-text-muted">
-                  {{ tx("Include i turni completati con dati disponibili.") }}
-                </p>
-              </details>
             </div>
           </div>
         </template>
@@ -1379,17 +1353,34 @@ watch(
         <div
           class="min-w-0 flex-1 ds-stack-field ds-divider-top ds-border ds-pt-group"
         >
-          <p
+          <div
             v-if="data.output?.contextDirty"
             role="status"
-            class="ds-type-body ds-text-warning ds-font-medium"
+            class="ds-bg-elevated ds-outline ds-border ds-radius-container ds-p-related flex flex-wrap items-center justify-between ds-gap-related"
           >
-            {{
-              tx(
-                "Hai modificato il contesto. Aggiorna l’analisi prima di continuare o pubblicare.",
-              )
-            }}
-          </p>
+            <div class="min-w-0 ds-stack-micro">
+              <AppStatusBadge
+                status="warning"
+                icon="i-lucide-triangle-alert"
+                class="w-fit"
+              >
+                {{ tx("Contesto modificato") }}
+              </AppStatusBadge>
+              <p class="ds-type-body ds-text-muted">
+                {{ tx("Aggiorna l’analisi prima di continuare o pubblicare.") }}
+              </p>
+            </div>
+            <UButton
+              icon="i-lucide-refresh-cw"
+              :disabled="
+                busy ||
+                publicationStarted ||
+                !['question', 'proposal'].includes(data.state)
+              "
+              @click="turn(true)"
+              >{{ tx("Aggiorna analisi") }}</UButton
+            >
+          </div>
           <p
             v-else-if="data.output?.pendingContext && data.draftAnswer"
             role="status"
@@ -1400,9 +1391,7 @@ watch(
           <details
             class="ds-chat-details"
             :open="
-              !!data.output?.contextDirty ||
-              (!!data.output?.pendingContext && !!data.draftAnswer) ||
-              undefined
+              (!!data.output?.pendingContext && !!data.draftAnswer) || undefined
             "
           >
             <summary class="cursor-pointer">
@@ -1520,19 +1509,43 @@ watch(
                     busy ||
                     publicationStarted ||
                     !['question', 'proposal'].includes(data?.state || '') ||
-                    (!additional.trim() && !data?.output?.contextDirty)
+                    !additional.trim()
                   "
                   @click="turn(true)"
-                  >{{
-                    tx(
-                      data?.output?.contextDirty
-                        ? "Aggiorna analisi"
-                        : "Invia informazioni",
-                    )
-                  }}</UButton
+                  >{{ tx("Invia informazioni") }}</UButton
                 >
               </AppFormActions>
             </div>
+          </details>
+          <details v-if="data.usage" class="ds-chat-details ds-stack-micro">
+            <summary
+              class="flex items-center ds-gap-micro cursor-pointer ds-type-metadata ds-text-muted"
+            >
+              <UIcon
+                name="i-lucide-chevron-down"
+                class="ds-size-icon-small ds-chat-details-chevron"
+                aria-hidden="true"
+              />
+              <span>{{ tx("Consumo token") }}</span>
+            </summary>
+            <p class="ds-type-metadata ds-text-muted">
+              {{
+                tx(
+                  "Consumo rilevato: {input} token in ingresso · {output} in uscita",
+                  {
+                    input: formatTokens(
+                      data.usage.input +
+                        data.usage.cacheRead +
+                        data.usage.cacheWrite,
+                    ),
+                    output: formatTokens(data.usage.output),
+                  },
+                )
+              }}
+            </p>
+            <p class="ds-type-metadata ds-text-muted">
+              {{ tx("Include i turni completati con dati disponibili.") }}
+            </p>
           </details>
         </div>
       </div>

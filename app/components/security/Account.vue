@@ -152,76 +152,91 @@ const title = computed(() =>
       </template>
     </AppSection>
     <div v-else class="w-full ds-stack-section">
-      <AppSection>
-        <div class="flex items-center justify-between ds-gap-field">
+      <AppSection variant="framed">
+        <template #heading>
+          <div class="flex items-center justify-between ds-gap-field">
+            <h2
+              class="flex items-center ds-gap-related ds-type-section ds-font-semibold"
+            >
+              <UIcon
+                name="i-lucide-shield-check"
+                class="ds-size-icon-large ds-text-link"
+                aria-hidden="true"
+              />{{ tx("App autenticatore") }}
+            </h2>
+            <AppStatusBadge icon="i-lucide-shield-check">{{
+              tx("Attiva")
+            }}</AppStatusBadge>
+          </div>
+        </template>
+        <div class="ds-stack-section">
+          <p class="ds-type-body ds-text-muted">
+            {{
+              tx(
+                "La MFA è obbligatoria. A ogni nuovo accesso inserirai password e codice TOTP, oppure un codice di recupero.",
+              )
+            }}
+          </p>
+        </div>
+      </AppSection>
+      <AppSection variant="framed">
+        <template #heading>
           <h2
             class="flex items-center ds-gap-related ds-type-section ds-font-semibold"
           >
             <UIcon
-              name="i-lucide-shield-check"
+              name="i-lucide-key-round"
               class="ds-size-icon-large ds-text-link"
               aria-hidden="true"
-            />{{ tx("App autenticatore") }}
+            />{{ tx("Codici di recupero") }}
           </h2>
-          <AppStatusBadge icon="i-lucide-shield-check">{{
-            tx("Attiva")
-          }}</AppStatusBadge>
-        </div>
-        <p class="ds-mt-field ds-type-body ds-text-muted">
-          {{
-            tx(
-              "La MFA è obbligatoria. A ogni nuovo accesso inserirai password e codice TOTP, oppure un codice di recupero.",
-            )
-          }}
-        </p>
-      </AppSection>
-      <AppSection variant="divided">
-        <h2
-          class="flex items-center ds-gap-related ds-type-section ds-font-semibold"
-        >
-          <UIcon
-            name="i-lucide-key-round"
-            class="ds-size-icon-large ds-text-link"
-            aria-hidden="true"
-          />{{ tx("Codici di recupero") }}
-        </h2>
-        <p class="ds-mt-field ds-type-body ds-text-muted">
-          {{
-            tx(
-              "Hai esaurito o smarrito i codici? Generane di nuovi. Tutti i codici precedenti verranno invalidati.",
-            )
-          }}
-        </p>
-        <UForm
-          :schema="localizedSchema(passwordSchema)"
-          :state="credentials"
-          class="ds-mt-section w-full ds-max-w-picker ds-stack-section"
-          @submit="regenerate"
-        >
-          <UFormField
-            :label="tx('Conferma la tua password')"
-            name="password"
-            required
-            ><AppInput
-              v-model="credentials.password"
-              type="password"
-              autocomplete="current-password"
-              :maxlength="128"
+        </template>
+        <div class="ds-stack-section">
+          <p class="ds-type-body ds-text-muted">
+            {{
+              tx(
+                "Hai esaurito o smarrito i codici? Generane di nuovi. Tutti i codici precedenti verranno invalidati.",
+              )
+            }}
+          </p>
+          <UForm
+            :schema="localizedSchema(passwordSchema)"
+            :state="credentials"
+            class="w-full ds-stack-section"
+            @submit="regenerate"
+          >
+            <UFormField
+              :label="tx('Conferma la tua password')"
+              name="password"
               class="w-full"
               required
-          /></UFormField>
-          <AppNotice color="error" :description="error" />
-          <AppFormActions align="start"
-            ><UButton
-              type="submit"
-              color="neutral"
-              variant="outline"
-              :loading="busy"
             >
-              {{ tx("Genera nuovi codici") }}
-            </UButton></AppFormActions
-          >
-        </UForm>
+              <div
+                class="flex flex-wrap items-center justify-between ds-gap-section"
+              >
+                <AppInput
+                  v-model="credentials.password"
+                  type="password"
+                  autocomplete="current-password"
+                  :maxlength="128"
+                  class="w-full sm:ds-w-picker"
+                  required
+                />
+                <AppFormActions
+                  ><UButton
+                    type="submit"
+                    color="neutral"
+                    variant="outline"
+                    :loading="busy"
+                  >
+                    {{ tx("Genera nuovi codici") }}
+                  </UButton></AppFormActions
+                >
+              </div>
+            </UFormField>
+            <AppNotice color="error" :description="error" />
+          </UForm>
+        </div>
       </AppSection>
     </div>
   </section>

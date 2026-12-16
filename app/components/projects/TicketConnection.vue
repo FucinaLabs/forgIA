@@ -304,7 +304,7 @@ const childCounts = computed(() => {
     </InterviewsList>
     <AppSection
       class="ds-stack-section"
-      :variant="canInterview ? 'divided' : 'plain'"
+      variant="plain"
       :aria-label="tx('Ticket assegnati a me')"
     >
       <AppNotice

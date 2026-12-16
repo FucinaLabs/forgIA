@@ -339,7 +339,7 @@ async function savePerson(input: RoleAssignmentsInput) {
         <AppSection
           v-for="role in roleRows"
           :key="role.id"
-          variant="surface"
+          variant="plain"
           class="ds-stack-field min-w-0"
         >
           <div class="flex items-start justify-between ds-gap-related">

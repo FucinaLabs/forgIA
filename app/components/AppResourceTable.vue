@@ -97,7 +97,7 @@ const columns = computed<TableColumn<Resource>[]>(() => [
     <AppSection
       v-for="item in data"
       :key="item.id"
-      variant="surface"
+      variant="plain"
       class="ds-stack-field min-w-0"
     >
       <div class="flex items-center ds-gap-compact min-w-0">

@@ -383,45 +383,6 @@ summary:focus-visible {
   width: 100%;
   min-width: 0;
 }
-.ds-section-surface {
-  border-radius: var(--ds-radius-container);
-  border: var(--ds-border-width) solid var(--forgia-border);
-  background: var(--forgia-panel);
-  box-shadow: none;
-  padding: var(--ds-card);
-}
-.ds-section-surface.ds-section-has-heading {
-  overflow: hidden;
-  padding: 0;
-}
-.ds-section-surface.ds-section-has-heading > .ds-section-heading {
-  margin-block-end: 0;
-  padding: var(--ds-card);
-  padding-block-end: var(--ds-field);
-}
-.ds-section-surface.ds-section-has-heading > :not(.ds-section-heading) {
-  padding: var(--ds-card);
-  padding-block-start: 0;
-}
-.ds-section-filled {
-  overflow: hidden;
-  border-radius: var(--ds-radius-container);
-  background: var(--forgia-panel);
-  box-shadow: none;
-  padding: var(--ds-card);
-}
-.ds-section-filled.ds-section-has-heading {
-  padding: 0;
-}
-.ds-section-filled.ds-section-has-heading > .ds-section-heading {
-  margin-block-end: 0;
-  padding: var(--ds-card);
-  padding-block-end: var(--ds-field);
-}
-.ds-section-filled.ds-section-has-heading > :not(.ds-section-heading) {
-  padding: var(--ds-card);
-  padding-block-start: 0;
-}
 .ds-section-framed {
   overflow: hidden;
   border: var(--ds-border-width) solid var(--forgia-border);
@@ -450,10 +411,6 @@ summary:focus-visible {
   background: var(--forgia-panel);
   padding: var(--ds-card);
   padding-block-start: var(--ds-field);
-}
-.ds-section-divided {
-  border-block-start: var(--ds-border-width) solid var(--forgia-border);
-  padding-block-start: var(--ds-section-gap);
 }
 .ds-page-heading {
   margin-block-end: var(--ds-section-gap);

@@ -485,7 +485,7 @@ async function remove() {
         <AppSection
           v-for="row in filteredRows"
           :key="row.id"
-          variant="surface"
+          variant="plain"
           class="ds-stack-field min-w-0"
         >
           <div class="flex items-center ds-gap-compact min-w-0">

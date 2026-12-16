@@ -102,6 +102,7 @@ async function submit() {
         ? tx('Scadenza degli inviti')
         : tx('Dati dell’organizzazione')
     "
+    :icon="section === 'invitations' ? 'i-lucide-clock' : 'i-lucide-building-2'"
   >
     <UForm
       :schema="localizedSchema(schema)"
@@ -118,11 +119,9 @@ async function submit() {
               )
             }}
           </p>
-          <div class="flex flex-wrap items-end justify-between ds-gap-section">
-            <UFormField
-              name="invitationTtlHours"
-              required
-              class="w-full sm:w-auto"
+          <UFormField name="invitationTtlHours" required class="w-full">
+            <div
+              class="flex flex-wrap items-center justify-between ds-gap-section"
             >
               <div class="flex items-center ds-gap-micro">
                 <AppInput
@@ -136,18 +135,18 @@ async function submit() {
                 />
                 <span class="ds-type-body ds-text-muted">{{ tx("ore") }}</span>
               </div>
-            </UFormField>
-            <AppFormActions>
-              <UButton
-                type="submit"
-                color="neutral"
-                variant="outline"
-                :loading="isPending || logoBusy"
-              >
-                {{ tx("Salva durata") }}
-              </UButton>
-            </AppFormActions>
-          </div>
+              <AppFormActions>
+                <UButton
+                  type="submit"
+                  color="neutral"
+                  variant="outline"
+                  :loading="isPending || logoBusy"
+                >
+                  {{ tx("Salva durata") }}
+                </UButton>
+              </AppFormActions>
+            </div>
+          </UFormField>
         </div>
       </template>
       <template v-else>

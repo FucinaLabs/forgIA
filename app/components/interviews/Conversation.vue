@@ -1578,7 +1578,7 @@ watch(
           :key="ticketIndex"
           :class="[
             'ds-stack-field',
-            ticketIndex > 0 ? 'ds-section-divided' : '',
+            ticketIndex > 0 ? 'ds-divider-top ds-border ds-pt-section' : '',
           ]"
         >
           <p

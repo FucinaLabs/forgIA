@@ -56,7 +56,7 @@ onServerPrefetch(async () => {
       <AppSection
         v-for="item in items"
         :key="`${item.type}:${item.id}`"
-        variant="surface"
+        variant="plain"
         class="flex items-start justify-between ds-gap-compact min-w-0"
       >
         <div class="flex min-w-0 flex-1 items-start ds-gap-compact">

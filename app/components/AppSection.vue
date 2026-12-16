@@ -2,7 +2,8 @@
 defineProps<{
   title?: string;
   description?: string;
-  variant?: "plain" | "surface" | "divided" | "filled" | "framed";
+  icon?: string;
+  variant?: "plain" | "framed";
 }>();
 </script>
 
@@ -10,26 +11,36 @@ defineProps<{
   <section
     class="ds-section"
     :class="[
-      variant === 'filled'
-        ? 'ds-section-filled'
-        : variant === 'framed'
-          ? 'ds-section-framed'
-          : variant === 'surface'
-            ? 'ds-section-surface'
-            : variant === 'divided'
-              ? 'ds-section-divided'
-              : '',
-      title || description ? 'ds-stack-field ds-section-has-heading' : '',
+      variant === 'framed' ? 'ds-section-framed' : '',
+      title || description || $slots.heading
+        ? 'ds-stack-field ds-section-has-heading'
+        : '',
     ]"
   >
     <div
-      v-if="title || description"
+      v-if="title || description || $slots.heading"
       class="ds-section-heading ds-stack-related"
     >
-      <h2 v-if="title" class="ds-type-section ds-font-semibold">{{ title }}</h2>
-      <p v-if="description" class="ds-type-body ds-text-muted">
-        {{ description }}
-      </p>
+      <slot name="heading">
+        <h2
+          v-if="title"
+          :class="[
+            icon ? 'flex items-center ds-gap-related' : '',
+            'ds-type-section ds-font-semibold',
+          ]"
+        >
+          <UIcon
+            v-if="icon"
+            :name="icon"
+            class="ds-size-icon-large ds-text-link"
+            aria-hidden="true"
+          />
+          {{ title }}
+        </h2>
+        <p v-if="description" class="ds-type-body ds-text-muted">
+          {{ description }}
+        </p>
+      </slot>
     </div>
     <slot />
   </section>

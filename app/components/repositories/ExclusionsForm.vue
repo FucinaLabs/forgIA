@@ -98,15 +98,6 @@ async function save() {
 
 <template>
   <div class="ds-stack-section" :aria-busy="query.isFetching.value">
-    <div class="ds-stack-micro">
-      <p class="ds-type-body ds-text-muted">
-        {{
-          tx(
-            "Impedisci all’AI di consultare file e cartelle dei repository. Le regole di ForgIA e dell’installazione valgono per tutti. L’organizzazione e il repository possono aggiungerne altre.",
-          )
-        }}
-      </p>
-    </div>
     <AppNotice
       v-if="query.error.value"
       :trigger="query.error.value"
@@ -126,7 +117,7 @@ async function save() {
     <div v-if="baseline" class="ds-exclusions-layout">
       <div class="ds-exclusions-main">
         <AppSection
-          variant="surface"
+          variant="framed"
           :title="
             organization
               ? tx('Regole dell’organizzazione')
@@ -139,6 +130,11 @@ async function save() {
             class="ds-stack-field"
             @submit="save"
           >
+            <p v-if="organization" class="ds-type-metadata ds-text-muted">
+              {{
+                `${sourceDescriptions.organization} ${tx("Le interviste già avviate conservano le regole precedenti.")}`
+              }}
+            </p>
             <UFormField name="text">
               <UTextarea
                 v-model="state.text"
@@ -157,15 +153,8 @@ async function save() {
             <AppNotice color="error" :description="action.error.value" />
             <div
               v-if="editable"
-              class="flex flex-wrap items-center justify-between ds-gap-compact"
+              class="flex flex-wrap justify-end ds-gap-compact"
             >
-              <p class="ds-type-metadata ds-text-muted">
-                {{
-                  tx(
-                    "Le interviste già avviate conservano le regole precedenti.",
-                  )
-                }}
-              </p>
               <UButton
                 type="submit"
                 :loading="action.busy.value"
@@ -177,42 +166,44 @@ async function save() {
           </UForm>
         </AppSection>
 
-        <AppSection variant="divided" :title="tx('Verifica un percorso')">
-          <AppInput
-            v-model="testPath"
-            :class="[
-              'w-full ds-font-mono',
-              pathCheckResult
-                ? pathCheckResult.excluded
-                  ? 'ds-exclusions-check-warning'
-                  : 'ds-exclusions-check-success'
-                : undefined,
-            ]"
-            :color="
-              pathCheckResult
-                ? pathCheckResult.excluded
-                  ? 'warning'
-                  : 'success'
-                : undefined
-            "
-            :highlight="!!pathCheckResult"
-            :placeholder="'backend/secrets/prod.json'"
-            :aria-label="tx('Verifica un percorso')"
-            :aria-invalid="pathCheckResult?.excluded || undefined"
-          />
+        <AppSection variant="framed" :title="tx('Verifica un percorso')">
+          <div class="ds-stack-field">
+            <p class="ds-type-metadata ds-text-muted">
+              {{ tx("Verifica basata sulle regole salvate.") }}
+            </p>
+            <AppInput
+              v-model="testPath"
+              :class="[
+                'w-full ds-font-mono',
+                pathCheckResult
+                  ? pathCheckResult.excluded
+                    ? 'ds-exclusions-check-warning'
+                    : 'ds-exclusions-check-success'
+                  : undefined,
+              ]"
+              :color="
+                pathCheckResult
+                  ? pathCheckResult.excluded
+                    ? 'warning'
+                    : 'success'
+                  : undefined
+              "
+              :highlight="!!pathCheckResult"
+              :placeholder="'backend/secrets/prod.json'"
+              :aria-label="tx('Verifica un percorso')"
+              :aria-invalid="pathCheckResult?.excluded || undefined"
+            />
+          </div>
         </AppSection>
       </div>
 
-      <AppSection
-        variant="filled"
-        :title="tx('Protezioni attive')"
-        :description="
-          tx(
-            'Queste regole si sommano e indicano da dove proviene ogni protezione.',
-          )
-        "
-      >
+      <AppSection variant="framed" :title="tx('Protezioni attive')">
         <div class="ds-stack-field">
+          <p class="ds-type-body ds-text-muted">
+            {{
+              tx("Le regole di ForgIA e dell’installazione valgono per tutti.")
+            }}
+          </p>
           <div
             v-for="(group, index) in baseline.inherited"
             :key="group.source"
@@ -239,10 +230,7 @@ async function save() {
                 {{ sourceDescriptions[group.source] }}
               </p>
             </div>
-            <ul
-              v-if="group.rules.length"
-              class="flex flex-wrap ds-gap-micro"
-            >
+            <ul v-if="group.rules.length" class="flex flex-wrap ds-gap-micro">
               <li
                 v-for="rule in group.rules"
                 :key="rule"

@@ -66,7 +66,7 @@ const companyLinks = computed(() => [
         {
           to: "/impostazioni",
           get label() {
-            return tx("Impostazioni");
+            return tx("Organizzazione");
           },
           icon: "i-lucide-settings",
         },
@@ -91,7 +91,7 @@ const links = computed(() =>
     ? [
         {
           to: "/impostazioni",
-          label: tx("Generali"),
+          label: tx("Profilo"),
           icon: "i-lucide-settings",
         },
         {
@@ -259,7 +259,7 @@ const { visible: shortcutsVisible } = useAltShortcuts({
       aria-keyshortcuts="Alt+0"
       ><span v-if="!collapsed" class="min-w-0 flex-1 text-left">{{
         settingsPage
-          ? tx("Torna all’organizzazione")
+          ? tx("Torna indietro")
           : project
             ? fromClient && identity?.capabilities.includes("clients.view")
               ? tx("Torna al cliente")

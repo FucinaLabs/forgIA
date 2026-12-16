@@ -422,6 +422,35 @@ summary:focus-visible {
   padding: var(--ds-card);
   padding-block-start: 0;
 }
+.ds-section-framed {
+  overflow: hidden;
+  border: var(--ds-border-width) solid var(--forgia-border);
+  border-radius: var(--ds-radius-container);
+  box-shadow: none;
+  padding: 0;
+}
+.ds-section-framed:not(.ds-section-has-heading) {
+  background: var(--forgia-panel);
+  padding: var(--ds-card);
+}
+.ds-section-framed.ds-section-has-heading > .ds-section-heading {
+  margin-block-end: 0;
+  padding: var(--ds-card);
+  padding-block-end: var(--ds-field);
+}
+.ds-section-framed.ds-section-has-heading {
+  display: flex;
+  flex-direction: column;
+}
+.ds-section-framed.ds-section-has-heading > :not(.ds-section-heading) {
+  flex: 1;
+  margin-inline: var(--ds-field);
+  margin-block-end: var(--ds-field);
+  border-radius: var(--ds-radius-container);
+  background: var(--forgia-panel);
+  padding: var(--ds-card);
+  padding-block-start: var(--ds-field);
+}
 .ds-section-divided {
   border-block-start: var(--ds-border-width) solid var(--forgia-border);
   padding-block-start: var(--ds-section-gap);
@@ -778,11 +807,14 @@ a[aria-label^="ForgIA — Vai alla panoramica"] > span:last-child {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: calc(var(--ds-space-unit) * 6);
-  align-items: start;
+  align-items: stretch;
 }
 @media (width >= 64rem) {
   .ds-exclusions-layout {
     grid-template-columns: minmax(0, 1fr) minmax(24rem, 30rem);
+  }
+  .ds-exclusions-modal-layout .ds-exclusions-layout {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 .ds-exclusions-main {

@@ -96,7 +96,7 @@ async function submit() {
 
 <template>
   <AppSection
-    variant="surface"
+    variant="framed"
     :title="
       section === 'invitations'
         ? tx('Scadenza degli inviti')
@@ -106,49 +106,70 @@ async function submit() {
     <UForm
       :schema="localizedSchema(schema)"
       :state="state"
-      class="ds-width-form ds-stack-section"
+      class="ds-stack-section"
       @submit="submit"
     >
-      <UFormField
-        v-if="section !== 'invitations'"
-        :label="tx('Nome')"
-        name="name"
-        required
-        ><AppInput
-          v-model="state.name"
-          :maxlength="120"
-          class="w-full"
-          required
-      /></UFormField>
-      <UFormField
-        v-if="section === 'invitations'"
-        :label="tx('Durata dei nuovi inviti (ore)')"
-        name="invitationTtlHours"
-        :description="
-          tx(
-            'Da 1 a 720 ore. Gli inviti già emessi mantengono la loro scadenza.',
-          )
-        "
-        required
-        ><AppInput
-          v-model.number="state.invitationTtlHours"
-          type="number"
-          :min="1"
-          :max="720"
-          class="ds-mt-related w-full sm:ds-w-label"
-          required
-      /></UFormField>
-      <UFormField v-if="section !== 'invitations'" :label="tx('Logo')"
-        ><AppImageUpload
-          ref="uploader"
-          v-model="logo"
-          :existing-url="
-            company?.hasPhoto
-              ? `/api/organizations/${company.id}/photo`
-              : undefined
-          "
-          :disabled="isPending || logoBusy"
-      /></UFormField>
+      <template v-if="section === 'invitations'">
+        <div class="ds-stack-section">
+          <p class="ds-type-metadata ds-text-muted">
+            {{
+              tx(
+                "Da 1 a 720 ore. Gli inviti già emessi mantengono la loro scadenza.",
+              )
+            }}
+          </p>
+          <div class="flex flex-wrap items-end justify-between ds-gap-section">
+            <UFormField
+              name="invitationTtlHours"
+              required
+              class="w-full sm:w-auto"
+            >
+              <div class="flex items-center ds-gap-micro">
+                <AppInput
+                  v-model.number="state.invitationTtlHours"
+                  type="number"
+                  :min="1"
+                  :max="720"
+                  :aria-label="tx('Durata dei nuovi inviti (ore)')"
+                  class="w-full sm:ds-w-label"
+                  required
+                />
+                <span class="ds-type-body ds-text-muted">{{ tx("ore") }}</span>
+              </div>
+            </UFormField>
+            <AppFormActions>
+              <UButton
+                type="submit"
+                color="neutral"
+                variant="outline"
+                :loading="isPending || logoBusy"
+              >
+                {{ tx("Salva durata") }}
+              </UButton>
+            </AppFormActions>
+          </div>
+        </div>
+      </template>
+      <template v-else>
+        <UFormField :label="tx('Nome')" name="name" required
+          ><AppInput
+            v-model="state.name"
+            :maxlength="120"
+            class="w-full"
+            required
+        /></UFormField>
+        <UFormField :label="tx('Logo')"
+          ><AppImageUpload
+            ref="uploader"
+            v-model="logo"
+            :existing-url="
+              company?.hasPhoto
+                ? `/api/organizations/${company.id}/photo`
+                : undefined
+            "
+            :disabled="isPending || logoBusy"
+        /></UFormField>
+      </template>
       <AppNotice
         color="error"
         :description="
@@ -160,14 +181,14 @@ async function submit() {
         color="success"
         :title="tx('Impostazioni salvate.')"
       />
-      <AppFormActions align="start"
+      <AppFormActions v-if="section !== 'invitations'"
         ><UButton
           type="submit"
           color="neutral"
           variant="outline"
           :loading="isPending || logoBusy"
         >
-          {{ tx("Salva impostazioni") }}
+          {{ tx("Salva modifiche") }}
         </UButton></AppFormActions
       >
     </UForm>

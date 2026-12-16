@@ -6,7 +6,7 @@ const title = computed(() =>
     ? tx("Inviti")
     : hash.value === "#esclusioni-ai"
       ? tx("Esclusioni AI")
-      : tx("Generali"),
+      : tx("Profilo"),
 );
 useHead({
   get title() {

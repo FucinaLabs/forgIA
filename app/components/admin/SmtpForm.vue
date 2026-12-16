@@ -84,14 +84,13 @@ async function submit() {
 }
 </script>
 <template>
-  <AppSection
-    variant="surface"
-    :title="tx('Invio email')"
-    :description="
-      tx('Configura il server SMTP usato per inviare gli inviti via email.')
-    "
-  >
-    <div class="min-w-0 ds-width-form ds-stack-field">
+  <AppSection variant="framed" :title="tx('Invio email')">
+    <div class="min-w-0 ds-stack-section">
+      <p class="ds-type-body ds-text-muted">
+        {{
+          tx("Configura il server SMTP usato per inviare gli inviti via email.")
+        }}
+      </p>
       <AppNotice
         color="error"
         :description="
@@ -101,6 +100,34 @@ async function submit() {
             : '')
         "
       />
+      <AppSection variant="surface">
+        <div class="flex flex-wrap items-center justify-between ds-gap-compact">
+          <UCheckbox
+            v-model="state.enabled"
+            :label="tx('Usa SMTP dedicato per questa organizzazione')"
+          />
+          <AppStatusBadge
+            :icon="
+              state.enabled || query.data.value?.serverConfigured
+                ? 'i-lucide-server'
+                : 'i-lucide-server-off'
+            "
+            :status="
+              state.enabled || query.data.value?.serverConfigured
+                ? 'success'
+                : 'warning'
+            "
+          >
+            {{
+              state.enabled
+                ? tx("SMTP dedicato attivo")
+                : query.data.value?.serverConfigured
+                  ? tx("SMTP del server attivo")
+                  : tx("SMTP del server non configurato.")
+            }}
+          </AppStatusBadge>
+        </div>
+      </AppSection>
       <UForm
         v-if="query.data.value"
         :schema="localizedSchema(smtpSchema)"
@@ -108,19 +135,8 @@ async function submit() {
         class="ds-stack-section"
         @submit="requestSave"
       >
-        <UCheckbox
-          v-model="state.enabled"
-          :label="tx('Usa SMTP dedicato per questa organizzazione')"
-        />
-        <p v-if="!state.enabled" class="ds-type-body ds-text-muted">
-          {{
-            query.data.value.serverConfigured
-              ? tx("Viene usata la configurazione SMTP del server.")
-              : tx("SMTP del server non configurato.")
-          }}
-        </p>
         <template v-if="state.enabled">
-          <div class="grid ds-gap-field sm:ds-grid-role">
+          <div class="grid grid-cols-1 ds-gap-field sm:ds-grid-smtp-fields">
             <UFormField :label="tx('Server SMTP')" name="host" required
               ><AppInput v-model="state.host" class="w-full" autocomplete="off"
             /></UFormField>
@@ -147,27 +163,31 @@ async function submit() {
           <UFormField :label="tx('Mittente email')" name="sender" required
             ><AppInput v-model="state.sender" type="email" class="w-full"
           /></UFormField>
-          <UFormField :label="tx('Nome utente SMTP')" name="username"
-            ><AppInput
-              v-model="state.username"
-              autocomplete="off"
-              class="w-full"
-          /></UFormField>
-          <UFormField
-            :label="tx('Password SMTP')"
-            name="password"
-            :description="
-              query.data.value.hasPassword
-                ? tx('Password salvata. Lascia il campo vuoto per conservarla.')
-                : undefined
-            "
-            ><AppInput
-              v-model="state.password"
-              type="password"
-              autocomplete="new-password"
-              :disabled="state.clearPassword"
-              class="w-full"
-          /></UFormField>
+          <div class="grid grid-cols-1 ds-gap-field sm:grid-cols-2">
+            <UFormField :label="tx('Nome utente SMTP')" name="username"
+              ><AppInput
+                v-model="state.username"
+                autocomplete="off"
+                class="w-full"
+            /></UFormField>
+            <UFormField
+              :label="tx('Password SMTP')"
+              name="password"
+              :description="
+                query.data.value.hasPassword
+                  ? tx(
+                      'Password salvata. Lascia il campo vuoto per conservarla.',
+                    )
+                  : undefined
+              "
+              ><AppInput
+                v-model="state.password"
+                type="password"
+                autocomplete="new-password"
+                :disabled="state.clearPassword"
+                class="w-full"
+            /></UFormField>
+          </div>
           <UCheckbox
             v-if="query.data.value.hasPassword"
             v-model="state.clearPassword"
@@ -179,7 +199,7 @@ async function submit() {
           color="success"
           :title="tx('Impostazioni salvate.')"
         />
-        <div>
+        <AppFormActions>
           <UButton
             type="submit"
             :loading="action.busy.value"
@@ -187,7 +207,7 @@ async function submit() {
             variant="outline"
             >{{ tx("Salva SMTP") }}</UButton
           >
-        </div>
+        </AppFormActions>
       </UForm>
     </div>
     <AppConfirmModal

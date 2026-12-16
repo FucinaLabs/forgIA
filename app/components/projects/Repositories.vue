@@ -309,12 +309,14 @@ function items(row: RepositoryRecord) {
       "
     >
       <template #body>
-        <RepositoriesExclusionsForm
-          v-if="exclusionsTarget"
-          :endpoint="`${base}/${exclusionsTarget.id}/ai-exclusions`"
-          :editable="manages"
-          @busy="exclusionsBusy = $event"
-        />
+        <div class="ds-exclusions-modal-layout">
+          <RepositoriesExclusionsForm
+            v-if="exclusionsTarget"
+            :endpoint="`${base}/${exclusionsTarget.id}/ai-exclusions`"
+            :editable="manages"
+            @busy="exclusionsBusy = $event"
+          />
+        </div>
       </template>
     </AppModal>
     <AppModal

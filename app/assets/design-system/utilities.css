@@ -288,6 +288,10 @@
   width: var(--ds-control-height);
 }
 
+@utility ds-w-field-compact {
+  width: var(--ds-field-compact-width);
+}
+
 @utility ds-w-image {
   width: calc(var(--ds-space-unit) * 20);
 }
@@ -298,7 +302,6 @@
 @utility ds-w-label {
   width: calc(var(--ds-space-unit) * 40);
 }
-
 @utility ds-w-menu {
   width: var(--ds-menu-width);
 }
@@ -404,7 +407,6 @@
 @utility ds-width-form {
   max-width: var(--ds-form-width);
 }
-
 @utility ds-width-content {
   max-width: var(--ds-content-width);
 }
@@ -476,6 +478,12 @@
 }
 @utility ds-grid-role {
   grid-template-columns: minmax(0, 1fr) var(--ds-description-label-width);
+}
+@utility ds-grid-field-compact {
+  grid-template-columns: minmax(0, 1fr) var(--ds-field-compact-width);
+}
+@utility ds-grid-smtp-fields {
+  grid-template-columns: minmax(0, 2fr) minmax(12rem, 1fr);
 }
 @utility ds-column-count {
   width: 20%;

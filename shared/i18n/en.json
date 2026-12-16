@@ -1504,6 +1504,8 @@
   "Esplorazione dei file…": "Exploring files…",
   "Elenco cartella {value0}…": "Listing folder {value0}…",
   "Elenco dei file…": "Listing files…",
+  "Lettura pagina {value0}…": "Reading page {value0}…",
+  "Lettura pagina web…": "Reading web page…",
   "Preparazione della proposta ticket…": "Preparing ticket proposal…",
   "Il modello AI non ha restituito la risposta nel formato strutturato richiesto. Riprova oppure scegli un altro modello.": "The AI model did not return the response in the required structured format. Retry or choose another model.",
   "È già in corso un’altra intervista su questo ticket. Attendi il completamento prima di continuare.": "Another interview is already running on this ticket. Wait for it to finish before continuing.",

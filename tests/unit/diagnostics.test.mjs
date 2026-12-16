@@ -215,62 +215,6 @@ test("exception classification handles AggregateError, PostgreSQL, crypto, valid
   );
 });
 
-test("unreadable interview links record safe HTTP diagnostics without leaking URL paths or tokens", async () => {
-  const require = createRequire(resolve(process.cwd(), "package.json"));
-  const pg = require("pg");
-  const originalQuery = pg.Pool.prototype.query;
-  const originalFetch = globalThis.fetch;
-  const writes = [];
-  pg.Pool.prototype.query = (_sql, params) => {
-    writes.push(params);
-    return Promise.resolve({ rows: [] });
-  };
-  globalThis.fetch = async () =>
-    new Response("secret-response", { status: 403 });
-  try {
-    const { resolveTurnAttachments } = await import(
-      pathToFileURL(
-        resolve(process.cwd(), "server/domains/interviews/attachments.ts"),
-      )
-    );
-    const interviewId = "00000000-0000-4000-8000-000000000001";
-    const result = await resolveTurnAttachments(
-      [
-        {
-          id: "1",
-          kind: "link",
-          name: "Private",
-          mimeType: "text/plain",
-          url: "https://example.test/secret?token=hidden",
-          content: null,
-          textContent: null,
-        },
-      ],
-      interviewId,
-    );
-    assert.match(result.documents[0].content, /stato HTTP 403/);
-    await new Promise((done) => setImmediate(done));
-    const entry = writes.find((item) => item[2] === "attachment-link-failed");
-    assert.equal(entry[1], interviewId);
-    const { decryptValue } = await import(
-      pathToFileURL(resolve(process.cwd(), "server/lib/encryption.ts"))
-    );
-    const decoded = JSON.parse(
-      decryptValue(entry[3], "diagnostic", "installation"),
-    );
-    assert.equal(decoded.reason, "http-response");
-    assert.equal(decoded.status, 403);
-    assert.equal(decoded.external.status, 403);
-    assert.ok(
-      decoded.input.omitted.some((item) => item.field === "attachmentUrl"),
-    );
-    assert.doesNotMatch(JSON.stringify(writes), /hidden|secret/);
-  } finally {
-    pg.Pool.prototype.query = originalQuery;
-    globalThis.fetch = originalFetch;
-  }
-});
-
 test("request diagnostics redact secrets in values, extract dev/prod frames, DB metadata and safe paths", async () => {
   const {
     diagnosticInputDetails,

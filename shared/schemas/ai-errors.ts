@@ -37,7 +37,9 @@ export const runtimeFailureDiagnosticsSchema = z.object({
     .max(3)
     .optional(),
   toolCalls: z
-    .array(z.enum(["read", "grep", "find", "ls", "propose_ticket"]))
+    .array(
+      z.enum(["read", "grep", "find", "ls", "fetch_url", "propose_ticket"]),
+    )
     .max(512)
     .optional(),
   trace: z
@@ -52,7 +54,15 @@ export const runtimeFailureDiagnosticsSchema = z.object({
           "tool-end",
         ]),
         tool: z
-          .enum(["read", "grep", "find", "ls", "propose_ticket", "other"])
+          .enum([
+            "read",
+            "grep",
+            "find",
+            "ls",
+            "fetch_url",
+            "propose_ticket",
+            "other",
+          ])
           .optional(),
         failed: z.boolean().optional(),
         reason: z

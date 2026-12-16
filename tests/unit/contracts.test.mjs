@@ -12,7 +12,6 @@ import { interviewProposalSchema } from "../../shared/schemas/interviews.ts";
 import {
   detectImageMime,
   validateTextAttachment,
-  extractLinkText,
 } from "../../server/domains/interviews/attachments.ts";
 
 test(
@@ -257,12 +256,6 @@ test("Interview attachments validate magic bytes, text files, links and HTML ext
     validateTextAttachment(Buffer.from("%PDF-1.7", "utf8"), "doc.pdf"),
     null,
   );
-  const extracted = extractLinkText(
-    "text/html; charset=utf-8",
-    "<html><head><script>alert(1)</script><style>body{}</style></head><body><h1>Titolo</h1><p>Dettaglio &amp; testo</p></body></html>",
-  );
-  assert.equal(extracted.readable, true);
-  assert.equal(extracted.text, "Titolo Dettaglio & testo");
 });
 
 test("URL filter helpers parse safe values, fall back cleanly and preserve unrelated query keys", async () => {

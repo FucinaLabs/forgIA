@@ -485,16 +485,7 @@ export async function turnInterview(
       );
     }, database);
     setActiveDiagnosticOperation({ step: "resolve-attachments" });
-    const inlineTexts = [
-      submittedAnswer,
-      ...(context.row.history.length === 0 ? [context.row.topic] : []),
-      ...context.projectKnowledge.map((item) => item.content),
-    ];
-    const attachments = await resolveTurnAttachments(
-      context.attachmentRows,
-      id,
-      inlineTexts,
-    );
+    const attachments = await resolveTurnAttachments(context.attachmentRows);
     setActiveDiagnosticOperation({ step: "execute-runtime" });
     const output = await executeInterview(
       {

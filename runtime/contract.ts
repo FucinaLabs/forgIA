@@ -103,7 +103,7 @@ export const runtimeStreamEventSchema = z.discriminatedUnion("type", [
   }),
   z.strictObject({
     type: z.literal("tool"),
-    tool: z.enum(["read", "grep", "find", "ls", "propose_ticket"]),
+    tool: z.enum(["read", "grep", "find", "ls", "fetch_url", "propose_ticket"]),
     detail: z.string().max(240).optional(),
   }),
   z.strictObject({ type: z.literal("done") }),

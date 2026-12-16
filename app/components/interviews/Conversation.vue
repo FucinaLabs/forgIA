@@ -277,6 +277,10 @@ function formatStreamTool(tool: string, detail?: string) {
       return detail
         ? tx("Elenco cartella {value0}…", { value0: detail })
         : tx("Elenco dei file…");
+    case "fetch_url":
+      return detail
+        ? tx("Lettura pagina {value0}…", { value0: detail })
+        : tx("Lettura pagina web…");
     case "propose_ticket":
       return tx("Preparazione della proposta ticket…");
     default:

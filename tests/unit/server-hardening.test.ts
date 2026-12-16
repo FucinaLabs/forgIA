@@ -35,59 +35,20 @@ test("transaction preserves the original work error and destroys broken connecti
   assert.deepEqual(releasedWith, [true]);
 });
 
-test("resolveTurnAttachments blocks local, metadata, and internal runtime hosts without fetching", async (t) => {
-  const originalFetch = globalThis.fetch;
-  let fetchCalled = false;
-  globalThis.fetch = async () => {
-    fetchCalled = true;
-    return new Response("should not happen", { status: 200 });
-  };
-  t.after(() => {
-    globalThis.fetch = originalFetch;
-  });
-
-  for (const url of [
-    "http://127.0.0.1:3000/api/health",
-    "http://localhost:4319/health",
-    "http://169.254.169.254/latest/meta-data/",
-    "http://pi-coordinator:4319/health",
-  ]) {
-    const result = await resolveTurnAttachments(
-      [
-        {
-          id: "1",
-          kind: "link",
-          name: "Internal",
-          mimeType: "text/uri-list",
-          url,
-          content: null,
-          textContent: null,
-        },
-      ],
-      "00000000-0000-4000-8000-000000000001",
-    );
-    assert.equal(fetchCalled, false, `Must not fetch blocked URL: ${url}`);
-    assert.match(result!.documents[0]!.content, /non consentito/);
-  }
-
-  globalThis.fetch = async (url) =>
-    new Response(`Fetched ${String(url)}`, {
-      status: 200,
-      headers: { "content-type": "text/plain" },
-    });
-  const inline = await resolveTurnAttachments(
-    [],
-    "00000000-0000-4000-8000-000000000001",
-    [
-      "Vedi https://docs.example.test/spec. e ignora http://127.0.0.1:3000/internal",
-    ],
-  );
-  assert.equal(inline?.documents.length, 1);
-  assert.equal(inline?.documents[0]?.url, "https://docs.example.test/spec");
-  assert.equal(
-    inline?.documents[0]?.content,
-    "Fetched https://docs.example.test/spec",
-  );
+test("resolveTurnAttachments returns text documents without fetching", async () => {
+  const result = await resolveTurnAttachments([
+    {
+      id: "1",
+      kind: "text",
+      name: "spec.txt",
+      mimeType: "text/plain",
+      url: null,
+      content: null,
+      textContent: "Specifica di test",
+    },
+  ]);
+  assert.equal(result?.documents.length, 1);
+  assert.equal(result?.documents[0]?.content, "Specifica di test");
 });
 
 test("aiRuntime redacts nested OAuth access and refresh credentials in diagnostic logs", async (t) => {

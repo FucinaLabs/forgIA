@@ -45,7 +45,7 @@ export function useAppNotification() {
             : "i-lucide-info"),
       duration: options.color === "error" ? 15000 : 6000,
       type: options.color === "error" ? "foreground" : "background",
-      orientation: options.color === "error" ? "horizontal" : "vertical",
+      orientation: "vertical",
       actions: [
         ...(options.actions || []).map((action) => ({
           ...action,

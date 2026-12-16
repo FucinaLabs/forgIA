@@ -9,6 +9,7 @@ import {
 } from "../ai/service";
 import { randomUUID } from "node:crypto";
 import { getConfig } from "../../lib/config";
+import { captureExclusionPolicy } from "../repositories/exclusions";
 import { getDatabase, transaction } from "../../lib/database";
 import { fail } from "../../lib/security";
 import {
@@ -123,7 +124,7 @@ export async function createInterview(
         fail(409, "Il collegamento AI è cambiato. Aggiorna i dati.");
     }
     await db.query(
-      `INSERT INTO forgia_interview(id,project_id,owner_id,connection_id,connection_revision,system_revision,mode,topic,original_ticket,provider,model,use_project_knowledge) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+      `INSERT INTO forgia_interview(id,project_id,owner_id,connection_id,connection_revision,system_revision,mode,topic,original_ticket,provider,model,use_project_knowledge,ai_exclusion_policy) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
       [
         id,
         projectId,
@@ -137,6 +138,7 @@ export async function createInterview(
         ai.provider,
         ai.model,
         input.useProjectKnowledge,
+        JSON.stringify(await captureExclusionPolicy(db, projectId)),
       ],
     );
     await projectAudit(db, actor, "project.interview.created", projectId, {
@@ -443,7 +445,7 @@ export async function turnInterview(
       ticket,
       history,
       project: await authorize(db, actor, projectId),
-      repositories: await repositoryRefs(db, projectId),
+      repositories: await repositoryRefs(db, projectId, row.exclusionPolicy),
       attachmentRows,
       projectKnowledge: row.useProjectKnowledge
         ? await listEnabledProjectKnowledge(db, projectId)

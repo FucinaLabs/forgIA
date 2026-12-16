@@ -303,12 +303,23 @@ try {
   assert.equal((await b).status, 504);
   await until(() => workerBusy().every((x) => !x));
   const abortableA = new AbortController();
+  const hangingSession = randomUUID();
   const hangingA = turn(
-    { ...input, topic: "fixture-hang" },
+    { ...input, topic: "fixture-hang", sessionKey: hangingSession },
     { signal: abortableA.signal },
   ).catch(() => undefined);
   const hangingB = turn({ ...input, topic: "fixture-hang" });
   await until(() => workerBusy().filter(Boolean).length === 2);
+  assert.equal(
+    (
+      await fetch(`${base}/release/${hangingSession}`, {
+        method: "POST",
+        headers,
+      })
+    ).status,
+    409,
+    "An active session cannot be removed by cleanup",
+  );
   const drainedJobId = randomUUID();
   const drained = turn({ ...input, jobId: drainedJobId });
   await until(async () => {

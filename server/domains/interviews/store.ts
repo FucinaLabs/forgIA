@@ -62,6 +62,7 @@ export async function currentTicketContext(
     fail(409, "Il collegamento ticketing è cambiato. Aggiorna i dati.");
 }
 export type StoredInterview = SavedInterview & {
+  exclusionPolicy: import("../../../shared/schemas/ai-exclusions").InterviewExclusionPolicy;
   connectionRevision: number;
   systemRevision: number;
   checkedAt: Date | null;
@@ -69,7 +70,7 @@ export type StoredInterview = SavedInterview & {
   sessionEpoch: number;
   expiresAt: Date | null;
 };
-const select = `SELECT id,connection_id::text AS "connectionId",connection_revision AS "connectionRevision",system_revision AS "systemRevision",mode,topic,provider,model,state,revision,draft_answer AS "draftAnswer",usage,history,output,source_check AS "sourceCheck",checked_at AS "checkedAt",execution_id AS "executionId",runtime_session_epoch AS "sessionEpoch",expires_at AS "expiresAt",original_ticket AS "originalTicket",published_ticket AS "publishedTicket",use_project_knowledge AS "useProjectKnowledge",updated_at AS "updatedAt" FROM forgia_interview`;
+const select = `SELECT id,connection_id::text AS "connectionId",connection_revision AS "connectionRevision",system_revision AS "systemRevision",mode,topic,provider,model,state,revision,draft_answer AS "draftAnswer",usage,history,output,source_check AS "sourceCheck",checked_at AS "checkedAt",execution_id AS "executionId",runtime_session_epoch AS "sessionEpoch",ai_exclusion_policy AS "exclusionPolicy",expires_at AS "expiresAt",original_ticket AS "originalTicket",published_ticket AS "publishedTicket",use_project_knowledge AS "useProjectKnowledge",updated_at AS "updatedAt" FROM forgia_interview`;
 export async function readInterview(
   db: pg.PoolClient,
   actor: string,
@@ -119,6 +120,13 @@ export function assertVersion(row: StoredInterview, version: number) {
 }
 function dto(row: StoredInterview): SavedInterview {
   return {
+    exclusions: {
+      capturedAt: row.exclusionPolicy.capturedAt,
+      ruleCount: row.exclusionPolicy.repositories.reduce(
+        (total, repo) => total + repo.rules.length,
+        0,
+      ),
+    },
     id: row.id,
     connectionId: row.connectionId,
     mode: row.mode,

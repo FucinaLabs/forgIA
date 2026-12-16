@@ -1,7 +1,13 @@
-import { spawn } from "node:child_process";
-import { access, realpath } from "node:fs/promises";
+import { access, lstat, readdir, realpath, stat } from "node:fs/promises";
 import { isAbsolute, dirname, relative, resolve, sep } from "node:path";
 import type { TSchema } from "typebox";
+import { createAiExclusionMatcher } from "../shared/ai-exclusions.ts";
+import { DEFAULT_AI_EXCLUSIONS } from "../shared/schemas/ai-exclusions.ts";
+import {
+  allowedRepositoryFiles,
+  grepAuthorizedFiles,
+  matchesSearchGlob,
+} from "./repo-search.ts";
 import {
   createFindToolDefinition,
   createGrepToolDefinition,
@@ -15,6 +21,7 @@ export interface RepoSpec {
   name: string;
   commit: string;
   path: string;
+  rules?: string[];
 }
 
 export interface ConfinedRepo {
@@ -23,6 +30,7 @@ export interface ConfinedRepo {
   alias: string;
   commit: string;
   realRoot: string;
+  rules: readonly string[];
 }
 
 function makeAlias(name: string, used: Set<string>): string {
@@ -58,6 +66,7 @@ export async function resolveConfinedRepos(
       alias: makeAlias(repo.name, used),
       commit: repo.commit,
       realRoot,
+      rules: repo.rules ?? DEFAULT_AI_EXCLUSIONS,
     });
   }
   return resolved;
@@ -66,6 +75,7 @@ export async function resolveConfinedRepos(
 export async function resolveConfinedTarget(
   rawPath: string | undefined,
   repoRoot: string,
+  rules: readonly string[] = [],
 ): Promise<string> {
   const cleaned = (rawPath ?? ".")
     .trim()
@@ -89,8 +99,18 @@ export async function resolveConfinedTarget(
     rel.startsWith("..")
   )
     throw new Error("path-not-allowed");
+  const excluded = createAiExclusionMatcher(rules);
+  const entry = await lstat(candidate);
+  if (
+    entry.isSymbolicLink() ||
+    (!entry.isFile() && !entry.isDirectory()) ||
+    excluded(rel, entry.isDirectory())
+  )
+    throw new Error("path-not-allowed");
   const realTarget = await realpath(candidate);
   if (realTarget !== repoRoot && !realTarget.startsWith(repoRoot + sep))
+    throw new Error("path-not-allowed");
+  if (excluded(relative(repoRoot, realTarget), entry.isDirectory()))
     throw new Error("path-not-allowed");
   return realTarget;
 }
@@ -133,58 +153,17 @@ function textResult(text: string) {
   return { content: [{ type: "text" as const, text }], details: {} };
 }
 
-function createSearchTool<P extends TSchema, D>(
-  nativeTool: ToolDefinition<P, D>,
-  emptyPrefix: string,
-  repos: ConfinedRepo[],
-  consulted: Set<string>,
-  countCall: () => void,
-): ToolDefinition {
+async function authorizedTarget(repo: ConfinedRepo, path: string | undefined) {
+  return resolveConfinedTarget(path, repo.realRoot, repo.rules);
+}
+function toolMetadata<P extends TSchema, D>(tool: ToolDefinition<P, D>) {
   return {
-    name: nativeTool.name,
-    label: nativeTool.label,
-    description: nativeTool.description,
-    promptSnippet: nativeTool.promptSnippet,
-    promptGuidelines: nativeTool.promptGuidelines,
-    parameters: nativeTool.parameters,
-    execute: async (id, params, signal, onUpdate, ctx) => {
-      countCall();
-      const input = (params ?? {}) as { path?: string };
-      const selected = selectRepo(repos, input.path);
-      if (selected) {
-        const target = await resolveConfinedTarget(
-          selected.subPath,
-          selected.repo.realRoot,
-        );
-        consulted.add(selected.repo.id);
-        return nativeTool.execute(
-          id,
-          { ...(params as Record<string, unknown>), path: target } as never,
-          signal,
-          onUpdate as never,
-          { ...ctx, cwd: selected.repo.realRoot },
-        );
-      }
-      const outputs: string[] = [];
-      for (const repo of repos) {
-        consulted.add(repo.id);
-        const res = await nativeTool.execute(
-          id,
-          {
-            ...(params as Record<string, unknown>),
-            path: repo.realRoot,
-          } as never,
-          signal,
-          onUpdate as never,
-          { ...ctx, cwd: repo.realRoot },
-        );
-        const text =
-          res.content.find((c) => c.type === "text")?.text?.trim() || "";
-        if (text && !text.startsWith(emptyPrefix))
-          outputs.push(prefixLines(text, repo.alias));
-      }
-      return textResult(outputs.length ? outputs.join("\n") : emptyPrefix);
-    },
+    name: tool.name,
+    label: tool.label,
+    description: tool.description,
+    promptSnippet: tool.promptSnippet,
+    promptGuidelines: tool.promptGuidelines,
+    parameters: tool.parameters,
   };
 }
 
@@ -198,100 +177,45 @@ export function createConfinedRepoTools(
     if (maxToolCalls > 0 && ++calls > maxToolCalls)
       throw new Error("tool-limit");
   };
-  const single = repos.length === 1 ? repos[0]! : undefined;
-  const fallbackCwd = single ? single.realRoot : dirname(repos[0]!.realRoot);
+  const fallbackCwd =
+    repos.length === 1 ? repos[0]!.realRoot : dirname(repos[0]!.realRoot);
   const nativeRead = createReadToolDefinition(fallbackCwd);
   const nativeLs = createLsToolDefinition(fallbackCwd);
-  const nativeFind = createFindToolDefinition(fallbackCwd, {
-    operations: {
-      exists: async (targetPath) => {
-        try {
-          await access(targetPath);
-          return true;
-        } catch {
-          return false;
-        }
-      },
-      glob: async (pattern, cwd, options) => {
-        const cleaned = pattern.replace(/^(?:\.\/)+/, "") || "*";
-        const globFlag =
-          cleaned === cleaned.toLowerCase() ? "--iglob" : "--glob";
-        const args = [
-          "--no-config",
-          "--files",
-          "--hidden",
-          "--glob",
-          "!.git/**",
-          "--glob",
-          "!node_modules/**",
-          globFlag,
-          cleaned,
-          ".",
-        ];
-        return await new Promise<string[]>((res, rej) => {
-          const child = spawn("rg", args, {
-            cwd,
-            stdio: ["ignore", "pipe", "pipe"],
-          });
-          let stdout = "";
-          let stderr = "";
-          const matches: string[] = [];
-          const limit = options.limit ?? 1000;
-          child.stdout.on("data", (chunk: Buffer) => {
-            stdout += chunk.toString("utf8");
-            let idx = stdout.indexOf("\n");
-            while (idx !== -1) {
-              const line = stdout.slice(0, idx).replace(/\r$/, "").trim();
-              stdout = stdout.slice(idx + 1);
-              if (line) {
-                matches.push(resolve(cwd, line.replace(/^\.\//, "")));
-                if (matches.length >= limit) {
-                  child.kill();
-                  return;
-                }
-              }
-              idx = stdout.indexOf("\n");
-            }
-          });
-          child.stderr.on("data", (chunk: Buffer) => {
-            stderr += chunk.toString("utf8");
-          });
-          child.on("error", (err) => rej(err));
-          child.on("close", (code) => {
-            const tail = stdout.trim();
-            if (tail && matches.length < limit)
-              matches.push(resolve(cwd, tail.replace(/^\.\//, "")));
-            if (code !== 0 && code !== 1 && matches.length === 0) {
-              rej(new Error(stderr.trim() || `rg exited with code ${code}`));
-              return;
-            }
-            res(matches);
-          });
-        });
-      },
-    },
-  });
+  const nativeFind = createFindToolDefinition(fallbackCwd);
   const nativeGrep = createGrepToolDefinition(fallbackCwd);
-
+  const fileCache = new Map<string, string[]>();
+  let cachedFiles = 0;
+  async function filesFor(
+    repo: ConfinedRepo,
+    target: string,
+    signal?: AbortSignal,
+  ) {
+    if (!(await stat(target)).isDirectory()) return [target];
+    const cached = fileCache.get(target);
+    if (cached) return cached;
+    const files = await allowedRepositoryFiles(repo, target, signal);
+    const ready = fileCache.get(target);
+    if (ready) return ready;
+    while (
+      (cachedFiles + files.length > 100000 || fileCache.size >= 20) &&
+      fileCache.size
+    ) {
+      const oldest = fileCache.keys().next().value!;
+      cachedFiles -= fileCache.get(oldest)!.length;
+      fileCache.delete(oldest);
+    }
+    fileCache.set(target, files);
+    cachedFiles += files.length;
+    return files;
+  }
   const readTool: ToolDefinition = {
-    name: nativeRead.name,
-    label: nativeRead.label,
-    description: nativeRead.description,
-    promptSnippet: nativeRead.promptSnippet,
-    promptGuidelines: nativeRead.promptGuidelines,
-    parameters: nativeRead.parameters,
+    ...toolMetadata(nativeRead),
     execute: async (id, params, signal, onUpdate, ctx) => {
       countCall();
       const input = params as { path: string; offset?: number; limit?: number };
       const selected = selectRepo(repos, input.path);
-      if (!selected)
-        throw new Error(
-          `Specifica un file dentro uno dei repository: ${repos.map((r) => r.alias).join(", ")}`,
-        );
-      const target = await resolveConfinedTarget(
-        selected.subPath,
-        selected.repo.realRoot,
-      );
+      if (!selected) throw new Error("path-not-allowed");
+      const target = await authorizedTarget(selected.repo, selected.subPath);
       consulted.add(selected.repo.id);
       return nativeRead.execute(
         id,
@@ -302,50 +226,111 @@ export function createConfinedRepoTools(
       );
     },
   };
-
   const lsTool: ToolDefinition = {
-    name: nativeLs.name,
-    label: nativeLs.label,
-    description: nativeLs.description,
-    promptSnippet: nativeLs.promptSnippet,
-    promptGuidelines: nativeLs.promptGuidelines,
-    parameters: nativeLs.parameters,
+    ...toolMetadata(nativeLs),
     execute: async (id, params, signal, onUpdate, ctx) => {
       countCall();
       const input = (params ?? {}) as { path?: string; limit?: number };
       const selected = selectRepo(repos, input.path);
-      if (!selected) {
+      if (!selected)
         return textResult(repos.map((r) => `${r.alias}/`).join("\n"));
-      }
-      const target = await resolveConfinedTarget(
-        selected.subPath,
-        selected.repo.realRoot,
-      );
-      consulted.add(selected.repo.id);
-      return nativeLs.execute(
-        id,
-        { ...input, path: target },
-        signal,
-        onUpdate,
-        { ...ctx, cwd: selected.repo.realRoot },
-      );
+      const { repo } = selected;
+      const target = await authorizedTarget(repo, selected.subPath);
+      const excluded = createAiExclusionMatcher(repo.rules);
+      const tool = createLsToolDefinition(repo.realRoot, {
+        operations: {
+          exists: async (path) => {
+            try {
+              await access(path);
+              return true;
+            } catch {
+              return false;
+            }
+          },
+          stat,
+          readdir: async (path) =>
+            (await readdir(path, { withFileTypes: true }))
+              .filter(
+                (entry) =>
+                  !entry.isSymbolicLink() &&
+                  entry.name !== ".git" &&
+                  !excluded(
+                    relative(repo.realRoot, resolve(path, entry.name)),
+                    entry.isDirectory(),
+                  ),
+              )
+              .map((entry) => entry.name),
+        },
+      });
+      consulted.add(repo.id);
+      return tool.execute(id, { ...input, path: target }, signal, onUpdate, {
+        ...ctx,
+        cwd: repo.realRoot,
+      });
     },
   };
-
-  const findTool = createSearchTool(
-    nativeFind,
-    "No files found matching pattern",
-    repos,
-    consulted,
-    countCall,
-  );
-  const grepTool = createSearchTool(
-    nativeGrep,
-    "No matches found",
-    repos,
-    consulted,
-    countCall,
-  );
-
-  return [readTool, grepTool, findTool, lsTool];
+  const search = (kind: "find" | "grep"): ToolDefinition => ({
+    ...(kind === "find" ? toolMetadata(nativeFind) : toolMetadata(nativeGrep)),
+    description:
+      kind === "find"
+        ? "Find permitted repository files by glob pattern. AI exclusions are enforced."
+        : "Search permitted repository file contents. AI exclusions are enforced; results include file paths and line numbers.",
+    promptSnippet:
+      kind === "find"
+        ? "Find permitted repository files"
+        : "Search permitted repository contents",
+    execute: async (_id, params, signal) => {
+      countCall();
+      const input = params as {
+        path?: string;
+        pattern: string;
+        glob?: string;
+        limit?: number;
+        ignoreCase?: boolean;
+        literal?: boolean;
+        context?: number;
+      };
+      const selected = selectRepo(repos, input.path);
+      const scopes = selected
+        ? [selected]
+        : repos.map((repo) => ({ repo, subPath: "." }));
+      const outputs: string[] = [];
+      for (const { repo, subPath } of scopes) {
+        const target = await authorizedTarget(repo, subPath);
+        const files = await filesFor(repo, target, signal);
+        consulted.add(repo.id);
+        const output =
+          kind === "grep"
+            ? await grepAuthorizedFiles(
+                repo,
+                files,
+                input,
+                signal,
+                (await stat(target)).isDirectory() ? target : dirname(target),
+              )
+            : files
+                .filter((path) =>
+                  matchesSearchGlob(
+                    relative(target, path) || relative(repo.realRoot, path),
+                    input.pattern,
+                    input.pattern === input.pattern.toLowerCase(),
+                  ),
+                )
+                .slice(0, Math.min(1000, Math.max(1, input.limit ?? 1000)))
+                .map((path) => relative(repo.realRoot, path))
+                .join("\n");
+        if (output && output !== "No matches found")
+          outputs.push(selected ? output : prefixLines(output, repo.alias));
+        if (outputs.join("\n").length > 50000) break;
+      }
+      return textResult(
+        outputs.length
+          ? outputs.join("\n").slice(0, 50000)
+          : kind === "grep"
+            ? "No matches found"
+            : "No files found matching pattern",
+      );
+    },
+  });
+  return [readTool, search("grep"), search("find"), lsTool];
 }

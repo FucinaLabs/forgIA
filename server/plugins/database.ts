@@ -5,6 +5,7 @@ import {
 } from "../domains/organizations/schema";
 import { migrate } from "../lib/migrations";
 import { cleanupExpiredInterviews } from "../domains/interviews/attachments";
+import { cleanupRepositoryCheckouts } from "../domains/repositories/cleanup";
 import {
   cleanupDiagnostics,
   encryptLegacyDiagnostics,
@@ -57,8 +58,11 @@ export default defineNitroPlugin(async (nitro) => {
     });
     throw error;
   }
+  let cleanupRunning = false;
   const cleanup = setInterval(
     () => {
+      if (cleanupRunning) return;
+      cleanupRunning = true;
       void runWithDiagnosticOperation(
         { area: "database", name: "cleanup.sessions-and-interviews" },
         async () => {
@@ -73,22 +77,27 @@ export default defineNitroPlugin(async (nitro) => {
             [Date.now() - 86400000],
           );
           await cleanupExpiredInterviews();
+          await cleanupRepositoryCheckouts();
         },
         { missingContextReason: "Pulizia periodica schedulata in background." },
-      ).catch((error) => {
-        console.error("ForgIA: pulizia delle sessioni scadute non riuscita.");
-        recordDiagnostic({
-          source: "server",
-          kind: "handled",
-          event: "cleanup-sessions-failed",
-          operation: {
-            area: "database",
-            name: "cleanup.sessions-and-interviews",
-          },
-          error,
-          organizationId: null,
+      )
+        .catch((error) => {
+          console.error("ForgIA: pulizia delle sessioni scadute non riuscita.");
+          recordDiagnostic({
+            source: "server",
+            kind: "handled",
+            event: "cleanup-sessions-failed",
+            operation: {
+              area: "database",
+              name: "cleanup.sessions-and-interviews",
+            },
+            error,
+            organizationId: null,
+          });
+        })
+        .finally(() => {
+          cleanupRunning = false;
         });
-      });
 
       void runWithDiagnosticOperation(
         { area: "database", name: "cleanup.diagnostics" },

@@ -1,5 +1,6 @@
 import { oauthCredentialSchema } from "../shared/schemas/ai.ts";
 import { z } from "zod";
+import { DEFAULT_AI_EXCLUSIONS } from "../shared/schemas/ai-exclusions.ts";
 import {
   interviewTurnSchema,
   interviewOutputSchema,
@@ -33,6 +34,10 @@ export const interviewInput = interviewTurnSchema.extend({
         name: z.string().min(1).max(160),
         commit: z.string().regex(/^[a-f0-9]{40,64}$/),
         path: z.string().regex(/^[a-f0-9-]{36}\/[a-f0-9-]{36}\/[a-f0-9-]{36}$/),
+        rules: z
+          .array(z.string().max(256))
+          .max(410)
+          .default([...DEFAULT_AI_EXCLUSIONS]),
       }),
     )
     .min(1)

@@ -3,6 +3,8 @@ import { fail } from "../../lib/security";
 import { checkInterviewRepository } from "../repositories/service";
 import { hasRepositoryCheckout } from "../repositories/git";
 import type { InterviewSource } from "../../../shared/schemas/saved-interviews";
+import type { InterviewExclusionPolicy } from "../../../shared/schemas/ai-exclusions";
+import { captureExclusionPolicy } from "../repositories/exclusions";
 
 async function currentCompanyId(db: pg.PoolClient) {
   return (
@@ -106,8 +108,13 @@ export function assertSources(
   )
     fail(409, message);
 }
-export async function repositoryRefs(db: pg.PoolClient, projectId: string) {
+export async function repositoryRefs(
+  db: pg.PoolClient,
+  projectId: string,
+  savedPolicy?: InterviewExclusionPolicy,
+) {
   const companyId = await currentCompanyId(db);
+  const policy = savedPolicy ?? (await captureExclusionPolicy(db, projectId));
   return (
     await db.query<{
       id: string;
@@ -117,10 +124,19 @@ export async function repositoryRefs(db: pg.PoolClient, projectId: string) {
       `SELECT r.id,r.name,r.head_oid AS commit FROM forgia_repository r WHERE r.project_id=$1 ORDER BY r.id`,
       [projectId],
     )
-  ).rows.map((row) => ({
-    id: row.id,
-    name: row.name,
-    commit: row.commit,
-    path: `${companyId}/${projectId}/${row.id}`,
-  }));
+  ).rows.map((row) => {
+    const snapshot = policy.repositories.find((repo) => repo.id === row.id);
+    if (!snapshot)
+      fail(
+        409,
+        "I repository del progetto sono cambiati. Avvia una nuova intervista per applicare le esclusioni AI correnti.",
+      );
+    return {
+      id: row.id,
+      name: row.name,
+      commit: row.commit,
+      path: `${companyId}/${projectId}/${row.id}`,
+      rules: snapshot.rules,
+    };
+  });
 }

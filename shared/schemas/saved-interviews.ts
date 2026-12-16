@@ -93,6 +93,7 @@ export interface InterviewSource {
   freshness: "current" | "stale" | "unknown";
 }
 export interface SavedInterview {
+  exclusions?: { capturedAt: string | null; ruleCount: number };
   progress?: string;
   queuePosition?: number;
   queueLength?: number;

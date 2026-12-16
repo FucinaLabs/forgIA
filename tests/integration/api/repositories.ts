@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   gitFailureReason,
@@ -53,6 +53,24 @@ export async function verifyRepositories(
   );
   const id = project.id,
     base = `/api/projects/${id}/repositories`;
+  for (const [actor, status] of [
+    [anonymous, 401],
+    [stale, 403],
+    [member, 403],
+  ] as const) {
+    assert.equal(
+      (await actor.get("/api/admin/ai-exclusions")).status(),
+      status,
+    );
+    assert.equal(
+      (
+        await actor.put("/api/admin/ai-exclusions", {
+          data: { revision: 0, rules: [] },
+        })
+      ).status(),
+      status,
+    );
+  }
   const input: RepositoryInput = {
     name: "Public fixture",
     url: "https://git-fixture:9443/public.git",
@@ -177,10 +195,104 @@ export async function verifyRepositories(
   assert.equal((await revokedConnection).status(), 403);
   assert.deepEqual(await list(), [], "Revocation prevents publishing the copy");
   const publicRepo = await json(await admin.post(base, { data: input }));
+  const exclusionsUrl = `${base}/${publicRepo.id}/ai-exclusions`;
+  for (const [actor, status] of [
+    [anonymous, 401],
+    [stale, 403],
+  ] as const) {
+    assert.equal((await actor.get(exclusionsUrl)).status(), status);
+    assert.equal(
+      (
+        await actor.put(exclusionsUrl, { data: { revision: 0, rules: [] } })
+      ).status(),
+      status,
+    );
+  }
+  assert.equal((await member.get(exclusionsUrl)).status(), 200);
+  assert.equal(
+    (
+      await member.put(exclusionsUrl, {
+        data: { revision: 0, rules: ["private/"] },
+      })
+    ).status(),
+    403,
+  );
+  const exclusions = await json(await admin.get(exclusionsUrl));
+  assert.ok(
+    exclusions.inherited
+      .find((group: { source: string }) => group.source === "built-in")
+      .rules.includes(".env*"),
+  );
+  assert.deepEqual(
+    exclusions.inherited.find(
+      (group: { source: string }) => group.source === "repository-file",
+    ).rules,
+    ["fixture-sensitive/"],
+  );
+  const savedRules = await json(
+    await admin.put(exclusionsUrl, {
+      data: { revision: exclusions.revision, rules: ["private/"] },
+    }),
+  );
+  assert.deepEqual(savedRules.rules, ["private/"]);
+  assert.equal(
+    (
+      await admin.put(exclusionsUrl, {
+        data: { revision: exclusions.revision, rules: [] },
+      })
+    ).status(),
+    409,
+  );
+  assert.equal(
+    (
+      await admin.put(exclusionsUrl, {
+        data: { revision: savedRules.revision, rules: ["!private/"] },
+      })
+    ).status(),
+    400,
+  );
+  const resetRules = await json(
+    await admin.put(exclusionsUrl, {
+      data: { revision: savedRules.revision, rules: [] },
+    }),
+  );
+  await delegation(true);
+  const delegatedRules = await json(
+    await member.put(exclusionsUrl, {
+      data: { revision: resetRules.revision, rules: ["delegated-private/"] },
+    }),
+  );
+  await delegation(false);
+  assert.equal(
+    (
+      await member.put(exclusionsUrl, {
+        data: { revision: delegatedRules.revision, rules: [] },
+      })
+    ).status(),
+    403,
+    "Revoking project administration revokes policy writes",
+  );
+  await json(
+    await admin.put(exclusionsUrl, {
+      data: { revision: delegatedRules.revision, rules: [] },
+    }),
+  );
   const connected = (await list())[0]!;
   assert.equal(connected.referenceBranch, "main");
   assert.match(connected.headOid!, /^[a-f0-9]{40,64}$/);
   assert.ok(connected.syncedAt);
+  const policyFile = join(checkoutDir(publicRepo.id), ".forgiaignore");
+  const originalPolicyFile = readFileSync(policyFile);
+  try {
+    writeFileSync(policyFile, "!fixture-sensitive/\n");
+    assert.equal(
+      (await admin.post(interview, { data: interviewInput })).status(),
+      422,
+      "An invalid repository policy fails closed",
+    );
+  } finally {
+    writeFileSync(policyFile, originalPolicyFile);
+  }
   const preview = await json(
     await admin.post(interview, { data: interviewInput }),
   );

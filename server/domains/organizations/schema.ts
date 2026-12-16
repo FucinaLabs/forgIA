@@ -46,6 +46,9 @@ export function configureOrganizationMigrations(
     "040_interview_usage.sql",
     "044_organization_photos.sql",
     "046_native_pi_interviews.sql",
+    "047_interview_session_cleanup.sql",
+    "048_ai_exclusions.sql",
+    "049_session_cleanup_retry.sql",
   ]);
   expectedBusinessMigrations = companyNames.size;
   const installationNames = new Set([

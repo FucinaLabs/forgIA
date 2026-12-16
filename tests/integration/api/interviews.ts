@@ -1,7 +1,11 @@
 import { decryptValue } from "../../../server/lib/encryption";
+import {
+  drainSessionCleanup,
+  reconcileRuntimeSessions,
+} from "../../../server/domains/interviews/runtime-sessions";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import type pg from "pg";
+import pg from "pg";
 import type { APIRequestContext, APIResponse } from "@playwright/test";
 import type { SavedInterview } from "../../../shared/schemas/saved-interviews";
 export async function verifyInterviews(
@@ -205,7 +209,86 @@ export async function verifyInterviews(
         }),
       );
     }
+    const orgPolicy = await json(await admin.get("/api/admin/ai-exclusions"));
+    const frozenSettings = await json(
+      await admin.put("/api/admin/ai-exclusions", {
+        data: { revision: orgPolicy.revision, rules: ["/frozen-policy/"] },
+      }),
+    );
+    let frozenInterview = await create("__snapshot_exclusions__");
+    const frozenPolicy = (
+      await db.query(
+        "SELECT ai_exclusion_policy FROM forgia_interview WHERE id=$1",
+        [frozenInterview.id],
+      )
+    ).rows[0].ai_exclusion_policy;
+    const nextSettings = await json(
+      await admin.put("/api/admin/ai-exclusions", {
+        data: { revision: frozenSettings.revision, rules: ["/next-policy/"] },
+      }),
+    );
+    assert.equal(
+      (
+        await admin.put("/api/admin/ai-exclusions", {
+          data: { revision: frozenSettings.revision, rules: [] },
+        })
+      ).status(),
+      409,
+    );
+    frozenInterview = await command(frozenInterview, { action: "check" });
+    frozenInterview = await command(frozenInterview, { action: "turn" });
+    assert.deepEqual(
+      (
+        await db.query(
+          "SELECT ai_exclusion_policy FROM forgia_interview WHERE id=$1",
+          [frozenInterview.id],
+        )
+      ).rows[0].ai_exclusion_policy,
+      frozenPolicy,
+    );
+    assert.ok(frozenInterview.exclusions?.capturedAt);
+    let nextInterview = await create("__next_exclusions__");
+    nextInterview = await command(nextInterview, { action: "check" });
+    nextInterview = await command(nextInterview, { action: "turn" });
+    await command(frozenInterview, { action: "delete" });
+    await command(nextInterview, { action: "delete" });
+    await json(
+      await admin.put("/api/admin/ai-exclusions", {
+        data: { revision: nextSettings.revision, rules: orgPolicy.rules },
+      }),
+    );
     let row = await create();
+    const orphanSession = randomUUID();
+    const cleanupCalls: string[] = [];
+    const rpc = async (path: string, method: "GET" | "POST") => {
+      if (method === "GET")
+        return Response.json({ ids: [row.id, orphanSession], next: "" });
+      cleanupCalls.push(path);
+      return Response.json({ ok: true });
+    };
+    const unavailableSchema = new pg.Pool({
+      connectionString: db.options.connectionString,
+      options: "-c search_path=missing_session_fixture",
+      max: 1,
+    });
+    try {
+      await assert.rejects(
+        reconcileRuntimeSessions([db, unavailableSchema], rpc),
+      );
+    } finally {
+      await unavailableSchema.end();
+    }
+    assert.deepEqual(
+      cleanupCalls,
+      [],
+      "A failed organization lookup cannot authorize any session deletion",
+    );
+    await reconcileRuntimeSessions([db], rpc);
+    assert.deepEqual(
+      cleanupCalls,
+      [`/sessions/${row.id}/prune`, `/release/${orphanSession}`],
+      "Only absent sessions are released; known interviews retain their current epoch",
+    );
     assert.equal(
       (await member.get(`${base}/${row.id}`)).status(),
       404,
@@ -231,6 +314,23 @@ export async function verifyInterviews(
         data: { name: `Interview isolated ${provider}` },
       }),
       201,
+    );
+    const isolatedRules = await json(
+      await admin.get("/api/admin/ai-exclusions", {
+        headers: { "x-forgia-company": company.id },
+      }),
+    );
+    assert.deepEqual(isolatedRules.rules, []);
+    await json(
+      await admin.put("/api/admin/ai-exclusions", {
+        headers: { "x-forgia-company": company.id },
+        data: { revision: isolatedRules.revision, rules: ["/tenant-only/"] },
+      }),
+    );
+    assert.deepEqual(
+      (await json(await admin.get("/api/admin/ai-exclusions"))).rules,
+      orgPolicy.rules,
+      "Organization policies remain isolated",
     );
     assert.equal(
       (
@@ -880,8 +980,52 @@ export async function verifyInterviews(
         { action: "delete", revision: invalidChoice.revision - 1 },
         409,
       );
+      assert.equal(
+        (
+          await db.query(
+            "SELECT 1 FROM forgia_interview_session_cleanup WHERE interview_id=$1",
+            [invalidChoice.id],
+          )
+        ).rowCount,
+        0,
+      );
       await command(invalidChoice, { action: "delete" });
       await json(await admin.get(`${base}/${invalidChoice.id}`), 404);
+      assert.equal(
+        (
+          await db.query(
+            "SELECT 1 FROM forgia_interview_session_cleanup WHERE interview_id=$1",
+            [invalidChoice.id],
+          )
+        ).rowCount,
+        1,
+      );
+      await drainSessionCleanup(db, async (id) => id !== invalidChoice.id);
+      assert.equal(
+        (
+          await db.query(
+            "SELECT 1 FROM forgia_interview_session_cleanup WHERE interview_id=$1 AND next_attempt_at>now()",
+            [invalidChoice.id],
+          )
+        ).rowCount,
+        1,
+        "A failed release remains durable and is deferred",
+      );
+      await db.query(
+        "UPDATE forgia_interview_session_cleanup SET next_attempt_at=now() WHERE interview_id=$1",
+        [invalidChoice.id],
+      );
+      await drainSessionCleanup(db, async () => true);
+      assert.equal(
+        (
+          await db.query(
+            "SELECT 1 FROM forgia_interview_session_cleanup WHERE interview_id=$1",
+            [invalidChoice.id],
+          )
+        ).rowCount,
+        0,
+        "A confirmed release clears the checkpoint",
+      );
       let changedAi = await create("__runtime_slow__");
       changedAi = await command(changedAi, { action: "check" });
       const changingAi = admin.post(`${base}/${changedAi.id}`, {

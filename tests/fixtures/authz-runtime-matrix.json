@@ -131,5 +131,10 @@
       "description": ""
     },
     "expected": { "anonymous": 401, "stale": 403, "member": 403 }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/ai-exclusions",
+    "expected": { "anonymous": 401, "stale": 403, "member": 403, "admin": 200 }
   }
 ]

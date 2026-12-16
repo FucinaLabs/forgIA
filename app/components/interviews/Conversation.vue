@@ -796,6 +796,18 @@ watch(
       "
     />
     <template v-if="data && !query.error.value">
+      <p v-if="data.exclusions" class="ds-type-metadata ds-text-muted">
+        {{
+          data.exclusions.capturedAt
+            ? tx(
+                "Esclusioni AI conservate all’avvio del {value0}. Le modifiche successive valgono per le nuove interviste.",
+                { value0: formatDate(data.exclusions.capturedAt) },
+              )
+            : tx(
+                "Questa intervista precede le esclusioni AI e conserva il contesto e le regole precedenti. Avvia una nuova intervista per usare le protezioni correnti.",
+              )
+        }}
+      </p>
       <UTabs
         class="w-full min-w-0 ds-sticky-tabs"
         :ui="designUi.tabs"

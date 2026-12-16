@@ -16,7 +16,11 @@ git(["config", "user.name", "Fixture"]);
 git(["config", "user.email", "fixture@example.test"]);
 writeFileSync(work + "/README.md", "Fixture only\n");
 writeFileSync(work + "/.gitattributes", "README.md export-ignore\n");
-git(["add", "README.md", ".gitattributes"]);
+writeFileSync(
+  work + "/.forgiaignore",
+  "# Test-only repository policy\nfixture-sensitive/\n",
+);
+git(["add", "README.md", ".gitattributes", ".forgiaignore"]);
 git(["commit", "-m", "Fixture"]);
 git(["branch", "develop"]);
 for (const name of [
@@ -146,6 +150,22 @@ https
         let body = "";
         for await (const chunk of req) body += chunk.toString();
         const input = JSON.parse(body);
+        const expectedRule =
+          input.topic === "__snapshot_exclusions__"
+            ? "/frozen-policy/"
+            : input.topic === "__next_exclusions__"
+              ? "/next-policy/"
+              : null;
+        if (
+          expectedRule &&
+          !input.repositories.every((repo) =>
+            repo.rules?.includes(expectedRule),
+          )
+        ) {
+          res.writeHead(400);
+          res.end('{"error":"fixture-exclusion-policy-mismatch"}');
+          return;
+        }
         if (
           input.apiKey !== "fixture-only-key" &&
           input.credential?.access !== "fixture-only-key"

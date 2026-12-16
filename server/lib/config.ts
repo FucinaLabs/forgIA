@@ -1,4 +1,17 @@
+import { aiExclusionRulesSchema } from "../../shared/schemas/ai-exclusions";
 let cached: ReturnType<typeof readConfig> | undefined;
+
+function installationExclusions(): string[] {
+  try {
+    return aiExclusionRulesSchema.parse(
+      JSON.parse(process.env.FORGIA_AI_EXCLUDE_PATHS || "[]"),
+    );
+  } catch {
+    throw new Error(
+      "FORGIA_AI_EXCLUDE_PATHS deve essere un array JSON di regole di esclusione valide.",
+    );
+  }
+}
 
 function readBoundedInt(
   name: string,
@@ -54,6 +67,7 @@ function readConfig() {
     piCoordinatorUrl: process.env.FORGIA_PI_COORDINATOR_URL,
     piTokenFile: process.env.FORGIA_PI_TOKEN_FILE,
     reposDir: process.env.FORGIA_REPOS_DIR || "/var/lib/forgia/repos",
+    aiExclusions: installationExclusions(),
     piTimeoutMs: readBoundedInt("FORGIA_PI_TIMEOUT_MS", 180000, 1000, 600000),
     piQueueTimeoutMs: readBoundedInt(
       "FORGIA_AI_QUEUE_TIMEOUT_MS",

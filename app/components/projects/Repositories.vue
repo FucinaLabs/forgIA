@@ -60,6 +60,8 @@ function startSync(row: RepositoryRecord) {
   else void synchronize(row);
 }
 const selected = ref<RepositoryRecord | null>(null);
+const exclusionsTarget = ref<RepositoryRecord | null>(null);
+const exclusionsBusy = ref(false);
 const outcome = ref<RepositoryProbe | null>(null);
 
 const confirmation = ref<{
@@ -162,6 +164,13 @@ async function confirm() {
 }
 function items(row: RepositoryRecord) {
   return [
+    {
+      label: tx("Esclusioni AI"),
+      icon: "i-lucide-shield-check",
+      onSelect: () => {
+        exclusionsTarget.value = row;
+      },
+    },
     {
       label: tx("Modifica"),
       icon: "i-lucide-pencil",
@@ -287,6 +296,27 @@ function items(row: RepositoryRecord) {
         </template>
       </AppDataTable>
     </AppSection>
+    <AppModal
+      :open="!!exclusionsTarget"
+      :title="tx('Esclusioni AI')"
+      :description="exclusionsTarget?.name"
+      :busy="exclusionsBusy"
+      size="lg"
+      @update:open="
+        (value) => {
+          if (!value) exclusionsTarget = null;
+        }
+      "
+    >
+      <template #body>
+        <RepositoriesExclusionsForm
+          v-if="exclusionsTarget"
+          :endpoint="`${base}/${exclusionsTarget.id}/ai-exclusions`"
+          :editable="manages"
+          @busy="exclusionsBusy = $event"
+        />
+      </template>
+    </AppModal>
     <AppModal
       :open="!!syncTarget"
       :title="tx('Sincronizza da Git')"

@@ -1,4 +1,8 @@
 export const actionLabels: Record<string, string> = {
+  "organization.ai-exclusions.updated":
+    "Esclusioni AI dell’organizzazione aggiornate",
+  "project.repository.ai-exclusions.updated":
+    "Esclusioni AI del repository aggiornate",
   "project.interview.proposal.saved": "Proposta di intervista salvata",
   "project.interview.publication.started":
     "Pubblicazione del ticket confermata",

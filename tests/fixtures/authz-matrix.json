@@ -14,6 +14,12 @@
   "admin/access/profiles/[id].put.ts": {
     "policy": "company-admin"
   },
+  "admin/ai-exclusions.get.ts": {
+    "policy": "company-admin"
+  },
+  "admin/ai-exclusions.put.ts": {
+    "policy": "company-admin"
+  },
   "admin/audit.get.ts": {
     "policy": "company-admin"
   },
@@ -48,10 +54,10 @@
   "admin/project-profiles/[id].put.ts": {
     "policy": "company-admin"
   },
-  "admin/roles/[scope]/[id]/people.get.ts": {
+  "admin/roles/[scope]/[id].put.ts": {
     "policy": "company-admin"
   },
-  "admin/roles/[scope]/[id].put.ts": {
+  "admin/roles/[scope]/[id]/people.get.ts": {
     "policy": "company-admin"
   },
   "admin/roles/index.get.ts": {
@@ -231,13 +237,13 @@
   "projects/[id]/index.patch.ts": {
     "policy": "member"
   },
+  "projects/[id]/interviews/[interviewId]/attachments.post.ts": {
+    "policy": "member"
+  },
   "projects/[id]/interviews/[interviewId]/attachments/[attachmentId].delete.ts": {
     "policy": "member"
   },
   "projects/[id]/interviews/[interviewId]/attachments/[attachmentId].get.ts": {
-    "policy": "member"
-  },
-  "projects/[id]/interviews/[interviewId]/attachments.post.ts": {
     "policy": "member"
   },
   "projects/[id]/interviews/[interviewId]/index.get.ts": {
@@ -298,6 +304,12 @@
     "policy": "member"
   },
   "projects/[id]/reactivate.post.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/repositories/[repositoryId]/ai-exclusions.get.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/repositories/[repositoryId]/ai-exclusions.put.ts": {
     "policy": "member"
   },
   "projects/[id]/repositories/[repositoryId]/credential.delete.ts": {

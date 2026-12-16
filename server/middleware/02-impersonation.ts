@@ -40,6 +40,7 @@ export default defineEventHandler(async (event) => {
     event.path.startsWith("/api/security/") ||
     event.path.startsWith("/api/companies") ||
     event.path.startsWith("/api/organizations") ||
+    event.path.endsWith("/ai-exclusions") ||
     event.path === "/api/invitations/accept" ||
     event.path.startsWith("/api/setup") ||
     event.path.startsWith("/api/recovery") ||

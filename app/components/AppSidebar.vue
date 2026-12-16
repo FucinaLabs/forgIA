@@ -99,6 +99,11 @@ const links = computed(() =>
           label: tx("Inviti"),
           icon: "i-lucide-mail",
         },
+        {
+          to: "/impostazioni#esclusioni-ai",
+          label: tx("Esclusioni AI"),
+          icon: "i-lucide-shield-check",
+        },
       ]
     : project.value
       ? [

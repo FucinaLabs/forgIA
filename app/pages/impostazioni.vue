@@ -1,9 +1,16 @@
 <script setup lang="ts">
 const { tx } = useAppLocale();
 const hash = useHydratedHash();
+const title = computed(() =>
+  hash.value === "#inviti"
+    ? tx("Inviti")
+    : hash.value === "#esclusioni-ai"
+      ? tx("Esclusioni AI")
+      : tx("Generali"),
+);
 useHead({
   get title() {
-    return `${hash.value === "#inviti" ? tx("Inviti") : tx("Generali")} · ForgIA`;
+    return `${title.value} · ForgIA`;
   },
 });
 const { identity } = useIdentity();
@@ -12,9 +19,7 @@ const { data, error, isPending, isFetching, refetch } = useAdminOverview();
 
 <template>
   <section>
-    <AppPageHeading
-      :title="hash === '#inviti' ? tx('Inviti') : tx('Generali')"
-    />
+    <AppPageHeading :title="title" />
     <div class="w-full min-w-0" :aria-busy="isFetching">
       <AppNotice
         v-if="error"
@@ -46,9 +51,14 @@ const { data, error, isPending, isFetching, refetch } = useAdminOverview();
       </p>
       <template v-if="data && identity?.user?.isAdmin">
         <AdminSettingsForm
-          v-show="hash !== '#inviti'"
+          v-show="hash !== '#inviti' && hash !== '#esclusioni-ai'"
           :settings="data.settings"
           section="general"
+        />
+        <RepositoriesExclusionsForm
+          v-show="hash === '#esclusioni-ai'"
+          endpoint="/api/admin/ai-exclusions"
+          organization
         />
         <div
           v-show="hash === '#inviti'"

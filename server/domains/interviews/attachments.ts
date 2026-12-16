@@ -16,6 +16,12 @@ import {
   readInterview,
 } from "./store";
 import type { AiConnection } from "../../../shared/schemas/ai";
+import {
+  drainSessionCleanup,
+  reconcileRuntimeSessions,
+} from "./runtime-sessions";
+import { getConfig } from "../../lib/config";
+import { recordDiagnostic } from "../audit/diagnostics";
 
 import {
   INTERVIEW_ATTACHMENT_LIMITS,
@@ -319,15 +325,38 @@ export async function cleanupExpiredInterviews() {
       "SELECT id,schema_name FROM public.forgia_organization",
     )
   ).rows;
-  if (!companies.length) {
-    await cleanupOrganizationInterviews(root);
-    return;
-  }
+  const databases: pg.Pool[] = [];
+  if (!companies.length) databases.push(root);
   for (const company of companies) {
     const db =
       company.schema_name === "organization_default"
         ? root
         : getOrganizationDatabase(company.id, company.schema_name);
-    await cleanupOrganizationInterviews(db);
+    databases.push(db);
+  }
+  let cleanupBudget = 100;
+  for (const database of databases) {
+    await cleanupOrganizationInterviews(database);
+    cleanupBudget -= await drainSessionCleanup(
+      database,
+      undefined,
+      cleanupBudget,
+    );
+  }
+  if (getConfig().piCoordinatorUrl && getConfig().piTokenFile) {
+    try {
+      await reconcileRuntimeSessions(databases);
+    } catch {
+      recordDiagnostic({
+        source: "server",
+        kind: "handled",
+        event: "runtime-session-reconciliation-deferred",
+        category: "unavailable",
+        summary:
+          "Riconciliazione delle sessioni Pi rinviata; nessuna risorsa non verificata viene eliminata.",
+        operation: { area: "runtime", name: "cleanup.orphan-sessions" },
+        organizationId: null,
+      });
+    }
   }
 }

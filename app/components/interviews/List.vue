@@ -792,6 +792,13 @@ async function create() {
               :disabled="action.busy.value || !!createdInterview"
             />
           </div>
+          <p class="ds-type-metadata ds-text-muted">
+            {{
+              tx(
+                "Questa intervista conserverà le esclusioni AI correnti. Il provider AI scelto riceve la conversazione, gli allegati e la knowledge inclusa, oltre ai risultati consentiti della consultazione dei repository.",
+              )
+            }}
+          </p>
           <div class="ds-stack-related">
             <input
               ref="createAttachmentPicker"

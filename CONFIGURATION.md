@@ -68,7 +68,27 @@ docker compose stats ai-worker forgia pi-coordinator database
 
 Increase the count for more simultaneous turns only when the host has spare RAM and CPU. Increase `FORGIA_AI_WORKER_MEMORY_MB` if representative turns exceed the per-container memory limit. Average idle/active consumption and minimum host capacity have not been benchmarked; the test suite uses synthetic repositories and an AI fixture, not a production load benchmark.
 
-Workers run as a non-root user with a read-only root filesystem, dropped capabilities, a process limit, and memory/CPU caps. Turn data and credentials stay in process memory; a new process is used for each turn and killed on timeout or disconnection. Processes within a worker share its container identity and temporary filesystem. This is not a separate container or VM boundary per turn. The AI has only controlled read/search tools: arbitrary shell execution and repository extensions are not enabled.
+Workers run as a non-root user with a read-only root filesystem, dropped capabilities, a process limit, and memory/CPU caps. Provider credentials stay in process memory; conversation content and tool results can be persisted in Pi session transcripts. A new process is used for each turn and killed on timeout or disconnection. Processes within a worker share its container identity and temporary filesystem. This is not a separate container or VM boundary per turn. The AI has only controlled read/search tools: arbitrary shell execution and repository extensions are not enabled.
+
+## AI exclusions and data sent to providers
+
+Organization administrators configure common rules in **Organization → AI exclusions**. Project administrators add repository rules from **Project → Repositories → AI exclusions**. Both screens show inherited rules separately. Operators can add installation-wide rules using a JSON array in `.env`:
+
+```dotenv
+FORGIA_AI_EXCLUDE_PATHS='["/private/", "*.p12"]'
+```
+
+The built-in rules exclude `.git/`, `node_modules/`, `.env*` (including example files), `*.pem`, `*.key`, `id_rsa*`, `id_ed25519*`, `.npmrc` and `.pypirc`. Installation, organization, repository and root `.forgiaignore` file rules are additive; lower levels cannot override inherited exclusions. No exclusion changes are required to synchronize a repository: they control AI tool access, not which tracked files Git copies to local storage.
+
+Use one rule per line in the editor or UTF-8 `.forgiaignore` file. Blank lines and lines starting with `#` are ignored. Names without a slash match at any depth; a leading slash or internal slash anchors the rule at the repository root. A trailing slash matches directories; excluded directories also exclude their contents. Supported wildcards are `*`, `?`, and a full `**` path segment for recursive matching. Matching is case-sensitive. Negations (`!`), escapes, square/curly brackets and `..` path segments are rejected. Each configurable level allows up to 100 rules, 256 characters per rule and 8 KiB total. An invalid `.forgiaignore` prevents a new interview from starting. File changes take effect after repository synchronization. `.gitignore` is not used as a security policy.
+
+Each new interview retains its effective rules. Changes apply to new interviews only; older interviews can continue to use files and context permitted by their previous rules. Interviews created before this feature retain their previous policy and show this in the conversation. Start a new interview to apply current rules. Adding another repository to an existing interview's project also requires a new interview.
+
+The selected AI provider receives the interview topic and conversation, included ticket/comments, knowledge and attachments, and permitted tool results, which may include repository code and images. Repository rules do not filter manually added content, material already in conversation history, or copies in other permitted files. The tools do not upload the entire checkout automatically. Public URLs requested through `fetch_url` contact the target website as well. Provider processing and retention depend on the provider and account terms.
+
+Rules apply consistently to direct reads, listings and recursive searches, including multi-repository projects. Symlinks and path traversal are blocked. Text searches pass only authorized files to ripgrep. File enumeration is bounded at 100,000 files/pending directories and tool output is limited. Exclusions are a tool access control, not secret scanning or an OS sandbox: excluded files can remain on the read-only checkout volume for older policies. Protect backups and both `pi-repos` and `pi-sessions` as sensitive storage.
+
+An hourly maintenance pass durably retries Pi session removal after an interview is deleted or published. It also checks up to 100 old session directories per pass against all organizations, removes confirmed orphans after a 24-hour grace period and prunes superseded session epochs. Active and queued sessions cannot be cleaned. Local checkout, staging and backup directories without records are cleaned after 24 hours, up to 100 per pass; live checkouts and recovery backups for missing checkouts are preserved. Failed lookups do not authorize deletion. Failures are recorded in technical diagnostics and retried on a later pass. External Git resources are never deleted.
 
 ## Server diagnostics
 

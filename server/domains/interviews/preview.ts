@@ -97,7 +97,13 @@ export async function executeInterview(
       content: string;
     }[];
   },
-  repositories: { id: string; name: string; commit: string; path: string }[],
+  repositories: {
+    id: string;
+    name: string;
+    commit: string;
+    path: string;
+    rules: string[];
+  }[],
 ) {
   const started = Date.now();
   const config = getConfig();
@@ -327,21 +333,7 @@ export async function runtimeProgress(id: string): Promise<{
   }
 }
 
-export async function releaseRuntimeSession(id: string): Promise<void> {
-  const config = getConfig();
-  if (!config.piCoordinatorUrl || !config.piTokenFile) return;
-  try {
-    const token = (await readFile(config.piTokenFile, "utf8")).trim();
-    await fetch(new URL(`/release/${id}`, config.piCoordinatorUrl), {
-      method: "POST",
-      headers: { authorization: `Bearer ${token}` },
-      redirect: "error",
-      signal: AbortSignal.timeout(2000),
-    });
-  } catch {
-    // Best-effort session release.
-  }
-}
+export { releaseRuntimeSession } from "./runtime-sessions";
 
 export async function openRuntimeStream(
   jobId: string,

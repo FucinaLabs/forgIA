@@ -1,7 +1,7 @@
 import { createAuthService } from "./auth.ts";
 import http from "node:http";
-import { readFile, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { readFile } from "node:fs/promises";
+import { createSessionMaintenance } from "./session-files.ts";
 import { createHash, timingSafeEqual } from "node:crypto";
 import {
   interviewInput,
@@ -33,6 +33,12 @@ interface StreamChannel {
   closed: boolean;
 }
 const active = new Set<AbortController>();
+const sessionsInUse = new Set<string>();
+const sessionMaintenance = createSessionMaintenance(
+  process.env.FORGIA_SESSIONS_DIR,
+  sessionsInUse,
+  releaseSession,
+);
 const reading = new Set<AbortController>();
 const queue: QueuedTurn[] = [];
 const stages = new Map<string, string>();
@@ -224,18 +230,7 @@ async function handleRequest(
     handleStreamSse(streamJob[1]!, request, response);
     return;
   }
-  const release = request.url?.match(/^\/release\/([a-f0-9-]{36})$/);
-  if (request.method === "POST" && release) {
-    await releaseSession(release[1]!).catch(() => {});
-    const sessionsDir = process.env.FORGIA_SESSIONS_DIR;
-    if (sessionsDir)
-      await rm(join(sessionsDir, release[1]!), {
-        recursive: true,
-        force: true,
-      }).catch(() => {});
-    send(200, { ok: true });
-    return;
-  }
+  if (await sessionMaintenance.handle(request, send)) return;
   if (request.method === "POST" && request.url === "/auth") {
     try {
       send(200, await authService.request(await readJson(request, 96 * 1024)));
@@ -268,6 +263,7 @@ async function handleRequest(
   });
   let turn: InterviewInput | undefined;
   let ranTurn = false;
+  let reservedSession = false;
   try {
     if (!request.headers["content-type"]?.startsWith("application/json")) {
       send(415, { error: "json-required" });
@@ -283,6 +279,15 @@ async function handleRequest(
       return;
     }
     turn = parsed.data;
+    if (turn.sessionKey) {
+      if (
+        sessionsInUse.has(turn.sessionKey) ||
+        sessionMaintenance.isCleaning(turn.sessionKey)
+      )
+        throw new Error("runtime-busy");
+      sessionsInUse.add(turn.sessionKey);
+      reservedSession = true;
+    }
     reading.delete(controller);
     const slot = await acquireTurnSlot(controller, parsed.data.jobId);
     if (slot === "aborted") {
@@ -362,6 +367,8 @@ async function handleRequest(
   } finally {
     clearTimeout(timer);
     reading.delete(controller);
+    if (reservedSession && turn?.sessionKey)
+      sessionsInUse.delete(turn.sessionKey);
     if (turn?.jobId) {
       const key = turn.jobId;
       if (ranTurn) {

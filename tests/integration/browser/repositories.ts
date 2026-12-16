@@ -76,6 +76,38 @@ export async function verifyRepositoriesBrowser(
   assert.ok(connected.syncedAt);
   assert.match(connected.headOid, /^[a-f0-9]{40,64}$/);
   await page
+    .getByRole("button", { name: "Esclusioni AI", exact: true })
+    .click();
+  await dialog
+    .getByLabel("Esclusioni aggiuntive del repository", { exact: true })
+    .fill("browser-private/");
+  await expect(
+    dialog.getByText("Protezioni comuni di ForgIA", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    dialog.getByText("Regole dell’organizzazione", { exact: true }),
+  ).toBeVisible();
+  await dialog
+    .getByRole("button", { name: "Salva esclusioni AI", exact: true })
+    .click();
+  await expect(
+    dialog.getByRole("button", { name: "Salva esclusioni AI", exact: true }),
+  ).toBeDisabled();
+  assert.deepEqual(
+    (
+      await (
+        await page
+          .context()
+          .request.get(
+            `${base}/api/projects/${id}/repositories/${connected.id}/ai-exclusions`,
+          )
+      ).json()
+    ).rules,
+    ["browser-private/"],
+  );
+  await dialog.getByRole("button", { name: "Chiudi", exact: true }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await page
     .getByRole("button", {
       name: "Sincronizza repository Repository browser",
       exact: true,
@@ -211,4 +243,28 @@ export async function verifyRepositoriesBrowser(
   await dialog.getByRole("button", { name: "Conferma", exact: true }).click();
   await dialog.waitFor({ state: "hidden" });
   await table.getByText("Nessun dato", { exact: true }).waitFor();
+  await page.goto(`${base}/impostazioni#esclusioni-ai`);
+  await expect(
+    page.getByRole("heading", { name: "Esclusioni AI", exact: true }),
+  ).toBeVisible();
+  const orgRules = page.getByLabel("Esclusioni dell’organizzazione", {
+    exact: true,
+  });
+  await orgRules.fill("organization-private/");
+  await page
+    .getByRole("button", { name: "Salva esclusioni AI", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Salva esclusioni AI", exact: true }),
+  ).toBeDisabled();
+  await page.reload();
+  await expect(orgRules).toHaveValue("organization-private/");
+  await orgRules.fill("");
+  await page
+    .getByRole("button", { name: "Salva esclusioni AI", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Salva esclusioni AI", exact: true }),
+  ).toBeDisabled();
+  await page.goto(`${base}/progetti/${id}#repository`);
 }

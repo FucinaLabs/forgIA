@@ -41,7 +41,7 @@
   },
   {
     "method": "GET",
-    "path": "/api/admin/access/capability-people?id=clients.view",
+    "path": "/api/admin/access/capability-people?id=client.update",
     "expected": { "anonymous": 401, "stale": 403, "member": 403, "admin": 200 }
   },
   {
@@ -72,7 +72,7 @@
   {
     "method": "GET",
     "path": "/api/ai",
-    "expected": { "anonymous": 401, "stale": 403, "member": 200, "admin": 200 }
+    "expected": { "anonymous": 401, "stale": 403, "member": 403, "admin": 200 }
   },
   {
     "method": "GET",

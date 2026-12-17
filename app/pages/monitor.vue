@@ -166,7 +166,12 @@ const { data, error, isPending, isFetching, isPlaceholderData, refetch } =
   useAuditLog(scope, page, filters, pageSize);
 
 const technical = useDiagnostics(
-  computed(() => diagnosticsEnabled.value && section.value === "technical"),
+  computed(
+    () =>
+      hydrationReady.value &&
+      diagnosticsEnabled.value &&
+      section.value === "technical",
+  ),
   diagnosticPage,
   diagnosticPageSize,
   diagnosticSearch,

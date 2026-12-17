@@ -1350,6 +1350,9 @@ test(
             await page
               .getByRole("heading", { name: "Crea il primo amministratore" })
               .waitFor();
+            // The heading is SSR-rendered; wait for the mounted app before
+            // entering a draft that must survive a color-mode change.
+            await setColorMode(page, "light");
             await page.getByLabel("Nome dello spazio").fill("Studio ForgIA");
             await setColorMode(page, "dark");
             await page.locator("html.dark").waitFor();
@@ -1570,19 +1573,19 @@ test(
               .click();
             await removalRow.waitFor({ state: "hidden" });
             await page
-              .getByRole("link", { name: "Impostazioni", exact: true })
+              .getByRole("link", { name: "Organizzazione", exact: true })
               .click();
             await page
               .getByRole("heading", {
-                name: "Generali",
+                name: "Profilo",
                 exact: true,
               })
               .waitFor();
             await page.reload();
             await page
-              .getByRole("heading", { name: "Generali", exact: true })
+              .getByRole("heading", { name: "Profilo", exact: true })
               .waitFor();
-            assert.equal(await page.title(), "Generali · ForgIA");
+            assert.equal(await page.title(), "Profilo · ForgIA");
             await page
               .getByLabel("Nome", { exact: true })
               .fill("Studio aggiornato");
@@ -1598,7 +1601,7 @@ test(
                   }),
                 );
                 await page
-                  .getByRole("button", { name: "Salva impostazioni" })
+                  .getByRole("button", { name: "Salva modifiche" })
                   .click();
                 await page
                   .locator(".forgia-notification")
@@ -1612,9 +1615,7 @@ test(
                 await page.unroute("**/api/admin/settings");
               },
             );
-            await page
-              .getByRole("button", { name: "Salva impostazioni" })
-              .click();
+            await page.getByRole("button", { name: "Salva modifiche" }).click();
             await page
               .getByText("Impostazioni salvate.", { exact: true })
               .waitFor();
@@ -1764,7 +1765,7 @@ test(
             assert.equal((await smtpSaved).status(), 200);
             await page
               .getByRole("navigation", { name: "Navigazione principale" })
-              .getByRole("link", { name: "Generali", exact: true })
+              .getByRole("link", { name: "Profilo", exact: true })
               .click();
             const accountTrigger = page.getByRole("button", {
               name: "Menu account",
@@ -1895,7 +1896,7 @@ test(
 
             assert.equal(
               await invited
-                .getByRole("link", { name: "Impostazioni", exact: true })
+                .getByRole("link", { name: "Organizzazione", exact: true })
                 .count(),
               0,
             );

@@ -82,16 +82,18 @@ export async function verifyRepositoriesBrowser(
     .getByLabel("Esclusioni aggiuntive del repository", { exact: true })
     .fill("browser-private/");
   await expect(
-    dialog.getByText("Protezioni comuni di ForgIA", { exact: true }),
+    dialog.getByText("Protezioni predefinite di ForgIA, sempre attive.", {
+      exact: true,
+    }),
   ).toBeVisible();
   await expect(
-    dialog.getByText("Regole dell’organizzazione", { exact: true }),
+    dialog.getByText("Organizzazione", { exact: true }),
   ).toBeVisible();
   await dialog
-    .getByRole("button", { name: "Salva esclusioni AI", exact: true })
+    .getByRole("button", { name: "Salva modifiche", exact: true })
     .click();
   await expect(
-    dialog.getByRole("button", { name: "Salva esclusioni AI", exact: true }),
+    dialog.getByRole("button", { name: "Salva modifiche", exact: true }),
   ).toBeDisabled();
   assert.deepEqual(
     (
@@ -247,24 +249,24 @@ export async function verifyRepositoriesBrowser(
   await expect(
     page.getByRole("heading", { name: "Esclusioni AI", exact: true }),
   ).toBeVisible();
-  const orgRules = page.getByLabel("Esclusioni dell’organizzazione", {
+  const orgRules = page.getByLabel("Regole dell’organizzazione", {
     exact: true,
   });
   await orgRules.fill("organization-private/");
   await page
-    .getByRole("button", { name: "Salva esclusioni AI", exact: true })
+    .getByRole("button", { name: "Salva modifiche", exact: true })
     .click();
   await expect(
-    page.getByRole("button", { name: "Salva esclusioni AI", exact: true }),
+    page.getByRole("button", { name: "Salva modifiche", exact: true }),
   ).toBeDisabled();
   await page.reload();
   await expect(orgRules).toHaveValue("organization-private/");
   await orgRules.fill("");
   await page
-    .getByRole("button", { name: "Salva esclusioni AI", exact: true })
+    .getByRole("button", { name: "Salva modifiche", exact: true })
     .click();
   await expect(
-    page.getByRole("button", { name: "Salva esclusioni AI", exact: true }),
+    page.getByRole("button", { name: "Salva modifiche", exact: true }),
   ).toBeDisabled();
   await page.goto(`${base}/progetti/${id}#repository`);
 }

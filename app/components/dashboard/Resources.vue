@@ -17,7 +17,7 @@ onServerPrefetch(async () => {
   await suspense().catch(() => undefined);
 });
 const path = computed(
-  () => ({ clients: "/clienti", projects: "/progetti" })[props.kind],
+  () => ({ clients: "/clients", projects: "/projects" })[props.kind],
 );
 const title = computed(
   () =>

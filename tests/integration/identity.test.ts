@@ -1933,7 +1933,7 @@ test(
               "SSR data hydrates without a duplicate browser request",
             );
             const serverHtml = await (
-              await context.request.get(base + "/utenti")
+              await context.request.get(base + "/users")
             ).text();
             assert.ok(
               !serverHtml.includes(new URL(invite).hash.slice(1)),
@@ -2285,14 +2285,14 @@ test(
               .first()
               .click();
             await gitModal.waitFor({ state: "hidden" });
-            await page.goto(base + "/inviti");
+            await page.goto(base + "/invitations");
             await page
               .getByRole("heading", { name: "Inviti", exact: true, level: 1 })
               .waitFor();
             await page
               .getByRole("button", { name: "Invita", exact: true })
               .waitFor();
-            await page.goto(base + "/aziende");
+            await page.goto(base + "/");
             await page
               .getByRole("heading", {
                 name: "Dashboard",
@@ -2310,7 +2310,7 @@ test(
               memberAuthenticator,
             );
             await accountItem(page, "Esci");
-            await page.waitForURL(base + "/accesso");
+            await page.waitForURL(base + "/login");
             await page.getByRole("heading", { name: "Accedi" }).waitFor();
             await page
               .getByLabel("Email", { exact: true })
@@ -2354,7 +2354,7 @@ test(
               memberAuthenticator,
             );
             await accountItem(page, "Esci");
-            await page.waitForURL(base + "/accesso");
+            await page.waitForURL(base + "/login");
             await page.getByRole("heading", { name: "Accedi" }).waitFor();
             const readsBeforeMember = overviewReads;
             await page
@@ -2393,12 +2393,12 @@ test(
               ),
               "Previous account data must be absent after logout",
             );
-            await page.goto(base + "/utenti");
+            await page.goto(base + "/users");
             await page
               .getByRole("heading", { name: "Dashboard", exact: true })
               .waitFor();
             assert.equal(new URL(page.url()).pathname, "/");
-            await page.goto(base + "/impostazioni");
+            await page.goto(base + "/settings");
             await page
               .getByRole("heading", { name: "Dashboard", exact: true })
               .waitFor();

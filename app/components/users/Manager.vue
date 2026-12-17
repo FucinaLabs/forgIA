@@ -19,7 +19,7 @@ const hash = useHydratedHash();
 watch(
   hash,
   (value) => {
-    tab.value = value === "#ruoli" ? "roles" : "users";
+    tab.value = value === "#roles" ? "roles" : "users";
   },
   { immediate: true },
 );
@@ -103,7 +103,7 @@ watch(tab, (nextTab, prevTab) => {
   appliedSearch.value = "";
   roleFilter.value = "all";
   if (import.meta.client) {
-    const targetHash = nextTab === "roles" ? "#ruoli" : "";
+    const targetHash = nextTab === "roles" ? "#roles" : "";
     if (route.hash !== targetHash) {
       void router.replace({
         query: mergeUrlQuery(route.query, {

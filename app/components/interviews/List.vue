@@ -777,7 +777,7 @@ async function create() {
           </UFormField>
           <UButton
             v-else
-            to="/integrazioni"
+            to="/integrations"
             color="neutral"
             variant="outline"
             >{{ tx("Collega il tuo account AI in Integrazioni") }}</UButton

@@ -236,7 +236,7 @@ export async function verifyRecoveryBrowser(
   totp: (uri: string) => string,
   memberAuthenticator: string,
 ) {
-  await admin.goto(base + "/utenti");
+  await admin.goto(base + "/users");
   const memberRow = admin
     .getByRole("table", { name: "Utenti", exact: true })
     .getByRole("row")
@@ -267,7 +267,7 @@ export async function verifyRecoveryBrowser(
   });
   await linkInput.waitFor();
   const recoveryLink = await linkInput.inputValue();
-  assert.ok(recoveryLink.includes("/recupero#token="));
+  assert.ok(recoveryLink.includes("/recovery#token="));
 
   await dialog
     .getByRole("button", { name: "Chiudi", exact: true })
@@ -275,7 +275,7 @@ export async function verifyRecoveryBrowser(
     .click();
   await dialog.waitFor({ state: "hidden" });
 
-  // Open self-service /recupero in an anonymous context from /accesso.
+  // Open self-service /recovery in an anonymous context from /login.
   const anonContext = await admin
     .context()
     .browser()!
@@ -283,11 +283,11 @@ export async function verifyRecoveryBrowser(
   diagnostics.attach(anonContext);
   try {
     const page = await anonContext.newPage();
-    await page.goto(base + "/accesso");
+    await page.goto(base + "/login");
     await page
       .getByRole("link", { name: "Password dimenticata?", exact: true })
       .click();
-    await expect(page).toHaveURL(base + "/recupero");
+    await expect(page).toHaveURL(base + "/recovery");
     await page.getByLabel("Email", { exact: true }).fill("nobody@example.test");
     await page
       .getByRole("button", { name: "Invia link di recupero", exact: true })
@@ -296,7 +296,7 @@ export async function verifyRecoveryBrowser(
 
     // Complete admin-issued password recovery link.
     await page.goto(recoveryLink);
-    await expect(page).toHaveURL(base + "/recupero");
+    await expect(page).toHaveURL(base + "/recovery");
     const recoveredPassword = "Browser recovered! 7731";
     await page
       .getByLabel("Nuova password", { exact: true })
@@ -313,7 +313,7 @@ export async function verifyRecoveryBrowser(
     await page
       .getByRole("link", { name: "Vai all’accesso", exact: true })
       .click();
-    await expect(page).toHaveURL(base + "/accesso");
+    await expect(page).toHaveURL(base + "/login");
 
     // Sign in with recovered password + existing TOTP.
     await page.getByLabel("Email", { exact: true }).fill("luca@example.test");

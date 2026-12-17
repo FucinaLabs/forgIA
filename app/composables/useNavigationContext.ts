@@ -11,8 +11,8 @@ export function useNavigationContext() {
     const match = route.path.match(new RegExp(`^/${kind}/([^/]+)$`));
     return match && z.uuid().safeParse(match[1]).success ? match[1]! : "";
   };
-  const projectId = computed(() => resourceId("progetti"));
-  const clientPageId = computed(() => resourceId("clienti"));
+  const projectId = computed(() => resourceId("projects"));
+  const clientPageId = computed(() => resourceId("clients"));
   const projectQuery = useQuery(
     computed(() => ({
       ...projectResourceOptions(scope, projectId.value, "detail", request),

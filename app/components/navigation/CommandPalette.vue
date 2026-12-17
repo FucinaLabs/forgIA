@@ -85,58 +85,58 @@ const sections = computed<PaletteItem[]>(() => {
     ...(caps.includes("clients.view")
       ? [
           {
-            id: "nav:/clienti",
+            id: "nav:/clients",
             group: tx("Sezioni"),
             label: tx("Clienti"),
             icon: "i-lucide-building-2",
-            onSelect: () => router.push("/clienti"),
+            onSelect: () => router.push("/clients"),
           },
         ]
       : []),
     ...(caps.includes("projects.view")
       ? [
           {
-            id: "nav:/progetti",
+            id: "nav:/projects",
             group: tx("Sezioni"),
             label: tx("Progetti"),
             icon: "i-lucide-folder-code",
-            onSelect: () => router.push("/progetti"),
+            onSelect: () => router.push("/projects"),
           },
         ]
       : []),
     ...(caps.includes("integrations.view")
       ? [
           {
-            id: "nav:/integrazioni",
+            id: "nav:/integrations",
             group: tx("Sezioni"),
             label: tx("Integrazioni"),
             icon: "i-lucide-plug",
-            onSelect: () => router.push("/integrazioni"),
+            onSelect: () => router.push("/integrations"),
           },
         ]
       : []),
     ...(user?.isAdmin
       ? [
           {
-            id: "nav:/utenti",
+            id: "nav:/users",
             group: tx("Amministrazione"),
             label: tx("Utenti e ruoli"),
             icon: "i-lucide-users",
-            onSelect: () => router.push("/utenti"),
+            onSelect: () => router.push("/users"),
           },
           {
-            id: "nav:/impostazioni",
+            id: "nav:/settings",
             group: tx("Amministrazione"),
             label: tx("Impostazioni"),
             icon: "i-lucide-settings",
-            onSelect: () => router.push("/impostazioni"),
+            onSelect: () => router.push("/settings"),
           },
           {
-            id: "nav:/impostazioni#inviti",
+            id: "nav:/settings#invitations",
             group: tx("Amministrazione"),
             label: tx("Inviti"),
             icon: "i-lucide-mail",
-            onSelect: () => router.push("/impostazioni#inviti"),
+            onSelect: () => router.push("/settings#invitations"),
           },
           {
             id: "nav:/monitor",
@@ -149,27 +149,27 @@ const sections = computed<PaletteItem[]>(() => {
       : caps.includes("people.invite")
         ? [
             {
-              id: "nav:/inviti",
+              id: "nav:/invitations",
               group: tx("Sezioni"),
               label: tx("Inviti"),
               icon: "i-lucide-mail",
-              onSelect: () => router.push("/inviti"),
+              onSelect: () => router.push("/invitations"),
             },
           ]
         : []),
     {
-      id: "nav:/profilo",
+      id: "nav:/profile",
       group: tx("Account"),
       label: tx("Profilo"),
       icon: "i-lucide-user",
-      onSelect: () => router.push("/profilo"),
+      onSelect: () => router.push("/profile"),
     },
     {
-      id: "nav:/sicurezza",
+      id: "nav:/security",
       group: tx("Account"),
       label: tx("Sicurezza"),
       icon: "i-lucide-shield-check",
-      onSelect: () => router.push("/sicurezza"),
+      onSelect: () => router.push("/security"),
     },
   ];
 
@@ -202,7 +202,7 @@ const sections = computed<PaletteItem[]>(() => {
         group: p.name,
         label: tx("Partecipanti"),
         icon: "i-lucide-users",
-        onSelect: () => router.push(projectLink(p.id, "#partecipanti")),
+        onSelect: () => router.push(projectLink(p.id, "#participants")),
       },
     );
   }
@@ -222,7 +222,7 @@ const items = computed<PaletteItem[]>(() => {
     label: item.name,
     hint: item.clientName,
     icon: "i-lucide-folder-code",
-    onSelect: () => router.push(`/progetti/${item.id}`),
+    onSelect: () => router.push(`/projects/${item.id}`),
   }));
 
   const clientItems: PaletteItem[] = (clientsQuery.data.value?.items ?? []).map(
@@ -231,7 +231,7 @@ const items = computed<PaletteItem[]>(() => {
       group: tx("Clienti"),
       label: item.name,
       icon: "i-lucide-building-2",
-      onSelect: () => router.push(`/clienti/${item.id}`),
+      onSelect: () => router.push(`/clients/${item.id}`),
     }),
   );
 

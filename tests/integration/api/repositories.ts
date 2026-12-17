@@ -640,7 +640,7 @@ export async function verifyRepositories(
     409,
     "Uniqueness is enforced across companies",
   );
-  const ssr = await admin.get(`/progetti/${id}`);
+  const ssr = await admin.get(`/projects/${id}`);
   assert.ok(!(await ssr.text()).includes(token));
   const events = (
     await db.query(

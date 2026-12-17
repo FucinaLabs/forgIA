@@ -110,7 +110,7 @@ async function submit() {
     state.password = state.confirmation = token.value = "";
     clearIdentity();
     await refreshIdentity(company.value || undefined);
-    await router.replace("/sicurezza");
+    await router.replace("/security");
   });
 }
 onBeforeUnmount(() => {
@@ -236,7 +236,7 @@ onBeforeUnmount(() => {
       }}</UButton>
     </form>
     <AppNotice color="error" :description="error" />
-    <UButton v-if="!loading && !invite" to="/accesso" variant="link" block>
+    <UButton v-if="!loading && !invite" to="/login" variant="link" block>
       {{ tx("Vai all’accesso") }}
     </UButton>
   </AppSection>

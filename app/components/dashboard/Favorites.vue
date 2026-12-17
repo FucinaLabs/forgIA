@@ -73,8 +73,8 @@ onServerPrefetch(async () => {
             <NuxtLink
               :to="
                 item.type === 'client'
-                  ? `/clienti/${item.id}`
-                  : `/progetti/${item.id}`
+                  ? `/clients/${item.id}`
+                  : `/projects/${item.id}`
               "
               class="ds-link ds-font-medium ds-text-primary break-words"
               >{{ item.name }}</NuxtLink

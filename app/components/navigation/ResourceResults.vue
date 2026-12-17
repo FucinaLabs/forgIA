@@ -91,11 +91,11 @@ const states = computed(() => [
         <UButton
           :to="
             kind === 'client'
-              ? `/clienti/${item.id}`
+              ? `/clients/${item.id}`
               : projectLink(
                   item.id,
                   '',
-                  route.path.startsWith('/clienti/') || fromClient,
+                  route.path.startsWith('/clients/') || fromClient,
                 )
           "
           variant="ghost"

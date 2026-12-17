@@ -53,7 +53,7 @@ const { $queryClient } = useNuxtApp();
 const scope = useOrganizationScope();
 function cancelCreate() {
   creating.value = false;
-  if (createdId.value) void router.push(`/clienti/${createdId.value}`);
+  if (createdId.value) void router.push(`/clients/${createdId.value}`);
 }
 function setState(value: string | number) {
   filters.value = {
@@ -87,7 +87,7 @@ async function save(input: ClientFields, logo?: File | null) {
       await $queryClient.invalidateQueries({ queryKey: ["clients", scope] });
     }
     creating.value = false;
-    await router.push(`/clienti/${createdId.value}`);
+    await router.push(`/clients/${createdId.value}`);
   } catch (error) {
     logoError.value = formatActionError(error);
   } finally {

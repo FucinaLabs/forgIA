@@ -14,7 +14,7 @@ export async function verifyTicketingBrowser(
       .getByRole("tab", { name })
       .click();
   }
-  await page.goto(`${base}/integrazioni`);
+  await page.goto(`${base}/integrations`);
   const systemsTable = page.getByRole("table", {
     name: "Integrazioni",
     exact: true,
@@ -147,7 +147,7 @@ export async function verifyTicketingBrowser(
     ),
   );
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto(`${base}/progetti/${id}#ticket`);
+  await page.goto(`${base}/projects/${id}#ticket`);
   await page
     .getByRole("button", { name: "Associa progetto al ticketing", exact: true })
     .click();
@@ -286,7 +286,7 @@ export async function verifyTicketingBrowser(
     { headers, data: { systemId: secondSystem, externalProject: "fixture" } },
   );
   assert.equal(associated.status(), 200, await associated.text());
-  await page.goto(`${base}/integrazioni`);
+  await page.goto(`${base}/integrations`);
   await page
     .getByRole("row")
     .filter({ hasText: "Redmine secondario" })
@@ -297,10 +297,10 @@ export async function verifyTicketingBrowser(
     exact: true,
   });
   await expect(
-    projectsDialog.locator(`a[href^="/progetti/${id}"]`),
+    projectsDialog.locator(`a[href^="/projects/${id}"]`),
   ).toBeVisible();
   await page.keyboard.press("Escape");
-  await page.goto(`${base}/progetti/${id}#ticket`);
+  await page.goto(`${base}/projects/${id}#ticket`);
   await page.reload();
   const secondary = page.getByRole("region", {
     name: "Ticket di Redmine secondario",
@@ -436,7 +436,7 @@ export async function verifyTicketingBrowser(
     [secondSystem],
   );
   // Add a different provider through the same company/project UI.
-  await page.goto(`${base}/integrazioni`);
+  await page.goto(`${base}/integrations`);
   await page
     .getByRole("button", { name: "Aggiungi integrazione", exact: true })
     .click();
@@ -467,7 +467,7 @@ export async function verifyTicketingBrowser(
     .getByRole("button", { name: "Verifica e salva", exact: true })
     .click();
   await dialog.waitFor({ state: "hidden" });
-  await page.goto(`${base}/progetti/${id}#ticket`);
+  await page.goto(`${base}/projects/${id}#ticket`);
   await page
     .getByRole("button", { name: "Associa progetto al ticketing", exact: true })
     .click();
@@ -541,7 +541,7 @@ export async function verifyTicketingBrowser(
     fullPage: true,
   });
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto(`${base}/integrazioni`);
+  await page.goto(`${base}/integrations`);
   await page
     .getByRole("button", { name: "Aggiungi integrazione", exact: true })
     .click();
@@ -578,7 +578,7 @@ export async function verifyTicketingBrowser(
     .getByRole("button", { name: "Verifica e salva", exact: true })
     .click();
   await dialog.waitFor({ state: "hidden" });
-  await page.goto(`${base}/progetti/${id}#ticket`);
+  await page.goto(`${base}/projects/${id}#ticket`);
   await page
     .getByRole("button", { name: "Associa progetto al ticketing", exact: true })
     .click();

@@ -74,7 +74,7 @@ export async function verifyCompaniesBrowser(
   await createDialog
     .getByRole("button", { name: "Crea organizzazione", exact: true })
     .click();
-  await page.waitForURL(base + "/impostazioni");
+  await page.waitForURL(base + "/settings");
   await page
     .locator("header")
     .getByRole("link", { name: "Azienda browser B", exact: true })
@@ -111,7 +111,7 @@ export async function verifyCompaniesBrowser(
     ).status(),
     200,
   );
-  await page.goto(base + "/utenti");
+  await page.goto(base + "/users");
   assert.equal(
     await page
       .getByRole("heading", { name: "Aggiungi account esistente", exact: true })
@@ -193,7 +193,7 @@ export async function verifyCompaniesBrowser(
     await (await page.context().request.get(base + "/api/identity")).json()
   ).companyId;
   assert.notEqual(b, first);
-  await page.goto(base + "/clienti");
+  await page.goto(base + "/clients");
   assert.ok(!(await page.content()).includes("Cliente browser rinominato"));
   await page.reload();
   assert.equal(
@@ -209,7 +209,7 @@ export async function verifyCompaniesBrowser(
       .count(),
     0,
   );
-  await member.goto(base + "/utenti");
+  await member.goto(base + "/users");
   await member.getByRole("heading", { name: "Utenti", exact: true }).waitFor();
   assert.equal(
     await member
@@ -282,7 +282,7 @@ export async function verifyCompaniesBrowser(
   // An already open tab must keep its writes in the company where its form was opened.
   const oldTab = await page.context().newPage();
   try {
-    await oldTab.goto(base + "/clienti");
+    await oldTab.goto(base + "/clients");
     await oldTab
       .getByRole("button", { name: "Nuovo cliente", exact: true })
       .click();
@@ -299,7 +299,7 @@ export async function verifyCompaniesBrowser(
       .getByRole("button", { name: "Crea cliente", exact: true })
       .click();
     assert.equal((await write).headers()["x-forgia-organization"], first);
-    await oldTab.waitForURL(/\/clienti\/[a-f0-9-]+$/);
+    await oldTab.waitForURL(/\/clients\/[a-f0-9-]+$/);
     const id = new URL(oldTab.url()).pathname.split("/").at(-1)!;
     const api = page.context().request;
     assert.equal(
@@ -351,7 +351,7 @@ export async function verifyCompaniesBrowser(
       },
     })
   ).json();
-  await page.goto(`${base}/progetti/${navProject.id}`);
+  await page.goto(`${base}/projects/${navProject.id}`);
   const trail = page.getByRole("navigation", {
     name: "Percorso corrente",
     exact: true,
@@ -407,7 +407,7 @@ export async function verifyCompaniesBrowser(
   await trail
     .getByRole("link", { name: "Cliente navigazione B", exact: true })
     .click();
-  await page.waitForURL(new RegExp(`/clienti/${navClient.id}$`));
+  await page.waitForURL(new RegExp(`/clients/${navClient.id}$`));
   assert.equal(await trail.getByText("Sezione", { exact: true }).count(), 0);
   await page
     .getByRole("navigation", { name: "Navigazione principale", exact: true })
@@ -428,7 +428,7 @@ export async function verifyCompaniesBrowser(
     fullPage: true,
   });
   await setColorMode(page, "light");
-  await member.goto(`${base}/progetti/${navProject.id}`);
+  await member.goto(`${base}/projects/${navProject.id}`);
   await member
     .getByRole("navigation", { name: "Percorso corrente", exact: true })
     .getByRole("link", { name: "Progetto navigazione B", exact: true })
@@ -473,6 +473,6 @@ export async function verifyCompaniesBrowser(
   assert.equal(accepted.user.id, previous.user.id);
   assert.equal(accepted.state, "authenticated");
   await selectOrganization(member, original);
-  await page.goto(base + "/utenti");
+  await page.goto(base + "/users");
   await page.getByRole("heading", { name: "Utenti", exact: true }).waitFor();
 }

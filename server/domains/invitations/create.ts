@@ -74,7 +74,7 @@ export default defineEventHandler(async (event) => {
     return { id, email: input.email, expiresAt, instanceName: instance.name };
   });
   // Fragments never reach access logs or Referer headers; only this response/email contains the raw token.
-  const link = `${config.url}/invito#token=${token}&company=${event.context.organization.id}`;
+  const link = `${config.url}/invite#token=${token}&company=${event.context.organization.id}`;
   let emailStatus = "not-requested";
   if (input.delivery === "email") {
     const mailStarted = Date.now();

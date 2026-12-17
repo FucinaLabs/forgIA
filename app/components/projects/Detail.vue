@@ -10,7 +10,7 @@ const section = computed(() => {
   if (hash.value === "#ticket") return "tickets";
   if (hash.value === "#repository") return "repositories";
   if (hash.value === "#knowledge") return "knowledge";
-  if (hash.value === "#partecipanti") return "participants";
+  if (hash.value === "#participants") return "participants";
   return "overview";
 });
 const repositoryList = ref<{ openCreate: () => void } | null>(null);
@@ -206,7 +206,7 @@ async function runAction() {
       revision: actionRevision.value,
     });
     action.value = null;
-    if (value === "purge" || value === "delete") await router.push("/progetti");
+    if (value === "purge" || value === "delete") await router.push("/projects");
   } catch {
     /* Display the error in the dialog. */
   }

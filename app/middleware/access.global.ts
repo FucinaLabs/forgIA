@@ -1,21 +1,16 @@
-const PUBLIC_PATHS = new Set(["/accesso", "/invito", "/recupero"]);
-const AUTH_REDIRECT_PATHS = new Set([
-  "/accesso",
-  "/configurazione",
-  "/recupero",
-]);
+const PUBLIC_PATHS = new Set(["/login", "/invite", "/recovery"]);
+const AUTH_REDIRECT_PATHS = new Set(["/login", "/setup", "/recovery"]);
 const ADMIN_PATHS = new Set([
-  "/utenti",
-  "/persone",
-  "/impostazioni",
-  "/accessi",
+  "/users",
+  "/settings",
+  "/invitations",
   "/monitor",
 ]);
 const SECTION_CAPABILITIES = {
-  "/clienti": "clients.view",
-  "/progetti": "projects.view",
-  "/integrazioni": "integrations.view",
-  "/inviti": "people.invite",
+  "/clients": "clients.view",
+  "/projects": "projects.view",
+  "/integrations": "integrations.view",
+  "/invitations": "people.invite",
 } as const;
 
 function resolveRedirectTarget(
@@ -26,19 +21,13 @@ function resolveRedirectTarget(
   },
   path: string,
 ): string | null {
-  if (identity.state === "setup")
-    return path === "/configurazione" ? null : "/configurazione";
+  if (identity.state === "setup") return path === "/setup" ? null : "/setup";
   if (identity.state === "enroll")
-    return path === "/sicurezza" ? null : "/sicurezza";
+    return path === "/security" ? null : "/security";
   if (identity.state === "anonymous" || identity.state === "reauthenticate")
-    return PUBLIC_PATHS.has(path) ? null : "/accesso";
+    return PUBLIC_PATHS.has(path) ? null : "/login";
   if (AUTH_REDIRECT_PATHS.has(path)) return "/";
   if (ADMIN_PATHS.has(path) && !identity.user?.isAdmin) return "/";
-  if (
-    ["/aziende", "/organizzazioni"].includes(path) &&
-    !identity.user?.isInstallationAdmin
-  )
-    return "/";
   if (path in SECTION_CAPABILITIES) {
     const required =
       SECTION_CAPABILITIES[path as keyof typeof SECTION_CAPABILITIES];

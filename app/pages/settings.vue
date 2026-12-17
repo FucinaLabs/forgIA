@@ -2,9 +2,9 @@
 const { tx } = useAppLocale();
 const hash = useHydratedHash();
 const title = computed(() =>
-  hash.value === "#inviti"
+  hash.value === "#invitations"
     ? tx("Inviti")
-    : hash.value === "#esclusioni-ai"
+    : hash.value === "#ai-exclusions"
       ? tx("Esclusioni AI")
       : tx("Profilo"),
 );
@@ -51,17 +51,17 @@ const { data, error, isPending, isFetching, refetch } = useAdminOverview();
       </p>
       <template v-if="data && identity?.user?.isAdmin">
         <AdminSettingsForm
-          v-show="hash !== '#inviti' && hash !== '#esclusioni-ai'"
+          v-show="hash !== '#invitations' && hash !== '#ai-exclusions'"
           :settings="data.settings"
           section="general"
         />
         <RepositoriesExclusionsForm
-          v-show="hash === '#esclusioni-ai'"
+          v-show="hash === '#ai-exclusions'"
           endpoint="/api/admin/ai-exclusions"
           organization
         />
         <div
-          v-show="hash === '#inviti'"
+          v-show="hash === '#invitations'"
           class="flex min-w-0 flex-col ds-gap-section"
         >
           <AdminSettingsForm :settings="data.settings" section="invitations" />

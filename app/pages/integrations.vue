@@ -6,6 +6,7 @@ useHead({
   },
 });
 </script>
+
 <template>
   <section class="ds-stack-section">
     <AppPageHeading :title="tx('Integrazioni')" /><IntegrationsList />

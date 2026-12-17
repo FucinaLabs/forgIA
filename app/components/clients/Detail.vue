@@ -9,7 +9,7 @@ const router = useRouter();
 const hydrationReady = useHydrationReady();
 const hash = useHydratedHash();
 const section = computed(() =>
-  hash.value === "#progetti" &&
+  hash.value === "#projects" &&
   identity.value?.capabilities.includes("projects.view")
     ? "projects"
     : "info",
@@ -213,7 +213,7 @@ async function runAction() {
     });
     action.value = null;
     // A trashed client can become invisible to its former editor.
-    await router.push("/clienti");
+    await router.push("/clients");
   } catch {
     /* The confirmation dialog displays the error. */
   }

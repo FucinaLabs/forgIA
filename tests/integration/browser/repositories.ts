@@ -89,9 +89,16 @@ export async function verifyRepositoriesBrowser(
   await expect(
     dialog.getByText("Organizzazione", { exact: true }),
   ).toBeVisible();
+  const repoExclusionsSaved = page.waitForResponse(
+    (response) =>
+      response.url().includes(`/repositories/${connected.id}/ai-exclusions`) &&
+      response.request().method() === "PUT" &&
+      response.status() === 200,
+  );
   await dialog
     .getByRole("button", { name: "Salva modifiche", exact: true })
     .click();
+  await repoExclusionsSaved;
   await expect(
     dialog.getByRole("button", { name: "Salva modifiche", exact: true }),
   ).toBeDisabled();
@@ -245,7 +252,7 @@ export async function verifyRepositoriesBrowser(
   await dialog.getByRole("button", { name: "Conferma", exact: true }).click();
   await dialog.waitFor({ state: "hidden" });
   await table.getByText("Nessun dato", { exact: true }).waitFor();
-  await page.goto(`${base}/impostazioni#esclusioni-ai`);
+  await page.goto(`${base}/settings#ai-exclusions`);
   await expect(
     page.getByRole("heading", { name: "Esclusioni AI", exact: true }),
   ).toBeVisible();
@@ -268,5 +275,5 @@ export async function verifyRepositoriesBrowser(
   await expect(
     page.getByRole("button", { name: "Salva modifiche", exact: true }),
   ).toBeDisabled();
-  await page.goto(`${base}/progetti/${id}#repository`);
+  await page.goto(`${base}/projects/${id}#repository`);
 }

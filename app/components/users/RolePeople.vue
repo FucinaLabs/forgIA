@@ -58,7 +58,7 @@ const columns = computed(() => [
         <ul class="ds-stack-related">
           <li v-for="project in row.original.projects" :key="project.id">
             <NuxtLink
-              :to="`/progetti/${project.id}`"
+              :to="`/projects/${project.id}`"
               class="ds-link ds-text-link"
               >{{ project.clientName }} · {{ project.name }}</NuxtLink
             >

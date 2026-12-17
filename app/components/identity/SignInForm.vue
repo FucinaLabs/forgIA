@@ -25,7 +25,7 @@ async function submit() {
       );
       state.code = "";
       const current = await refreshIdentity();
-      await router.replace(current.state === "enroll" ? "/sicurezza" : "/");
+      await router.replace(current.state === "enroll" ? "/security" : "/");
       return;
     }
     const result = await $fetch<{ twoFactorRedirect?: boolean }>(
@@ -42,7 +42,7 @@ async function submit() {
       return;
     }
     await refreshIdentity();
-    await router.replace("/sicurezza");
+    await router.replace("/security");
   });
 }
 function restart() {
@@ -168,7 +168,7 @@ onBeforeUnmount(() => {
       </p>
     </div>
     <div v-else class="ds-mt-field ds-stack-field">
-      <UButton block variant="link" to="/recupero">{{
+      <UButton block variant="link" to="/recovery">{{
         tx("Password dimenticata?")
       }}</UButton>
       <p class="text-center ds-type-metadata ds-text-muted">

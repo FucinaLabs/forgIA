@@ -50,7 +50,7 @@ const projectBlock = useTemplateRef<HTMLDivElement>("projectBlock");
             />
             <NuxtLink
               v-if="identity?.capabilities.includes('clients.view')"
-              :to="`/clienti/${client.id}`"
+              :to="`/clients/${client.id}`"
               :title="client.name"
               class="ds-link ds-max-w-label truncate ds-type-body ds-font-medium xl:ds-max-w-picker"
               >{{ client.name }}</NuxtLink><span

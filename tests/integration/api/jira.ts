@@ -56,7 +56,7 @@ export async function verifyJira(
   let systemId = "";
   try {
     const page = await context.newPage();
-    await page.goto(`${process.env.FORGIA_TEST_URL}/integrazioni`);
+    await page.goto(`${process.env.FORGIA_TEST_URL}/integrations`);
     await page
       .getByRole("button", { name: "Aggiungi integrazione", exact: true })
       .click();
@@ -317,7 +317,7 @@ export async function verifyJira(
   try {
     const page = await projectContext.newPage();
     await page.goto(
-      `${process.env.FORGIA_TEST_URL}/progetti/${project.id}#ticket`,
+      `${process.env.FORGIA_TEST_URL}/projects/${project.id}#ticket`,
     );
     await page
       .getByRole("button", {

@@ -28,5 +28,5 @@ export default defineEventHandler(async (event) => {
     query.state,
     typeof query.code === "string" ? query.code : undefined,
   );
-  return sendRedirect(event, "/integrazioni", 303);
+  return sendRedirect(event, "/integrations", 303);
 });

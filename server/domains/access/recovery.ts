@@ -150,7 +150,7 @@ export async function adminRecoverPerson(input: {
     return { mode: input.mode };
   }
 
-  const link = `${input.baseUrl}/recupero#token=${rawToken}`;
+  const link = `${input.baseUrl}/recovery#token=${rawToken}`;
   let emailStatus: "not-requested" | "sent" | "failed" = "not-requested";
   if (input.delivery === "email") {
     const mailStarted = Date.now();
@@ -266,7 +266,7 @@ export async function requestSelfServiceRecovery(input: {
 
   if (!prepared) return { ok: true };
 
-  const link = `${input.baseUrl}/recupero#token=${rawToken}`;
+  const link = `${input.baseUrl}/recovery#token=${rawToken}`;
   let emailStatus: "sent" | "failed" = "sent";
   const mailStarted = Date.now();
   try {

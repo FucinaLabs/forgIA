@@ -46,7 +46,7 @@ defineProps<{ person: Person }>();
       </div>
     </dl>
     <UButton
-      to="/sicurezza"
+      to="/security"
       color="neutral"
       variant="outline"
       icon="i-lucide-shield-check"

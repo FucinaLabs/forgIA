@@ -56,14 +56,14 @@ const items = computed<DropdownMenuItem[][]>(() => [
         return tx("Profilo");
       },
       icon: "i-lucide-user-round",
-      to: "/profilo",
+      to: "/profile",
     },
     {
       get label() {
         return tx("Sicurezza");
       },
       icon: "i-lucide-shield-check",
-      to: "/sicurezza",
+      to: "/security",
     },
     {
       label: tx("Aspetto"),
@@ -92,7 +92,7 @@ async function logout() {
     await $fetch("/api/auth/sign-out", { method: "POST", body: {}, retry: 0 });
     clearIdentity();
     // Logout must interrupt even a navigation whose async middleware is still pending.
-    await router.replace("/accesso");
+    await router.replace("/login");
   });
 }
 </script>

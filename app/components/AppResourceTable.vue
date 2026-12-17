@@ -29,7 +29,7 @@ const { tx } = useAppLocale();
 const { identity } = useIdentity();
 const { projectLink } = useProjectNavigation();
 const path = computed(
-  () => ({ clients: "/clienti", projects: "/progetti" })[props.kind],
+  () => ({ clients: "/clients", projects: "/projects" })[props.kind],
 );
 const columns = computed<TableColumn<Resource>[]>(() => [
   {
@@ -181,7 +181,7 @@ const columns = computed<TableColumn<Resource>[]>(() => [
           row.original.clientId &&
           identity?.capabilities.includes('clients.view')
         "
-        :to="`/clienti/${row.original.clientId}`"
+        :to="`/clients/${row.original.clientId}`"
         tone="link"
         class="text-left whitespace-normal"
         >{{ row.original.clientName }}</AppInlineLink

@@ -53,7 +53,7 @@ export function useImpersonation() {
         retry: 0,
       });
       await refreshIdentity();
-      await router.replace("/utenti");
+      await router.replace("/users");
     } catch (error) {
       notice.show({ title: formatActionError(error), color: "error" });
     } finally {

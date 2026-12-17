@@ -33,7 +33,7 @@ async function submit() {
         headers: { "content-type": image.type },
         retry: 0,
       });
-    await change(createdId.value, "/impostazioni");
+    await change(createdId.value, "/settings");
     open.value = false;
   } catch (cause) {
     error.value = formatActionError(cause);

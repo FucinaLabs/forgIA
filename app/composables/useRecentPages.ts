@@ -30,25 +30,25 @@ export function useRecentPages() {
 
     if (path === "/")
       return { to, label: tx("Dashboard"), icon: "i-lucide-house" };
-    if (path === "/clienti")
+    if (path === "/clients")
       return { to, label: tx("Clienti"), icon: "i-lucide-building-2" };
-    if (path.startsWith("/clienti/")) {
+    if (path.startsWith("/clients/")) {
       const base = client.value?.name || tx("Cliente");
       return {
         to,
-        label: hash === "#progetti" ? `${base} · ${tx("Progetti")}` : base,
+        label: hash === "#projects" ? `${base} · ${tx("Progetti")}` : base,
         icon: "i-lucide-building-2",
       };
     }
-    if (path === "/progetti")
+    if (path === "/projects")
       return { to, label: tx("Progetti"), icon: "i-lucide-folder-code" };
-    if (path.startsWith("/progetti/")) {
+    if (path.startsWith("/projects/")) {
       const base = project.value?.name || tx("Progetto");
       const sectionLabels: Record<string, string> = {
         "#repository": tx("Repository"),
         "#ticket": tx("Ticket"),
         "#knowledge": tx("Knowledge"),
-        "#partecipanti": tx("Partecipanti"),
+        "#participants": tx("Partecipanti"),
       };
       const section = sectionLabels[hash];
       return {
@@ -57,27 +57,27 @@ export function useRecentPages() {
         icon: "i-lucide-folder-code",
       };
     }
-    if (path === "/integrazioni")
+    if (path === "/integrations")
       return { to, label: tx("Integrazioni"), icon: "i-lucide-plug" };
-    if (path === "/utenti")
+    if (path === "/users")
       return {
         to,
-        label: hash === "#ruoli" ? tx("Ruoli") : tx("Utenti"),
+        label: hash === "#roles" ? tx("Ruoli") : tx("Utenti"),
         icon: "i-lucide-users",
       };
-    if (path === "/impostazioni")
+    if (path === "/settings")
       return {
         to,
-        label: hash === "#inviti" ? tx("Inviti") : tx("Impostazioni"),
+        label: hash === "#invitations" ? tx("Inviti") : tx("Impostazioni"),
         icon: "i-lucide-settings",
       };
-    if (path === "/inviti")
+    if (path === "/invitations")
       return { to, label: tx("Inviti"), icon: "i-lucide-mail" };
     if (path === "/monitor")
       return { to, label: tx("Monitor"), icon: "i-lucide-scroll-text" };
-    if (path === "/profilo")
+    if (path === "/profile")
       return { to, label: tx("Profilo"), icon: "i-lucide-user" };
-    if (path === "/sicurezza")
+    if (path === "/security")
       return { to, label: tx("Sicurezza"), icon: "i-lucide-shield-check" };
     return null;
   }

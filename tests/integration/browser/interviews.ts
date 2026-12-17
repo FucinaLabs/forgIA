@@ -42,7 +42,7 @@ export async function verifyInterviewsBrowser(page: Page, base: string) {
   await page
     .context()
     .grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });
-  await page.goto(base + "/integrazioni");
+  await page.goto(base + "/integrations");
   const aiSection = page.getByRole("table", {
     name: "Integrazioni",
     exact: true,
@@ -244,7 +244,7 @@ export async function verifyInterviewsBrowser(page: Page, base: string) {
       data: { systemId: otherSystem.id, externalProject: "7" },
     }),
   );
-  await page.goto(base + `/progetti/${project.id}#ticket`);
+  await page.goto(base + `/projects/${project.id}#ticket`);
   const group = page.getByRole("region", {
     name: "Ticket di Interview browser",
     exact: true,

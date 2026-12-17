@@ -120,7 +120,7 @@ onBeforeUnmount(() => {
     </p>
 
     <template v-else-if="completed">
-      <UButton block to="/accesso" trailing-icon="i-lucide-arrow-right">
+      <UButton block to="/login" trailing-icon="i-lucide-arrow-right">
         {{ tx("Vai all’accesso") }}
       </UButton>
     </template>
@@ -177,7 +177,7 @@ onBeforeUnmount(() => {
         block
         color="neutral"
         variant="link"
-        to="/accesso"
+        to="/login"
         class="ds-mt-field"
       >
         {{ tx("Torna all’accesso") }}
@@ -222,7 +222,7 @@ onBeforeUnmount(() => {
         block
         color="neutral"
         variant="link"
-        to="/accesso"
+        to="/login"
         class="ds-mt-field"
       >
         {{ tx("Torna all’accesso") }}

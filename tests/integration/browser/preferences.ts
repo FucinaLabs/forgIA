@@ -10,7 +10,7 @@ export async function verifyPreferencesBrowser(
   diagnostics: BrowserDiagnostics,
 ) {
   const page = admin;
-  await page.goto(base + "/profilo");
+  await page.goto(base + "/profile");
   await page.getByRole("heading", { name: "Profilo", exact: true }).waitFor();
   await page
     .getByRole("button", { name: "Informazioni sulla versione", exact: true })
@@ -42,7 +42,7 @@ export async function verifyPreferencesBrowser(
     await page
       .getByRole("dialog", { name: /^(Aspetto|Appearance)$/, exact: true })
       .waitFor();
-    assert.equal(new URL(page.url()).pathname, "/profilo");
+    assert.equal(new URL(page.url()).pathname, "/profile");
   };
   assert.equal(
     await page.locator("html").getAttribute("data-density"),
@@ -306,7 +306,7 @@ export async function verifyPreferencesBrowser(
     animations: "disabled",
   });
   // A second user's browser retains its own language and color choice.
-  await member.goto(base + "/profilo");
+  await member.goto(base + "/profile");
   await member.getByRole("heading", { name: "Profilo", exact: true }).waitFor();
   assert.equal(
     await member.locator("html").getAttribute("data-palette"),
@@ -352,7 +352,7 @@ export async function verifyPreferencesBrowser(
   await member.locator("html.light").waitFor();
   await changeLanguage(member, "Italiano");
   // User-entered values stay unchanged after switching languages with an open form.
-  await page.goto(base + "/clienti");
+  await page.goto(base + "/clients");
   await page.getByRole("button", { name: "New client", exact: true }).click();
   await page
     .getByRole("dialog")
@@ -362,7 +362,7 @@ export async function verifyPreferencesBrowser(
     .getByRole("dialog")
     .getByRole("button", { name: "Create client", exact: true })
     .click();
-  await page.waitForURL(/\/clienti\/[a-f0-9-]+$/);
+  await page.waitForURL(/\/clients\/[a-f0-9-]+$/);
   const id = new URL(page.url()).pathname.split("/").at(-1)!;
   await page
     .getByRole("heading", { name: "Overview", exact: true, level: 1 })
@@ -411,7 +411,7 @@ export async function verifyPreferencesBrowser(
     await publicContext.addCookies([
       { name: "forgia-density", value: "invalid", url: base },
     ]);
-    const response = await login.goto(base + "/accesso");
+    const response = await login.goto(base + "/login");
     assert.ok((await response!.text()).includes('data-density="compact"'));
     assert.equal(
       await login.locator("html").getAttribute("data-density"),
@@ -443,7 +443,7 @@ export async function verifyPreferencesBrowser(
     );
     assert.equal(
       new URL(login.url()).pathname,
-      "/accesso",
+      "/login",
       "Reveal does not submit the form",
     );
     await login.keyboard.press("Space");
@@ -467,7 +467,7 @@ export async function verifyPreferencesBrowser(
   } finally {
     await publicContext.close();
   }
-  await page.goto(base + "/profilo");
+  await page.goto(base + "/profile");
   await select("Language", "Italiano");
   // Old standard-palette cookies are no longer offered or applied.
   await page
@@ -522,7 +522,7 @@ export async function verifyPreferencesBrowser(
       200,
     );
   }
-  await page.goto(base + "/utenti");
+  await page.goto(base + "/users");
   await page.getByRole("heading", { name: "Utenti", exact: true }).waitFor();
 }
 

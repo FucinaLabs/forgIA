@@ -48,7 +48,7 @@ export async function verifyClientsBrowser(
       .projectCount,
     1,
   );
-  await admin.goto(base + "/clienti");
+  await admin.goto(base + "/clients");
   await admin
     .getByRole("button", { name: "Nuovo cliente", exact: true })
     .click();
@@ -77,8 +77,8 @@ export async function verifyClientsBrowser(
   await projectsDialog
     .getByRole("link", { name: "Progetto cliente browser" })
     .click();
-  await admin.waitForURL(base + `/progetti/${project.id}?from=client`);
-  await admin.goto(base + `/clienti/${client.id}#autorizzazioni`);
+  await admin.waitForURL(base + `/projects/${project.id}?from=client`);
+  await admin.goto(base + `/clients/${client.id}#permissions`);
   assert.equal(
     await admin
       .getByRole("link", { name: "Autorizzazioni", exact: true })

@@ -4,7 +4,7 @@ const { collapsed, toggle } = useSidebar();
 const config = useRuntimeConfig();
 const router = useRouter();
 const versionOpen = ref(false);
-const adminPaths = ["/utenti", "/monitor", "/impostazioni", "/inviti"];
+const adminPaths = ["/users", "/monitor", "/settings", "/invitations"];
 const { identity } = useIdentity();
 const route = useRoute();
 const hash = useHydratedHash();
@@ -21,7 +21,7 @@ const companyLinks = computed(() => [
   ...(identity.value?.capabilities.includes("clients.view")
     ? [
         {
-          to: "/clienti",
+          to: "/clients",
           get label() {
             return tx("Clienti");
           },
@@ -32,7 +32,7 @@ const companyLinks = computed(() => [
   ...(identity.value?.capabilities.includes("projects.view")
     ? [
         {
-          to: "/progetti",
+          to: "/projects",
           get label() {
             return tx("Progetti");
           },
@@ -43,7 +43,7 @@ const companyLinks = computed(() => [
   ...(identity.value?.capabilities.includes("integrations.view")
     ? [
         {
-          to: "/integrazioni",
+          to: "/integrations",
           label: tx("Integrazioni"),
           icon: "i-lucide-plug",
         },
@@ -52,7 +52,7 @@ const companyLinks = computed(() => [
   ...(identity.value?.user?.isAdmin
     ? [
         {
-          to: "/utenti",
+          to: "/users",
           get label() {
             return tx("Utenti");
           },
@@ -64,7 +64,7 @@ const companyLinks = computed(() => [
           icon: "i-lucide-activity",
         },
         {
-          to: "/impostazioni",
+          to: "/settings",
           get label() {
             return tx("Organizzazione");
           },
@@ -76,7 +76,7 @@ const companyLinks = computed(() => [
   identity.value?.capabilities.includes("people.invite")
     ? [
         {
-          to: "/inviti",
+          to: "/invitations",
           get label() {
             return tx("Inviti");
           },
@@ -85,22 +85,22 @@ const companyLinks = computed(() => [
       ]
     : []),
 ]);
-const settingsPage = computed(() => route.path === "/impostazioni");
+const settingsPage = computed(() => route.path === "/settings");
 const links = computed(() =>
   settingsPage.value
     ? [
         {
-          to: "/impostazioni",
+          to: "/settings",
           label: tx("Profilo"),
           icon: "i-lucide-settings",
         },
         {
-          to: "/impostazioni#inviti",
+          to: "/settings#invitations",
           label: tx("Inviti"),
           icon: "i-lucide-mail",
         },
         {
-          to: "/impostazioni#esclusioni-ai",
+          to: "/settings#ai-exclusions",
           label: tx("Esclusioni AI"),
           icon: "i-lucide-shield-check",
         },
@@ -108,27 +108,27 @@ const links = computed(() =>
     : project.value
       ? [
           {
-            to: `/progetti/${project.value.id}`,
+            to: `/projects/${project.value.id}`,
             label: tx("Panoramica"),
             icon: "i-lucide-house",
           },
           {
-            to: `/progetti/${project.value.id}#repository`,
+            to: `/projects/${project.value.id}#repository`,
             label: tx("Repository"),
             icon: "i-lucide-git-branch",
           },
           {
-            to: `/progetti/${project.value.id}#ticket`,
+            to: `/projects/${project.value.id}#ticket`,
             label: tx("Ticket"),
             icon: "i-lucide-ticket",
           },
           {
-            to: `/progetti/${project.value.id}#knowledge`,
+            to: `/projects/${project.value.id}#knowledge`,
             label: tx("Knowledge"),
             icon: "i-lucide-book-open",
           },
           {
-            to: `/progetti/${project.value.id}#partecipanti`,
+            to: `/projects/${project.value.id}#participants`,
             label: tx("Partecipanti"),
             icon: "i-lucide-users",
           },
@@ -136,7 +136,7 @@ const links = computed(() =>
       : client.value
         ? [
             {
-              to: `/clienti/${client.value.id}`,
+              to: `/clients/${client.value.id}`,
               label: tx("Panoramica"),
               icon: "i-lucide-file-text",
             },
@@ -144,7 +144,7 @@ const links = computed(() =>
             identity.value?.capabilities.includes("projects.view")
               ? [
                   {
-                    to: `/clienti/${client.value.id}#progetti`,
+                    to: `/clients/${client.value.id}#projects`,
                     label: tx("Progetti"),
                     icon: "i-lucide-folder-code",
                   },
@@ -176,10 +176,10 @@ const backTarget = computed(() =>
         client.value &&
         fromClient.value &&
         identity.value?.capabilities.includes("clients.view")
-      ? `/clienti/${client.value.id}#progetti`
+      ? `/clients/${client.value.id}#projects`
       : project.value
-        ? "/progetti"
-        : "/clienti",
+        ? "/projects"
+        : "/clients",
 );
 const { visible: shortcutsVisible } = useAltShortcuts({
   onDigit: (index) => {

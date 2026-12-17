@@ -24,7 +24,7 @@ export async function verifyAccessBrowser(
       },
     })
   ).json();
-  await admin.goto(base + "/utenti");
+  await admin.goto(base + "/users");
   const row = admin
     .getByRole("table", { name: "Utenti", exact: true })
     .getByRole("row")

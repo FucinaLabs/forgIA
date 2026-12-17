@@ -23,7 +23,7 @@ async function submit() {
     });
     state.password = state.confirmation = state.bootstrapToken = "";
     await refreshIdentity();
-    await router.replace("/sicurezza");
+    await router.replace("/security");
   });
 }
 onBeforeUnmount(() => {

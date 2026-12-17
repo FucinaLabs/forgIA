@@ -6,6 +6,7 @@ useHead({
   },
 });
 </script>
+
 <template>
   <section class="min-w-0">
     <AppPageHeading :title="tx('Progetti')" /><ProjectsList />

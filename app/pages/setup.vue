@@ -5,11 +5,11 @@ useHead({
     return tx("Configurazione iniziale · ForgIA");
   },
 });
-const steps = [
+const steps = computed(() => [
   tx("Crea il primo amministratore"),
   tx("Configura l’autenticatore"),
   tx("Invita le persone"),
-];
+]);
 </script>
 
 <template>

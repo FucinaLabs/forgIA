@@ -62,7 +62,7 @@ const knowledgeList = ref<{ openCreate: () => void } | null>(null);
       </p>
       <template v-if="data && identity?.user?.isAdmin">
         <AdminSettingsForm
-          v-show="
+          v-if="
             hash !== '#invitations' &&
             hash !== '#ai-exclusions' &&
             hash !== '#knowledge'
@@ -71,17 +71,17 @@ const knowledgeList = ref<{ openCreate: () => void } | null>(null);
           section="general"
         />
         <RepositoriesExclusionsForm
-          v-show="hash === '#ai-exclusions'"
+          v-if="hash === '#ai-exclusions'"
           endpoint="/api/admin/ai-exclusions"
           organization
         />
         <ProjectsKnowledge
           ref="knowledgeList"
-          v-show="hash === '#knowledge'"
+          v-if="hash === '#knowledge'"
           organization
         />
         <div
-          v-show="hash === '#invitations'"
+          v-if="hash === '#invitations'"
           class="flex min-w-0 flex-col ds-gap-section"
         >
           <AdminSettingsForm :settings="data.settings" section="invitations" />

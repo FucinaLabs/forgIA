@@ -9,7 +9,8 @@ export function useOrganizationKnowledge() {
     queryKey: computed(
       () => ["company", scope, "organization-knowledge"] as const,
     ),
-    queryFn: () => request<OrganizationKnowledgeList>("/api/knowledge"),
+    queryFn: ({ signal }) =>
+      request<OrganizationKnowledgeList>("/api/knowledge", { signal }),
   });
 
   function invalidate() {

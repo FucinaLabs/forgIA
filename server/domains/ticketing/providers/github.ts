@@ -181,8 +181,26 @@ export const githubProvider: TicketingProvider = {
           { sub_issue_id: result.id },
         );
       } catch (error) {
-        if (!(error instanceof TicketWriteFailure && error.rejected))
+        if (
+          error instanceof TicketWriteFailure &&
+          error.rejected &&
+          input.parentUrl &&
+          result.number
+        ) {
+          await ticketingWrite(
+            { ...context, url: apiBase(context.url) },
+            `repos/${current.projectId}/issues/${result.number}`,
+            issue,
+            "GitHub",
+            "PATCH",
+            {
+              title: input.title,
+              body: `Parte del ticket principale: ${input.parentUrl}\n\n${input.description}`,
+            },
+          );
+        } else {
           throw error;
+        }
       }
     }
     return this.detail(context, input.id || String(result?.number || ""));

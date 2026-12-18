@@ -131,6 +131,12 @@ async function repositoryView(
     )
   ).rows[0];
   if (!row) fail(404, "Repository non trovato.");
+  let fileRules: string[] = [];
+  try {
+    fileRules = await repositoryFileRules(db, projectId, id);
+  } catch {
+    fileRules = [];
+  }
   return {
     ...row,
     inherited: [
@@ -138,7 +144,7 @@ async function repositoryView(
       { source: "organization", rules: (await organizationRules(db)).rules },
       {
         source: "repository-file",
-        rules: await repositoryFileRules(db, projectId, id),
+        rules: fileRules,
       },
     ],
   };

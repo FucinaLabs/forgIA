@@ -1,11 +1,6 @@
 const PUBLIC_PATHS = new Set(["/login", "/invite", "/recovery"]);
 const AUTH_REDIRECT_PATHS = new Set(["/login", "/setup", "/recovery"]);
-const ADMIN_PATHS = new Set([
-  "/users",
-  "/settings",
-  "/invitations",
-  "/monitor",
-]);
+const ADMIN_PATHS = new Set(["/users", "/settings", "/monitor"]);
 const SECTION_CAPABILITIES = {
   "/clients": "clients.view",
   "/projects": "projects.view",

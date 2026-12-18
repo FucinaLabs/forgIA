@@ -187,6 +187,17 @@ const state = reactive({
   provider: "redmine" as TicketingProviderId,
   url: "",
 });
+watch(open, (value) => {
+  if (!value) {
+    action.error.value = "";
+    state.name = "";
+    state.provider = "redmine";
+    state.url = "";
+  }
+});
+watch([credentialOpen, removing], ([cred, rem]) => {
+  if (!cred && !rem) action.error.value = "";
+});
 const notice = useAppNotification();
 async function add() {
   await action.run(async () => {

@@ -375,8 +375,10 @@ async function remove() {
       :confirm-label="tx('Scollega')"
       :cancel-label="tx('Annulla')"
       :busy="busy"
-      :error="''"
-      @update:open="!$event && (disconnecting = null)"
+      :error="actionState.error.value"
+      @update:open="
+        !$event && ((disconnecting = null), (actionState.error.value = ''))
+      "
       @confirm="remove"
     />
   </div>

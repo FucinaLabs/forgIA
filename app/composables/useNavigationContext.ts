@@ -60,7 +60,9 @@ export function useNavigationContext() {
     project,
     client,
     clientDetail: computed(() =>
-      clientPageId.value && !clientQuery.error.value
+      clientPageId.value &&
+      !clientQuery.error.value &&
+      clientQuery.data.value?.id === clientPageId.value
         ? clientQuery.data.value
         : undefined,
     ),

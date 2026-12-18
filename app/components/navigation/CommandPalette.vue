@@ -146,6 +146,13 @@ const sections = computed<PaletteItem[]>(() => {
             onSelect: () => router.push("/settings#knowledge"),
           },
           {
+            id: "nav:/settings#ai-exclusions",
+            group: tx("Amministrazione"),
+            label: tx("Esclusioni AI"),
+            icon: "i-lucide-shield-ban",
+            onSelect: () => router.push("/settings#ai-exclusions"),
+          },
+          {
             id: "nav:/monitor",
             group: tx("Amministrazione"),
             label: tx("Monitor"),

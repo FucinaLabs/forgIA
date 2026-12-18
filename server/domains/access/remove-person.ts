@@ -34,9 +34,27 @@ async function clearOrganization(
     "forgia_global_person_profile",
     "forgia_global_access_state",
     "forgia_ticketing_credential",
+    "forgia_jira_oauth_login",
+    "forgia_user_favorite",
   ]) {
     await db.query(`DELETE FROM ${table} WHERE person_id=$1`, [personId]);
   }
+  await db.query(
+    "UPDATE forgia_organization_knowledge SET created_by=NULL WHERE created_by=$1",
+    [personId],
+  );
+  await db.query(
+    "UPDATE forgia_organization_knowledge SET updated_by=NULL WHERE updated_by=$1",
+    [personId],
+  );
+  await db.query(
+    "UPDATE forgia_project_knowledge SET created_by=NULL WHERE created_by=$1",
+    [personId],
+  );
+  await db.query(
+    "UPDATE forgia_project_knowledge SET updated_by=NULL WHERE updated_by=$1",
+    [personId],
+  );
   await db.query("DELETE FROM forgia_ai_login WHERE owner_id=$1", [personId]);
   await db.query("DELETE FROM forgia_ai_connection WHERE owner_id=$1", [
     personId,

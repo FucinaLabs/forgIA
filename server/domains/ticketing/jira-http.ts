@@ -104,7 +104,7 @@ export async function jiraRequest<T>(
       throw new TicketWriteFailure(
         response.status >= 400 &&
           response.status < 500 &&
-          ![408, 429].includes(response.status),
+          response.status !== 408,
         "http-response",
         response.status,
         endpoint,

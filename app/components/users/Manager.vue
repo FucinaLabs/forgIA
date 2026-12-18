@@ -152,14 +152,23 @@ function scopeLabel(scope: RoleReference["scope"]) {
           : "Progetto",
   );
 }
-const roleRows = computed(() =>
-  (roles.data.value?.systemRoles ?? []).map((role) => ({
-    ...role,
-    label: tx(role.name),
-    scopeLabel: scopeLabel(role.scope),
-    description: tx(role.description),
-  })),
-);
+const roleRows = computed(() => {
+  const query = appliedSearch.value.trim().toLowerCase();
+  return (roles.data.value?.systemRoles ?? [])
+    .map((role) => ({
+      ...role,
+      label: tx(role.name),
+      scopeLabel: scopeLabel(role.scope),
+      description: tx(role.description),
+    }))
+    .filter(
+      (role) =>
+        !query ||
+        role.label.toLowerCase().includes(query) ||
+        role.scopeLabel.toLowerCase().includes(query) ||
+        role.description.toLowerCase().includes(query),
+    );
+});
 function inspect(id: string) {
   saveError.value = "";
   personId.value = id;
@@ -338,7 +347,7 @@ async function savePerson(input: RoleAssignmentsInput) {
       >
         <AppSection
           v-for="role in roleRows"
-          :key="role.id"
+          :key="`${role.scope}:${role.id}`"
           variant="framed"
           class="ds-stack-field min-w-0"
         >

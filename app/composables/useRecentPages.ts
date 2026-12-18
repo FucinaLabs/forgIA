@@ -12,7 +12,10 @@ export function useRecentPages() {
   const route = useRoute();
   const { identity } = useIdentity();
   const { project, client } = useNavigationContext();
-  const scope = useOrganizationScope();
+  const scope = computed(
+    () =>
+      identity.value?.organizationId || identity.value?.user?.id || "anonymous",
+  );
   const items = useState<RecentPageItem[]>("recent-pages", () => []);
   const history = useState<string[]>("recent-history", () => []);
   const cursor = useState<number>("recent-history-cursor", () => -1);
@@ -48,6 +51,7 @@ export function useRecentPages() {
         "#repository": tx("Repository"),
         "#ticket": tx("Ticket"),
         "#knowledge": tx("Knowledge"),
+        "#ai-exclusions": tx("Esclusioni AI"),
         "#participants": tx("Partecipanti"),
       };
       const section = sectionLabels[hash];
@@ -65,12 +69,21 @@ export function useRecentPages() {
         label: hash === "#roles" ? tx("Ruoli") : tx("Utenti"),
         icon: "i-lucide-users",
       };
-    if (path === "/settings")
+    if (path === "/settings") {
+      const settingsLabels: Record<string, string> = {
+        "#invitations": tx("Inviti"),
+        "#knowledge": tx("Knowledge"),
+        "#ai-exclusions": tx("Esclusioni AI"),
+      };
+      const section = settingsLabels[hash];
       return {
         to,
-        label: hash === "#invitations" ? tx("Inviti") : tx("Impostazioni"),
+        label: section
+          ? `${tx("Impostazioni")} · ${section}`
+          : tx("Impostazioni"),
         icon: "i-lucide-settings",
       };
+    }
     if (path === "/invitations")
       return { to, label: tx("Inviti"), icon: "i-lucide-mail" };
     if (path === "/monitor")
@@ -94,8 +107,8 @@ export function useRecentPages() {
       resetState();
       return;
     }
-    if (lastScope.value && lastScope.value !== scope) resetState();
-    lastScope.value = scope;
+    if (lastScope.value && lastScope.value !== scope.value) resetState();
+    lastScope.value = scope.value;
 
     const entry = resolvePage();
     if (!entry) return;
@@ -140,6 +153,7 @@ export function useRecentPages() {
         () => route.path,
         () => route.hash,
         () => identity.value?.state,
+        scope,
         () => project.value?.name,
         () => client.value?.name,
       ],

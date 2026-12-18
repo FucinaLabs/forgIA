@@ -220,7 +220,7 @@ async function runAction() {
 }
 useHead({
   title: computed(() =>
-    tx("{value0} · ForgIA", { value0: data.value?.name || "Cliente" }),
+    tx("{value0} · ForgIA", { value0: data.value?.name || tx("Cliente") }),
   ),
 });
 </script>
@@ -281,8 +281,8 @@ useHead({
       ></ClientOnly>
       <div class="flex min-w-0 flex-col ds-gap-section">
         <AppSection
+          v-if="section === 'info'"
           variant="framed"
-          v-show="section === 'info'"
           id="descrizione"
           class="min-w-0"
         >
@@ -325,9 +325,10 @@ useHead({
         </AppSection>
         <section
           v-if="
-            !data.deletedAt && identity?.capabilities.includes('projects.view')
+            section === 'projects' &&
+            !data.deletedAt &&
+            identity?.capabilities.includes('projects.view')
           "
-          v-show="section === 'projects'"
           class="min-w-0 ds-stack-section"
           :aria-label="tx('Progetti del cliente')"
         >

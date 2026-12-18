@@ -420,3 +420,121 @@ test("Jira hierarchical writes use Epic -> Task when Epic exists and Task -> Sub
     fetch.mock.restore();
   }
 });
+
+test("Jira treats HTTP 429 as rejected, paginates comments in detail, and requires parent field for child issues", async () => {
+  const fetch = mock.method(
+    globalThis,
+    "fetch",
+    async (raw: string, init?: RequestInit) => {
+      const url = new URL(raw);
+      if (url.pathname.endsWith("/myself"))
+        return Response.json({ accountId: "synthetic-person" });
+      if (url.pathname.endsWith("/project/10000"))
+        return Response.json({ id: "10000", key: "FOR", name: "ForgIA" });
+      if (
+        url.pathname.endsWith("/issue/50001") &&
+        init?.method !== "POST" &&
+        init?.method !== "PUT"
+      ) {
+        return Response.json({
+          ...ticket,
+          fields: {
+            ...ticket.fields,
+            summary: "Paginated",
+            description: markdownToJira("Body"),
+            comment: {
+              total: 25,
+              comments: [
+                {
+                  author: { displayName: "Old" },
+                  body: markdownToJira("First page"),
+                  created: "2026-04-01T09:00:00.000Z",
+                },
+              ],
+            },
+          },
+        });
+      }
+      if (url.pathname.endsWith("/issue/50001/comment")) {
+        assert.equal(url.searchParams.get("startAt"), "5");
+        assert.equal(url.searchParams.get("maxResults"), "20");
+        return Response.json({
+          comments: [
+            {
+              author: { displayName: "Latest" },
+              body: markdownToJira("Last comment"),
+              created: "2026-04-01T10:00:00.000Z",
+            },
+          ],
+        });
+      }
+      if (url.pathname.endsWith("/issue/50011")) {
+        return Response.json({
+          id: "50011",
+          fields: {
+            issuetype: { id: "10000", name: "Epic", hierarchyLevel: 1 },
+          },
+        });
+      }
+      if (url.pathname.endsWith("/issue/createmeta/10000/issuetypes/10001")) {
+        return Response.json({
+          isLast: true,
+          total: 1,
+          fields: [
+            { fieldId: "assignee", required: false },
+            { fieldId: "summary", required: true },
+          ],
+        });
+      }
+      if (url.pathname.endsWith("/issue/createmeta/10000/issuetypes/10002")) {
+        return Response.json({
+          isLast: true,
+          total: 1,
+          fields: [{ fieldId: "assignee", required: false }],
+        });
+      }
+      if (url.pathname.endsWith("/issue") && init?.method === "POST")
+        return new Response(null, { status: 429 });
+      throw new Error(`Unexpected Jira request: ${url.href}`);
+    },
+  );
+  const localContext = {
+    ...context,
+    issueTypeId: "10002",
+  };
+  try {
+    const detailed = await jiraProvider.detail(localContext, "50001", {
+      includeComments: true,
+    });
+    assert.deepEqual(detailed.comments, [
+      {
+        author: "Latest",
+        body: "Last comment",
+        createdAt: "2026-04-01T10:00:00.000Z",
+      },
+    ]);
+    await assert.rejects(
+      jiraProvider.write(localContext, {
+        title: "Rate limited",
+        description: "Body",
+      }),
+      (error: unknown) =>
+        error instanceof TicketWriteFailure && error.rejected === true,
+    );
+    await assert.rejects(
+      jiraProvider.write(
+        { ...localContext, issueTypeId: "10001" },
+        {
+          title: "Missing parent field",
+          description: "Body",
+          hierarchyRole: "child",
+          parentId: "50011",
+        },
+      ),
+      (error: unknown) =>
+        error instanceof TicketWriteFailure && error.rejected === true,
+    );
+  } finally {
+    fetch.mock.restore();
+  }
+});

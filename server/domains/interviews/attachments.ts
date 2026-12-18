@@ -123,7 +123,7 @@ export async function addInterviewAttachment(
       );
     }
     await db.query(
-      "UPDATE forgia_interview SET revision=revision+1,updated_at=now(),output=CASE WHEN state='proposal' AND output IS NOT NULL THEN output || '{\"contextDirty\":true}'::jsonb ELSE output END WHERE id=$1",
+      "UPDATE forgia_interview SET revision=revision+1,updated_at=now(),output=CASE WHEN state IN ('question','proposal') AND output IS NOT NULL THEN output || '{\"contextDirty\":true}'::jsonb ELSE output END WHERE id=$1",
       [interviewId],
     );
     await projectAudit(

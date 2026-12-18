@@ -76,7 +76,7 @@ export async function startRolePreview(input: {
   actorId: string;
   companyId: string;
   companySchema: string;
-  roleScope: "installation" | "company" | "project";
+  roleScope: "installation" | "company" | "client" | "project";
   roleId: string;
 }) {
   if (!/^organization_[a-z0-9_]+$/.test(input.companySchema))
@@ -115,7 +115,9 @@ export async function startRolePreview(input: {
       (item) => item.id === input.roleId && item.scope === input.roleScope,
     );
     const ordinary =
-      !system && input.roleScope !== "installation"
+      !system &&
+      input.roleScope !== "installation" &&
+      input.roleScope !== "client"
         ? (
             await db.query<{ name: string }>(
               `SELECT name FROM ${input.roleScope === "company" ? "forgia_global_profile" : "forgia_project_profile"} WHERE id=$1`,
@@ -155,7 +157,13 @@ export async function startRolePreview(input: {
         "INSERT INTO forgia_global_person_profile(person_id,profile_id) VALUES($1,$2)",
         [syntheticId, input.roleId],
       );
-    if (
+    if (input.roleId === "system-client-manager") {
+      await db.query(
+        `INSERT INTO forgia_client_manager(client_id,person_id)
+         SELECT id,$1 FROM forgia_client WHERE deleted_at IS NULL`,
+        [syntheticId],
+      );
+    } else if (
       input.roleId !== "system-installation-admin" &&
       input.roleId !== "system-company-admin"
     ) {

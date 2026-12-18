@@ -2178,5 +2178,8 @@
   "Timeout singolo turno": "Single turn timeout",
   "Limite chiamate tool per turno": "Tool calls limit per turn",
   "Modalità provider fixture": "Fixture provider mode",
-  "Attiva": "Enabled"
+  "Attiva": "Enabled",
+  "Caricamento allegato…": "Uploading attachment…",
+  "Rimozione allegato…": "Removing attachment…",
+  "QR per configurare l’app autenticatore": "QR code to set up the authenticator app"
 }

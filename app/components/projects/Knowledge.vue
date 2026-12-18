@@ -31,16 +31,34 @@ const endpoint = computed(() =>
 );
 const queryKey = computed(() =>
   isOrganization.value
-    ? (["company", scope, "organization-knowledge"] as const)
-    : (["company", scope, "project-knowledge", projectId.value] as const),
+    ? (["company", scope, "admin-knowledge"] as const)
+    : ([
+        "company",
+        scope,
+        "project-knowledge-manage",
+        projectId.value,
+      ] as const),
 );
 const { data, error, isPending, refetch } = useQuery({
   queryKey,
   enabled: computed(() => isOrganization.value || !!projectId.value),
-  queryFn: () => request<KnowledgeList>(endpoint.value),
+  queryFn: ({ queryKey: key, signal }) =>
+    request<KnowledgeList>(
+      key[2] === "admin-knowledge"
+        ? "/api/admin/knowledge"
+        : `/api/projects/${key[3]}/knowledge`,
+      { signal },
+    ),
 });
-function invalidate() {
-  return queryClient.invalidateQueries({ queryKey: queryKey.value });
+async function invalidate() {
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: queryKey.value }),
+    queryClient.invalidateQueries({
+      queryKey: isOrganization.value
+        ? ["company", scope, "organization-knowledge"]
+        : ["company", scope, "project-knowledge", projectId.value],
+    }),
+  ]);
 }
 const action = useAction();
 
@@ -348,22 +366,18 @@ defineExpose({ openCreate });
   <AppSection variant="framed">
     <div class="flex min-w-0 flex-col ds-gap-section">
       <AppNotice
-        color="error"
         v-if="error"
-        :description="formatActionError(error)"
+        :trigger="error"
+        color="error"
+        :title="formatActionError(error)"
+        :actions="[
+          { label: tx('Riprova caricamento'), onClick: () => refetch() },
+        ]"
       />
       <AppDataTable
         v-else
         :data="filteredKnowledge"
         :loading="isPending"
-        :empty-title="tx('Nessun documento knowledge')"
-        :empty-description="
-          tx(
-            isOrganization
-              ? 'Aggiungi vincoli, architettura o decisioni dell’organizzazione per ereditarli nelle interviste AI.'
-              : 'Aggiungi vincoli, architettura o decisioni di progetto per evitare domande ripetitive nelle interviste AI.',
-          )
-        "
         :columns="[
           { accessorKey: 'title', header: tx('Titolo') },
           { accessorKey: 'category', header: tx('Categoria') },
@@ -371,7 +385,6 @@ defineExpose({ openCreate });
           { accessorKey: 'byteLength', header: tx('Dimensione') },
           { id: 'actions', header: tx('Azioni') },
         ]"
-        @retry="refetch"
       >
         <template #filters>
           <AppSelectMenu
@@ -440,7 +453,10 @@ defineExpose({ openCreate });
                       label: tx('Elimina documento'),
                       icon: 'i-lucide-trash-2',
                       color: 'error' as const,
-                      onSelect: () => (deleting = row.original),
+                      onSelect: () => {
+                        action.error.value = '';
+                        deleting = row.original;
+                      },
                     },
                   ]
                 : []),
@@ -550,10 +566,13 @@ defineExpose({ openCreate });
             </div>
             <div class="ds-stack-related">
               <div class="flex items-center justify-between ds-gap-related">
-                <span class="ds-type-body ds-font-medium">
+                <label
+                  for="knowledge-content"
+                  class="ds-type-body ds-font-medium"
+                >
                   {{ tx("Contenuto (Markdown)") }}
                   <span aria-hidden="true">*</span>
-                </span>
+                </label>
               </div>
               <AppSection variant="framed">
                 <div class="ds-stack-compact">
@@ -665,6 +684,7 @@ defineExpose({ openCreate });
                     />
                     <div v-else ref="editorHost">
                       <UTextarea
+                        id="knowledge-content"
                         v-model="form.content"
                         :rows="isFullscreen ? 22 : 10"
                         :disabled="action.busy.value"
@@ -798,6 +818,7 @@ defineExpose({ openCreate });
       :cancel-label="tx('Annulla')"
       confirm-color="error"
       :busy="action.busy.value"
+      :error="action.error.value"
       @update:open="
         (val) => {
           if (!val) deleting = null;

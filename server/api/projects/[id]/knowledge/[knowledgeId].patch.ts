@@ -10,6 +10,6 @@ export default defineEventHandler(async (event) => {
   const actor = await requireMember(event);
   const id = z.uuid().safeParse(getRouterParam(event, "knowledgeId"));
   if (!id.success) fail(404, "Documento knowledge non trovato.");
-  const input = await body(event, projectKnowledgePatchSchema, 128 * 1024);
+  const input = await body(event, projectKnowledgePatchSchema, 256 * 1024);
   return updateProjectKnowledge(actor.id, projectId(event), id.data, input);
 });

@@ -7,7 +7,7 @@ export function useFavorites() {
   const request = useOrganizationFetch();
   const { identity } = useIdentity();
   const { $queryClient } = useNuxtApp();
-  const { run, busy } = useAction();
+  const { run, busy, error: actionError } = useAction();
 
   const enabled = computed(() => identity.value?.state === "authenticated");
   const query = useQuery(favoriteListOptions(scope, request, enabled));
@@ -35,7 +35,8 @@ export function useFavorites() {
     items,
     isPending: query.isPending,
     isFetching: query.isFetching,
-    error: query.error,
+    error: computed(() => actionError.value || query.error.value),
+    actionError,
     refetch: query.refetch,
     suspense: query.suspense,
     busy,

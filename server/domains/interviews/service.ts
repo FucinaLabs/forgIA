@@ -283,7 +283,13 @@ export async function turnInterview(
       !isPropose
     )
       fail(409, "Invia le informazioni aggiuntive rimaste in sospeso.");
-    if (contextOnly && !submittedAnswer && !row.output?.contextDirty)
+    const attachmentRows = await readTurnAttachmentRows(db, id);
+    if (
+      contextOnly &&
+      !submittedAnswer &&
+      !row.output?.contextDirty &&
+      !attachmentRows.length
+    )
       fail(400, "Inserisci informazioni aggiuntive.");
     if (requestedAi) {
       if (row.state !== "ready" || row.history.length || row.output)
@@ -327,7 +333,6 @@ export async function turnInterview(
         409,
         "Il collegamento ticketing è cambiato. Avvia una nuova intervista.",
       );
-    const attachmentRows = await readTurnAttachmentRows(db, id);
     const seenAttachments = new Set(
       row.history.flatMap((entry) =>
         (entry.attachments ?? []).map((item) => item.id),

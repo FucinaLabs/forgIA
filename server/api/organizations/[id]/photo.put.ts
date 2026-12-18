@@ -16,10 +16,9 @@ export default defineEventHandler(async (event) => {
     .safeParse(getQuery(event));
   if (!input.success)
     fail(400, "Controlla i dati inseriti e i limiti indicati nei campi.");
-  await limited(
-    `companies-photo:${event.context.organization?.id}:${actor.id}`,
-    20,
-  );
+  const id = getRouterParam(event, "id");
+  if (!z.uuid().safeParse(id).success) fail(400, "Organizzazione non valida.");
+  await limited(`companies-photo:${id}:${actor.id}`, 20);
   const { database } = await companyPhotoDatabase(event);
   if (
     !(

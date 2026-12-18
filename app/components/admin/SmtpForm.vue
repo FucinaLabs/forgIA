@@ -24,6 +24,7 @@ const state = reactive<SmtpInput>({
   clearPassword: false,
 });
 const saved = ref(false);
+const dirty = ref(false);
 const query = useQuery(
   computed(() => ({
     queryKey: ["smtp", scope],
@@ -42,7 +43,7 @@ onServerPrefetch(async () => {
 watch(
   query.data,
   (value) => {
-    if (value)
+    if (value && !dirty.value)
       Object.assign(state, {
         revision: value.revision,
         enabled: value.enabled,
@@ -54,6 +55,31 @@ watch(
       });
   },
   { immediate: true },
+);
+watch(
+  () => [
+    state.enabled,
+    state.host,
+    state.port,
+    state.secure,
+    state.username,
+    state.sender,
+    state.password,
+    state.clearPassword,
+  ],
+  () => {
+    const current = query.data.value;
+    if (!current) return;
+    dirty.value =
+      state.enabled !== current.enabled ||
+      state.host !== current.host ||
+      state.port !== current.port ||
+      state.secure !== current.secure ||
+      state.username !== current.username ||
+      state.sender !== current.sender ||
+      state.password !== "" ||
+      state.clearPassword;
+  },
 );
 onBeforeUnmount(() => {
   state.password = "";
@@ -73,6 +99,7 @@ async function submit() {
     state.password = "";
     state.clearPassword = false;
     confirmingPasswordRemoval.value = false;
+    dirty.value = false;
     await query.refetch();
     await client.invalidateQueries({
       predicate: (q) =>
@@ -100,7 +127,7 @@ async function submit() {
             : '')
         "
       />
-      <AppSection variant="framed">
+      <AppSection v-if="query.data.value" variant="framed">
         <div class="flex flex-wrap items-center justify-between ds-gap-compact">
           <UCheckbox
             v-model="state.enabled"

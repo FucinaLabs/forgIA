@@ -310,8 +310,8 @@ useHead({
       ></ClientOnly>
       <div class="flex min-w-0 flex-col ds-gap-section">
         <AppSection
+          v-if="section === 'overview'"
           variant="framed"
-          v-show="section === 'overview'"
           class="min-w-0"
         >
           <AppStatusBadge
@@ -362,8 +362,8 @@ useHead({
           :active="section === 'tickets'"
         />
         <ProjectsRepositories
+          v-if="section === 'repositories'"
           ref="repositoryList"
-          v-show="section === 'repositories'"
           :project="data"
         />
         <ProjectsKnowledge
@@ -372,8 +372,8 @@ useHead({
           :project="data"
         />
         <ProjectsParticipants
+          v-if="section === 'participants'"
           ref="participantList"
-          v-show="section === 'participants'"
           :project="data"
         />
       </div>

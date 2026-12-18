@@ -298,9 +298,18 @@ async function runAction() {
       "
     />
     <AppModal
-      v-model:open="addingPerson"
+      :open="addingPerson"
       :title="tx('Aggiungi partecipante')"
       :busy="command.isPending.value"
+      @update:open="
+        (val) => {
+          addingPerson = val;
+          if (!val) {
+            state.email = '';
+            command.reset();
+          }
+        }
+      "
       ><template #body>
         <template v-if="editable && manages">
           <UForm

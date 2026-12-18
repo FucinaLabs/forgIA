@@ -11,10 +11,10 @@ export function useProjectKnowledge(projectId: Ref<string>) {
       () => ["company", scope, "project-knowledge", projectId.value] as const,
     ),
     enabled: computed(() => !!projectId.value),
-    queryFn: () =>
-      request<ProjectKnowledgeList>(
-        `/api/projects/${projectId.value}/knowledge`,
-      ),
+    queryFn: ({ queryKey: key, signal }) =>
+      request<ProjectKnowledgeList>(`/api/projects/${key[3]}/knowledge`, {
+        signal,
+      }),
   });
 
   function invalidate() {

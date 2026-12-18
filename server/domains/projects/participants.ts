@@ -164,7 +164,8 @@ export function changeProjectPerson(
           [input.personId],
         );
         await db.query(
-          "UPDATE forgia_client SET access_revision=access_revision+1",
+          "UPDATE forgia_client SET access_revision=access_revision+1 WHERE id=(SELECT client_id FROM forgia_project WHERE id=$1)",
+          [id],
         );
         await projectAudit(db, actorId, "project.admin.revoked", id, {
           personId: input.personId,

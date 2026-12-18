@@ -144,7 +144,10 @@ function ticketOptions(
         ?.queryKey;
       return key?.[1] === scope &&
         key?.[2] === projectId &&
-        key?.[4] === connectionId
+        key?.[4] === connectionId &&
+        key?.[5] === input.q &&
+        key?.[6] === input.statusId &&
+        key?.[8] === input.pageSize
         ? previous
         : undefined;
     },

@@ -104,7 +104,7 @@ const title = computed(() =>
         </p>
         <img
           :src="qr"
-          alt="QR per configurare l’app autenticatore"
+          :alt="tx('QR per configurare l’app autenticatore')"
           width="224"
           height="224"
           class="mx-auto ds-my-section ds-radius-container ds-bg-image"

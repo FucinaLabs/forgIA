@@ -31,6 +31,7 @@ const issue = z.object({
     description: z.unknown().optional(),
     comment: z
       .object({
+        total: z.number().int().nonnegative().optional(),
         comments: z
           .array(
             z.object({
@@ -133,6 +134,8 @@ async function jiraIssueTypeUsable(
     fields.isLast !== false &&
     (fields.total ?? 0) <= fields.fields.length &&
     fields.fields.some((field) => field.fieldId === "assignee") &&
+    (!allowParentField ||
+      fields.fields.some((field) => field.fieldId === "parent")) &&
     !fields.fields.some(
       (field) =>
         field.required &&
@@ -380,6 +383,33 @@ export const jiraProvider: TicketingProvider = {
     });
     if (result.id !== ticketId || !valid(context, current.userId, result))
       fail(404, "Ticket non trovato.");
+    if (options?.includeComments && result.fields.comment) {
+      const total = result.fields.comment.total ?? 0;
+      const loaded = result.fields.comment.comments?.length ?? 0;
+      if (total > loaded) {
+        const paged = await request(
+          context,
+          `issue/${ticketId}/comment`,
+          z.object({
+            comments: z.array(
+              z.object({
+                author: z
+                  .object({ displayName: z.string().optional() })
+                  .nullable()
+                  .optional(),
+                body: z.unknown().optional(),
+                created: z.string().optional(),
+              }),
+            ),
+          }),
+          {
+            startAt: String(Math.max(0, total - 20)),
+            maxResults: "20",
+          },
+        );
+        result.fields.comment.comments = paged.comments;
+      }
+    }
     return normalize(context, result, true, !!options?.includeComments);
   },
   async write(context, input) {
@@ -389,12 +419,13 @@ export const jiraProvider: TicketingProvider = {
     let descriptionText = input.description;
     try {
       current = await verify(context);
-      if (input.id && !id.safeParse(input.id).success) throw new Error();
+      if (input.id && !id.safeParse(input.id).success)
+        throw new TicketWriteFailure(true);
       if (!input.id) {
-        if (!context.issueTypeId) throw new Error();
+        if (!context.issueTypeId) throw new TicketWriteFailure(true);
         if (!input.hierarchyRole) {
           if (!(await jiraIssueTypeUsable(context, context.issueTypeId, false)))
-            throw new Error();
+            throw new TicketWriteFailure(true);
         } else if (input.hierarchyRole === "parent") {
           const issueTypes = await jiraIssueTypeMeta(context);
           const epic = issueTypes.find(
@@ -407,9 +438,10 @@ export const jiraProvider: TicketingProvider = {
           else if (
             !(await jiraIssueTypeUsable(context, context.issueTypeId, false))
           )
-            throw new Error();
+            throw new TicketWriteFailure(true);
         } else if (input.hierarchyRole === "child" && input.parentId) {
-          if (!id.safeParse(input.parentId).success) throw new Error();
+          if (!id.safeParse(input.parentId).success)
+            throw new TicketWriteFailure(true);
           const parent = await request(
             context,
             `issue/${input.parentId}`,
@@ -426,7 +458,7 @@ export const jiraProvider: TicketingProvider = {
             if (
               !(await jiraIssueTypeUsable(context, context.issueTypeId, true))
             )
-              throw new Error();
+              throw new TicketWriteFailure(true);
             parentFieldId = input.parentId;
           } else {
             const issueTypes = await jiraIssueTypeMeta(context);
@@ -445,15 +477,23 @@ export const jiraProvider: TicketingProvider = {
                   false,
                 ))
               )
-                throw new Error();
+                throw new TicketWriteFailure(true);
               if (input.parentUrl)
                 descriptionText = `Parte del ticket principale: ${input.parentUrl}\n\n${descriptionText}`;
             }
           }
-        } else throw new Error();
+        } else throw new TicketWriteFailure(true);
       }
-    } catch {
-      throw new TicketWriteFailure(true);
+    } catch (error) {
+      if (error instanceof TicketWriteFailure) throw error;
+      const status = (error as { statusCode?: number }).statusCode;
+      if (typeof status === "number")
+        throw new TicketWriteFailure(
+          status >= 400 && status < 500 && status !== 408,
+          "http-response",
+          status,
+        );
+      throw new TicketWriteFailure(false);
     }
     const result = await jiraRequest(
       context,

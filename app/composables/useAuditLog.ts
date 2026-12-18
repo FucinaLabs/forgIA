@@ -39,7 +39,10 @@ export function useAuditLog(
         previous: AuditLog | undefined,
         query: { queryKey: readonly unknown[] } | undefined,
       ) =>
-        query?.queryKey[1] === actor && query?.queryKey[2] === scope.value
+        query?.queryKey[1] === actor &&
+        query?.queryKey[2] === scope.value &&
+        JSON.stringify(query?.queryKey[4]) === JSON.stringify(filters.value) &&
+        query?.queryKey[5] === pageSize.value
           ? previous
           : undefined,
       staleTime: 0,

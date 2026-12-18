@@ -178,7 +178,7 @@ async function uploadAttachmentFile(file: File) {
   const formData = new FormData();
   formData.append("revision", String(data.value.revision));
   formData.append("file", file, file.name || "allegato.png");
-  phase.value = "Caricamento allegato…";
+  phase.value = tx("Caricamento allegato…");
   await action.run(async () => {
     const result = await request<{
       revision: number;
@@ -209,7 +209,7 @@ function onPasteAttachment(event: ClipboardEvent) {
 async function deleteAttachment(attachmentId: string) {
   if (!data.value || busy.value || !canEditAttachments.value) return;
   const wasAnalyzed = sentAttachmentIds.value.has(attachmentId);
-  phase.value = "Rimozione allegato…";
+  phase.value = tx("Rimozione allegato…");
   await action.run(async () => {
     const result = await request<{
       revision: number;

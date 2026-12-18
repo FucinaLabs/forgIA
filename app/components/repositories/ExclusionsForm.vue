@@ -26,8 +26,13 @@ const queryKey = computed(() => ["ai-exclusions", scope, props.endpoint]);
 const query = useQuery(
   computed(() => ({
     queryKey: queryKey.value,
-    queryFn: ({ signal }: { signal: AbortSignal }) =>
-      request<AiExclusionsView>(props.endpoint, { signal, retry: 0 }),
+    queryFn: ({
+      queryKey: key,
+      signal,
+    }: {
+      queryKey: readonly unknown[];
+      signal: AbortSignal;
+    }) => request<AiExclusionsView>(key[2] as string, { signal, retry: 0 }),
   })),
 );
 const baseline = ref<AiExclusionsView>();

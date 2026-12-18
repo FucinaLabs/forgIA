@@ -9,6 +9,7 @@ import {
   markDiagnosticErrorRecorded,
   recordDiagnostic,
 } from "../audit/diagnostics";
+import { recordRuntimeTurnMetric } from "../audit/metrics";
 import {
   interviewErrorMessage,
   runtimeErrorResponseSchema,
@@ -54,7 +55,9 @@ export async function previewInterview(
       repositories,
     };
   });
-  const output = await executeInterview(input, context.repositories);
+  const output = await executeInterview(input, context.repositories, {
+    projectId,
+  });
   await transaction(async (db) => {
     const project = await readProject(db, actor, projectId);
     assertProjectEditable(project);
@@ -104,8 +107,16 @@ export async function executeInterview(
     path: string;
     rules: string[];
   }[],
+  metricContext?: { organizationId?: string; projectId?: string },
 ) {
   const started = Date.now();
+  const pathParts = repositories[0]?.path.split("/") ?? [];
+  const metricOrgId =
+    metricContext?.organizationId ??
+    (/^[a-f0-9-]{36}$/i.test(pathParts[0] || "") ? pathParts[0] : undefined);
+  const metricProjectId =
+    metricContext?.projectId ??
+    (/^[a-f0-9-]{36}$/i.test(pathParts[1] || "") ? pathParts[1] : undefined);
   const config = getConfig();
   if (!config.piCoordinatorUrl || !config.piTokenFile)
     fail(503, "Il runtime Pi non è configurato.");
@@ -259,6 +270,20 @@ export async function executeInterview(
           : {}),
       },
     });
+    await recordRuntimeTurnMetric({
+      organizationId: metricOrgId,
+      projectId: metricProjectId,
+      provider: input.provider,
+      model: typeof input.model === "string" ? input.model : undefined,
+      outcome:
+        code === "runtime-busy"
+          ? "busy"
+          : code === "runtime-timeout"
+            ? "timeout"
+            : "failed",
+      errorCode: code,
+      durationMs: Date.now() - started,
+    });
     const clientError = createError({
       statusCode:
         code === "runtime-timeout" ? 504 : code === "runtime-busy" ? 429 : 502,
@@ -271,6 +296,18 @@ export async function executeInterview(
     markDiagnosticErrorRecorded(clientError);
     throw clientError;
   }
+  await recordRuntimeTurnMetric({
+    organizationId: metricOrgId,
+    projectId: metricProjectId,
+    provider: input.provider,
+    model: typeof input.model === "string" ? input.model : undefined,
+    outcome: "succeeded",
+    durationMs: Date.now() - started,
+    inputTokens: output.usage?.input,
+    outputTokens: output.usage?.output,
+    cacheReadTokens: output.usage?.cacheRead,
+    cacheWriteTokens: output.usage?.cacheWrite,
+  });
   return output;
 }
 

@@ -372,6 +372,27 @@ try {
   await disconnected;
   await until(() => workerBusy().every((x) => !x));
   assert.equal((await turn(input)).status, 200);
+  const metricsRes = await fetch(base + "/metrics", { headers });
+  assert.equal(metricsRes.status, 200);
+  const metricsBeforeScale = await metricsRes.json();
+  assert.equal(metricsBeforeScale.config.concurrency, 2);
+  assert.equal(metricsBeforeScale.config.queueLimit, 1);
+  assert.equal(metricsBeforeScale.config.queueTimeoutMs, 1000);
+  assert.equal(metricsBeforeScale.config.fixtureMode, true);
+  assert.equal(metricsBeforeScale.workers.length, 2);
+  assert.ok(metricsBeforeScale.counters.turnsSucceeded >= 5);
+  assert.ok(metricsBeforeScale.counters.turnsBusy >= 1);
+  assert.ok(metricsBeforeScale.counters.turnsTimeout >= 1);
+  assert.ok(metricsBeforeScale.live.maxQueueDepth >= 1);
+  assert.ok(metricsBeforeScale.memory.rssBytes > 0);
+  assert.ok(
+    metricsBeforeScale.workers.every(
+      (w) =>
+        w.status === "ok" &&
+        (w.memory?.rssBytes ?? 0) > 0 &&
+        typeof w.maxToolCalls === "number",
+    ),
+  );
   command([...compose, "restart", "pi-coordinator"]);
   await until(async () => {
     try {
@@ -389,6 +410,12 @@ try {
     "Changing .env replica count rescales the pool",
   );
   assert.equal((await turn(input)).status, 200);
+  const metricsAfterScale = await (
+    await fetch(base + "/metrics", { headers })
+  ).json();
+  assert.equal(metricsAfterScale.config.concurrency, 1);
+  assert.equal(metricsAfterScale.workers.length, 1);
+  assert.ok(metricsAfterScale.counters.turnsSucceeded >= 1);
   console.log(
     "Worker pool: full stack boot, two replicas, authentication, fixture interview, failure, saturation, timeout, cancellation and restart passed.",
   );

@@ -65,6 +65,7 @@ export function configureOrganizationMigrations(
     "042_diagnostic_encryption.sql",
     "043_organizations.sql",
     "045_organization_schemas.sql",
+    "051_runtime_metrics.sql",
   ]);
   if (
     migrations.some(

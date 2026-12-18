@@ -4,9 +4,11 @@ import type {
   DiagnosticKind,
   DiagnosticSource,
 } from "#shared/types/diagnostics";
+import type { MetricsScope, MetricsWindow } from "#shared/types/metrics";
 import { actionLabels } from "#shared/audit/actions";
 import { auditCapabilityLabel } from "~/utils/audit";
 import { useDiagnostics } from "~/composables/useDiagnostics";
+import { useAdminMetrics } from "~/composables/useAdminMetrics";
 import {
   readEnumParam,
   readIntParam,
@@ -31,12 +33,24 @@ useHead({
 });
 
 const route = useRoute();
+const rawSection = readEnumParam(
+  route.query,
+  "section",
+  ["logs", "technical", "metrics"],
+  "logs",
+);
 const initialSection =
-  diagnosticsEnabled.value &&
-  readEnumParam(route.query, "section", ["logs", "technical"], "logs") ===
-    "technical"
-    ? "technical"
-    : "logs";
+  rawSection === "metrics"
+    ? "metrics"
+    : diagnosticsEnabled.value && rawSection === "technical"
+      ? "technical"
+      : "logs";
+const initialWindow = readEnumParam(
+  route.query,
+  "window",
+  ["1h", "24h", "7d", "30d"],
+  "24h",
+);
 const initialScope = readEnumParam(
   route.query,
   "scope",
@@ -59,8 +73,14 @@ const initialSource = readEnumParam(
 const initialPage = readIntParam(route.query, "page", 1);
 const initialPageSize = readPageSizeParam(route.query, "pageSize", 50);
 
-const section = ref<"logs" | "technical">(initialSection);
+const section = ref<"logs" | "technical" | "metrics">(initialSection);
+const metricsWindow = ref<MetricsWindow>(initialWindow);
 const scope = ref<"company" | "installation">(
+  initialScope === "installation" && identity.value?.user?.isInstallationAdmin
+    ? "installation"
+    : "company",
+);
+const metricsScope = ref<MetricsScope>(
   initialScope === "installation" && identity.value?.user?.isInstallationAdmin
     ? "installation"
     : "company",
@@ -89,9 +109,22 @@ const diagnosticPageSize = ref<number>(
 const selectedDiagnostic = ref<DiagnosticEntry | null>(null);
 
 const { syncToUrl } = useUrlQuerySync(() => {
+  if (section.value === "metrics") {
+    return {
+      section: "metrics",
+      window: metricsWindow.value === "24h" ? undefined : metricsWindow.value,
+      scope: metricsScope.value === "company" ? undefined : metricsScope.value,
+      q: undefined,
+      kind: undefined,
+      source: undefined,
+      page: undefined,
+      pageSize: undefined,
+    };
+  }
   if (section.value === "technical" && diagnosticsEnabled.value) {
     return {
       section: "technical",
+      window: undefined,
       scope: undefined,
       q: diagnosticSearch.value.trim() || undefined,
       kind: diagnosticKind.value === "all" ? undefined : diagnosticKind.value,
@@ -104,6 +137,7 @@ const { syncToUrl } = useUrlQuerySync(() => {
   }
   return {
     section: undefined,
+    window: undefined,
     scope: scope.value === "company" ? undefined : scope.value,
     q: filters.value.q?.trim() || undefined,
     kind: undefined,
@@ -147,6 +181,8 @@ watch(
   [
     section,
     scope,
+    metricsWindow,
+    metricsScope,
     page,
     pageSize,
     filters,
@@ -164,6 +200,19 @@ watch(
 
 const { data, error, isPending, isFetching, isPlaceholderData, refetch } =
   useAuditLog(scope, page, filters, pageSize);
+
+const metrics = useAdminMetrics(
+  computed(() => hydrationReady.value && section.value === "metrics"),
+  metricsWindow,
+  metricsScope,
+);
+
+const windowOptions = computed(() => [
+  { label: tx("Ultima ora"), value: "1h" },
+  { label: tx("Ultime 24 ore"), value: "24h" },
+  { label: tx("Ultimi 7 giorni"), value: "7d" },
+  { label: tx("Ultimi 30 giorni"), value: "30d" },
+]);
 
 const technical = useDiagnostics(
   computed(
@@ -253,26 +302,40 @@ function applyCorrelationFilter(id: string) {
       <UButton
         :loading="
           hydrationReady &&
-          (section === 'technical' ? technical.isFetching.value : isFetching)
+          (section === 'metrics'
+            ? metrics.isFetching.value
+            : section === 'technical'
+              ? technical.isFetching.value
+              : isFetching)
         "
-        @click="section === 'technical' ? technical.refetch() : refetch()"
-        >{{ tx("Aggiorna log")
+        @click="
+          section === 'metrics'
+            ? metrics.refetch()
+            : section === 'technical'
+              ? technical.refetch()
+              : refetch()
+        "
+        >{{ section === "metrics" ? tx("Aggiorna") : tx("Aggiorna log")
         }}<template #leading>
           <UIcon
             :name="
               hydrationReady &&
-              (section === 'technical'
-                ? technical.isFetching.value
-                : isFetching)
+              (section === 'metrics'
+                ? metrics.isFetching.value
+                : section === 'technical'
+                  ? technical.isFetching.value
+                  : isFetching)
                 ? 'i-lucide-loader-circle'
                 : 'i-lucide-refresh-cw'
             "
             class="ds-size-icon"
             :class="
               hydrationReady &&
-              (section === 'technical'
-                ? technical.isFetching.value
-                : isFetching)
+              (section === 'metrics'
+                ? metrics.isFetching.value
+                : section === 'technical'
+                  ? technical.isFetching.value
+                  : isFetching)
                 ? 'motion-safe:animate-spin'
                 : ''
             "
@@ -296,6 +359,18 @@ function applyCorrelationFilter(id: string) {
         color="error"
         :title="tx('Impossibile caricare il registro.')"
       />
+      <AppNotice
+        v-if="section === 'metrics' && metrics.error.value"
+        :trigger="metrics.error.value"
+        color="error"
+        :title="tx('Impossibile caricare le metriche.')"
+        :actions="[
+          {
+            label: tx('Riprova caricamento'),
+            onClick: () => metrics.refetch(),
+          },
+        ]"
+      />
       <p v-if="section === 'logs' && isPending" role="status">
         {{ tx("Caricamento…") }}
       </p>
@@ -303,7 +378,11 @@ function applyCorrelationFilter(id: string) {
         class="min-w-0 ds-stack-section"
         :aria-busy="
           hydrationReady &&
-          (section === 'technical' ? technical.isFetching.value : isFetching)
+          (section === 'metrics'
+            ? metrics.isFetching.value
+            : section === 'technical'
+              ? technical.isFetching.value
+              : isFetching)
         "
       >
         <AppToolbar>
@@ -329,6 +408,15 @@ function applyCorrelationFilter(id: string) {
                     },
                   ]
                 : []),
+              ...(identity?.user?.isAdmin
+                ? [
+                    {
+                      label: tx('Metriche'),
+                      value: 'metrics',
+                      icon: 'i-lucide-activity',
+                    },
+                  ]
+                : []),
             ]"
             :aria-label="tx('Sezioni di Monitor')"
           />
@@ -340,6 +428,22 @@ function applyCorrelationFilter(id: string) {
             :aria-label="tx('Ambito del registro')"
             class="w-full sm:ds-w-picker"
           />
+          <template v-else-if="section === 'metrics'">
+            <AppSelectMenu
+              v-model="metricsWindow"
+              :filter-label="tx('Periodo')"
+              :items="windowOptions"
+              :aria-label="tx('Finestra temporale metriche')"
+              class="w-full sm:ds-w-picker"
+            />
+            <AppSelectMenu
+              v-model="metricsScope"
+              :filter-label="tx('Ambito')"
+              :items="scopes"
+              :aria-label="tx('Ambito metriche')"
+              class="w-full sm:ds-w-picker"
+            />
+          </template>
           <template v-else>
             <AppSelectMenu
               v-model="diagnosticKind"
@@ -366,7 +470,7 @@ function applyCorrelationFilter(id: string) {
             :maxlength="160"
           />
           <AppSearch
-            v-else
+            v-else-if="section === 'technical'"
             class="sm:ml-auto"
             v-model="diagnosticQueryInput"
             @search="diagnosticSearch = $event"
@@ -608,6 +712,12 @@ function applyCorrelationFilter(id: string) {
             @correlate="applyCorrelationFilter"
           />
         </template>
+        <MonitorMetricsSection
+          v-if="section === 'metrics' && identity?.user?.isAdmin"
+          :data="metrics.data.value"
+          :window="metricsWindow"
+          :loading="metrics.isPending.value"
+        />
       </div>
     </AppSection>
   </section>

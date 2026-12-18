@@ -26,6 +26,11 @@
   },
   {
     "method": "GET",
+    "path": "/api/admin/metrics?window=24h&scope=company",
+    "expected": { "anonymous": 401, "stale": 403, "member": 403, "admin": 200 }
+  },
+  {
+    "method": "GET",
     "path": "/api/admin/smtp",
     "expected": { "anonymous": 401, "stale": 403, "member": 403, "admin": 200 }
   },

@@ -11,7 +11,12 @@ import {
 } from "./contract.ts";
 import { runtimeFailureCodeSchema } from "../shared/schemas/ai-errors.ts";
 import { RuntimeTurnError, sanitizeDiagnostic } from "./errors.ts";
-import { runInterview, cleanAbandoned, releaseSession } from "./pool.ts";
+import {
+  runInterview,
+  cleanAbandoned,
+  releaseSession,
+  probeWorkers,
+} from "./pool.ts";
 
 const token = (
   await readFile(
@@ -43,6 +48,18 @@ const reading = new Set<AbortController>();
 const queue: QueuedTurn[] = [];
 const stages = new Map<string, string>();
 const streams = new Map<string, StreamChannel>();
+const metrics = {
+  startedAt: new Date().toISOString(),
+  turnsTotal: 0,
+  turnsSucceeded: 0,
+  turnsFailed: 0,
+  turnsTimeout: 0,
+  turnsBusy: 0,
+  turnsAborted: 0,
+  queueRejectedFull: 0,
+  queueTimedOut: 0,
+  maxQueueDepth: 0,
+};
 const authService = createAuthService();
 const concurrency = Number(
   process.env.FORGIA_AI_WORKERS || process.env.FORGIA_PI_CONCURRENCY || 2,
@@ -153,7 +170,10 @@ function acquireTurnSlot(
     active.add(controller);
     return Promise.resolve("acquired");
   }
-  if (queue.length >= queueLimit) return Promise.resolve("busy");
+  if (queue.length >= queueLimit) {
+    metrics.queueRejectedFull += 1;
+    return Promise.resolve("busy");
+  }
   publishStream(jobId, {
     type: "stage",
     stage: "queued",
@@ -181,9 +201,12 @@ function acquireTurnSlot(
     const waitLimit = Math.min(queueTimeout, Math.max(250, timeout - 250));
     const queueTimer = setTimeout(() => {
       removeFromQueue();
+      metrics.queueTimedOut += 1;
       finish("busy");
     }, waitLimit);
     queue.push(entry);
+    if (queue.length > metrics.maxQueueDepth)
+      metrics.maxQueueDepth = queue.length;
     controller.signal.addEventListener("abort", onAbort, { once: true });
     pumpQueue();
   });
@@ -208,6 +231,45 @@ async function handleRequest(
   }
   if (request.method === "GET" && request.url === "/health") {
     send(200, { status: "ok" });
+    return;
+  }
+  if (request.method === "GET" && request.url === "/metrics") {
+    const memory = process.memoryUsage();
+    const workers = await probeWorkers(AbortSignal.timeout(1500));
+    send(200, {
+      collectedAt: new Date().toISOString(),
+      startedAt: metrics.startedAt,
+      uptimeSeconds: Math.floor(process.uptime()),
+      config: {
+        concurrency,
+        queueLimit,
+        queueTimeoutMs: queueTimeout,
+        timeoutMs: timeout,
+        fixtureMode: process.env.FORGIA_PI_FIXTURE === "1",
+      },
+      live: {
+        activeTurns: active.size,
+        queuedTurns: queue.length,
+        readingTurns: reading.size,
+        maxQueueDepth: metrics.maxQueueDepth,
+      },
+      counters: {
+        turnsTotal: metrics.turnsTotal,
+        turnsSucceeded: metrics.turnsSucceeded,
+        turnsFailed: metrics.turnsFailed,
+        turnsTimeout: metrics.turnsTimeout,
+        turnsBusy: metrics.turnsBusy,
+        turnsAborted: metrics.turnsAborted,
+        queueRejectedFull: metrics.queueRejectedFull,
+        queueTimedOut: metrics.queueTimedOut,
+      },
+      memory: {
+        rssBytes: memory.rss,
+        heapUsedBytes: memory.heapUsed,
+        heapTotalBytes: memory.heapTotal,
+      },
+      workers,
+    });
     return;
   }
   const job = request.url?.match(/^\/progress\/([a-f0-9-]{36})$/);
@@ -244,6 +306,9 @@ async function handleRequest(
     return;
   }
   if (active.size + reading.size + queue.length >= concurrency + queueLimit) {
+    metrics.turnsTotal += 1;
+    metrics.turnsBusy += 1;
+    metrics.queueRejectedFull += 1;
     send(429, { error: "runtime-busy", code: "runtime-busy" });
     return;
   }
@@ -279,6 +344,7 @@ async function handleRequest(
       return;
     }
     turn = parsed.data;
+    metrics.turnsTotal += 1;
     if (turn.sessionKey) {
       if (
         sessionsInUse.has(turn.sessionKey) ||
@@ -291,6 +357,7 @@ async function handleRequest(
     reading.delete(controller);
     const slot = await acquireTurnSlot(controller, parsed.data.jobId);
     if (slot === "aborted") {
+      metrics.turnsAborted += 1;
       if (!clientClosed && !response.destroyed) throw new Error("runtime-busy");
       return;
     }
@@ -308,6 +375,7 @@ async function handleRequest(
           publishStream(parsed.data.jobId, event);
         },
       );
+      metrics.turnsSucceeded += 1;
       publishStream(parsed.data.jobId, { type: "done" });
       send(200, result);
     } finally {
@@ -329,6 +397,9 @@ async function handleRequest(
     const code = controller.signal.aborted
       ? "runtime-timeout"
       : (failure?.error ?? (known.success ? known.data : "worker-failed"));
+    if (code === "runtime-timeout") metrics.turnsTimeout += 1;
+    else if (code === "runtime-busy") metrics.turnsBusy += 1;
+    else metrics.turnsFailed += 1;
     const detail = failure?.detail
       ? sanitizeDiagnostic(failure.detail, turn)
       : undefined;

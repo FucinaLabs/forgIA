@@ -40,6 +40,9 @@ function parseJsonLine(rawLine: string): Record<string, unknown> | null {
 
 let busy = false;
 let stage: "starting" | "thinking" = "starting";
+let turnStartedAt: number | null = null;
+let turnsCompleted = 0;
+let turnsFailed = 0;
 let child: ChildProcess | undefined;
 async function handleRequest(
   request: http.IncomingMessage,
@@ -55,8 +58,27 @@ async function handleRequest(
   };
   if (!timingSafeEqual(expected, digest(request.headers.authorization || "")))
     return send(401, { error: "unauthorized" });
-  if (request.method === "GET" && request.url === "/health")
-    return send(200, { status: "ok", busy, ...(busy ? { stage } : {}) });
+  if (request.method === "GET" && request.url === "/health") {
+    const memory = process.memoryUsage();
+    return send(200, {
+      status: "ok",
+      busy,
+      ...(busy
+        ? {
+            stage,
+            turnDurationMs: turnStartedAt ? Date.now() - turnStartedAt : 0,
+          }
+        : {}),
+      uptimeSeconds: Math.floor(process.uptime()),
+      turnsCompleted,
+      turnsFailed,
+      maxToolCalls,
+      memory: {
+        rssBytes: memory.rss,
+        heapUsedBytes: memory.heapUsed,
+      },
+    });
+  }
   if (request.method !== "POST" || request.url !== "/turn")
     return send(404, { error: "not-found" });
   if (busy) return send(429, { error: "runtime-busy" });
@@ -64,6 +86,7 @@ async function handleRequest(
     return send(415, { error: "json-required" });
   busy = true;
   stage = "starting";
+  turnStartedAt = Date.now();
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const cancel = () => {
@@ -224,6 +247,7 @@ async function handleRequest(
         },
       });
       const responseFailure = combined.success ? combined.data : undefined;
+      turnsFailed += 1;
       return endNdjson({
         status:
           stopped || responseFailure?.error === "runtime-timeout" ? 504 : 502,
@@ -235,8 +259,10 @@ async function handleRequest(
     const result = interviewOutput.parse(
       finalPayload && "result" in finalPayload ? finalPayload.result : {},
     );
+    turnsCompleted += 1;
     endNdjson({ result });
   } catch {
+    turnsFailed += 1;
     if (!response.headersSent) {
       send(stopped ? 504 : 502, {
         error: stopped ? "runtime-timeout" : "runtime-failed",
@@ -253,6 +279,7 @@ async function handleRequest(
     if (timer) clearTimeout(timer);
     child = undefined;
     stage = "starting";
+    turnStartedAt = null;
     busy = false;
   }
 }

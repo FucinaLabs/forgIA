@@ -514,6 +514,7 @@ export async function turnInterview(
           : {}),
       },
       context.repositories,
+      { projectId },
     );
     setActiveDiagnosticOperation({ step: "commit-output" });
     await transaction(async (db) => {

@@ -29,6 +29,9 @@
   "admin/invitations/[id]/revoke.post.ts": {
     "policy": "company-admin"
   },
+  "admin/metrics.get.ts": {
+    "policy": "company-admin"
+  },
   "admin/invitations/index.post.ts": {
     "policy": "delegated",
     "target": "../../../domains/invitations/create"

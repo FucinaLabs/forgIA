@@ -8,7 +8,7 @@ useHead({
 </script>
 
 <template>
-  <UCard class="mx-auto w-full ds-dialog-narrow">
+  <div class="mx-auto w-full ds-dialog-narrow">
     <IdentityRecoveryForm />
-  </UCard>
+  </div>
 </template>

@@ -33,14 +33,17 @@ const knowledgeContentSchema = z
     "Il documento supera il limite di 64 KiB.",
   );
 
-export const projectKnowledgeInputSchema = z.strictObject({
+const knowledgeInputSchema = z.strictObject({
   title: knowledgeTitleSchema,
   category: z.enum(knowledgeCategories).default("other"),
   content: knowledgeContentSchema,
   enabled: z.boolean().default(true),
 });
 
-export const projectKnowledgePatchSchema = z
+export const projectKnowledgeInputSchema = knowledgeInputSchema;
+export const organizationKnowledgeInputSchema = knowledgeInputSchema;
+
+const knowledgePatchSchema = z
   .strictObject({
     title: knowledgeTitleSchema.optional(),
     category: z.enum(knowledgeCategories).optional(),
@@ -56,9 +59,11 @@ export const projectKnowledgePatchSchema = z
     "Nessuna modifica specificata.",
   );
 
-export interface ProjectKnowledgeItem {
+export const projectKnowledgePatchSchema = knowledgePatchSchema;
+export const organizationKnowledgePatchSchema = knowledgePatchSchema;
+
+export interface KnowledgeItem {
   id: string;
-  projectId: string;
   title: string;
   category: KnowledgeCategory;
   content: string;
@@ -70,11 +75,25 @@ export interface ProjectKnowledgeItem {
   updatedAt: string;
 }
 
-export interface ProjectKnowledgeList {
-  items: ProjectKnowledgeItem[];
+export interface ProjectKnowledgeItem extends KnowledgeItem {
+  projectId: string;
+}
+
+export type OrganizationKnowledgeItem = KnowledgeItem;
+
+export interface KnowledgeList {
+  items: KnowledgeItem[];
   enabledCount: number;
   totalBytes: number;
   maxDocuments: number;
   maxTotalBytes: number;
   canManage: boolean;
+}
+
+export interface ProjectKnowledgeList extends KnowledgeList {
+  items: ProjectKnowledgeItem[];
+}
+
+export interface OrganizationKnowledgeList extends KnowledgeList {
+  items: OrganizationKnowledgeItem[];
 }

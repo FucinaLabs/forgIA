@@ -64,6 +64,7 @@ const scalarFields = new Set([
   "hasToken",
   "hasPassword",
   "hasApiKey",
+  "useOrganizationKnowledge",
 ]);
 
 const uuidFields = new Set([

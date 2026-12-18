@@ -19,6 +19,12 @@ export const actionLabels: Record<string, string> = {
   "project.knowledge.created": "Documento knowledge creato",
   "project.knowledge.updated": "Documento knowledge aggiornato",
   "project.knowledge.deleted": "Documento knowledge eliminato",
+  "organization.knowledge.created":
+    "Documento knowledge dell’organizzazione creato",
+  "organization.knowledge.updated":
+    "Documento knowledge dell’organizzazione aggiornato",
+  "organization.knowledge.deleted":
+    "Documento knowledge dell’organizzazione eliminato",
 
   "project.interview.preview": "Turno di prova intervista completato",
   "company.member.removed": "Utente rimosso dall’organizzazione",

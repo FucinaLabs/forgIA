@@ -285,5 +285,5 @@ export async function stopPreview(sessionId: string, actorId: string) {
         "impersonation.stopped",
         removed.rows[0].target_id,
       );
-  });
+  }, getRootDatabase());
 }

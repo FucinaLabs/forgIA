@@ -99,6 +99,11 @@ export async function executeInterview(
       category: string;
       content: string;
     }[];
+    organizationKnowledge?: {
+      title: string;
+      category: string;
+      content: string;
+    }[];
   },
   repositories: {
     id: string;

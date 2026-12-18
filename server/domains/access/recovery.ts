@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { hashPassword } from "better-auth/crypto";
 import type pg from "pg";
 import type { AppLocale } from "../../../shared/i18n/messages";
+import { getConfig } from "../../lib/config";
 import { getRootDatabase, transaction } from "../../lib/database";
 import { sendRecoveryEmail } from "../../lib/email";
 import { auditInstallation, digest, fail } from "../../lib/security";
@@ -233,8 +234,12 @@ export async function requestSelfServiceRecovery(input: {
   locale: AppLocale;
   baseUrl: string;
 }) {
-  const smtp = await getEffectiveSmtp();
-  if (!smtp.host || !smtp.from) return { ok: true };
+  const smtp = getConfig().smtp;
+  if (!smtp.host || !smtp.from)
+    fail(
+      422,
+      "Per recuperare la password è necessario configurare l’SMTP di sistema.",
+    );
 
   const rawToken = randomBytes(32).toString("base64url");
   const tokenId = randomUUID();
@@ -277,6 +282,7 @@ export async function requestSelfServiceRecovery(input: {
       prepared.expiresAt,
       false,
       input.locale,
+      smtp,
     );
   } catch (error) {
     const smtpErr = error as { command?: unknown; responseCode?: unknown };

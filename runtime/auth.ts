@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { readBoundedText } from "./url-safety.ts";
 import {
   InMemoryModelsStore,
   type Credential,
@@ -115,13 +116,16 @@ export function createAuthService(build = memoryRuntime) {
         if (!input.baseUrl) return { models: [] };
         try {
           const response = await fetch(`${input.baseUrl}/models`, {
+            redirect: "error",
             headers: input.apiKey
               ? { Authorization: `Bearer ${input.apiKey}` }
               : undefined,
             signal: AbortSignal.timeout(8000),
           });
           if (!response.ok) return { models: [] };
-          const payload = (await response.json()) as {
+          const text = await readBoundedText(response, 1024 * 1024);
+          if (!text) return { models: [] };
+          const payload = JSON.parse(text) as {
             data?: Array<{ id?: unknown }>;
             models?: Array<{ id?: unknown; name?: unknown }>;
           };

@@ -2,8 +2,10 @@ import { getEffectiveSmtp } from "./smtp";
 import { translateMessage, type AppLocale } from "../../shared/i18n/messages";
 import nodemailer from "nodemailer";
 
-async function createSmtpTransport() {
-  const smtp = await getEffectiveSmtp();
+type SmtpSettings = Awaited<ReturnType<typeof getEffectiveSmtp>>;
+
+async function createSmtpTransport(override?: SmtpSettings) {
+  const smtp = override ?? (await getEffectiveSmtp());
   if (!smtp.host || !smtp.from) throw new Error("SMTP non configurato.");
   const transport = nodemailer.createTransport({
     host: smtp.host,
@@ -26,8 +28,9 @@ export async function sendInvitation(
   instanceName: string,
   expiresAt: Date,
   locale: AppLocale = "it",
+  smtpOverride?: SmtpSettings,
 ) {
-  const { smtp, transport } = await createSmtpTransport();
+  const { smtp, transport } = await createSmtpTransport(smtpOverride);
   await transport.sendMail({
     from: smtp.from,
     to: email,
@@ -51,8 +54,9 @@ export async function sendRecoveryEmail(
   expiresAt: Date,
   resetMfa: boolean,
   locale: AppLocale = "it",
+  smtpOverride?: SmtpSettings,
 ) {
-  const { smtp, transport } = await createSmtpTransport();
+  const { smtp, transport } = await createSmtpTransport(smtpOverride);
   const bodyKey = resetMfa
     ? "È stato generato un link per reimpostare password e autenticazione a due fattori su {instanceName}.\n\nCompleta il recupero: {link}\n\nIl link è personale, utilizzabile una sola volta e scade il {expiresAt}. Al termine dovrai configurare una nuova app autenticatore.\n\nSe non hai richiesto questa operazione, contatta un amministratore."
     : "È stato richiesto il recupero della password per il tuo account su {instanceName}.\n\nImposta una nuova password: {link}\n\nIl link è personale, utilizzabile una sola volta e scade il {expiresAt}.\n\nSe non hai richiesto questa operazione, puoi ignorare questo messaggio.";

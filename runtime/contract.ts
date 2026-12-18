@@ -7,6 +7,23 @@ import {
 } from "../shared/schemas/interviews.ts";
 
 export const MAX_INPUT = 32 * 1024 * 1024;
+const knowledgeEntries = z
+  .array(
+    z.strictObject({
+      title: z.string().min(1).max(160),
+      category: z.enum([
+        "architecture",
+        "domain",
+        "decisions",
+        "conventions",
+        "other",
+      ]),
+      content: z.string().min(1).max(65536),
+    }),
+  )
+  .max(20)
+  .optional();
+
 export const interviewInput = interviewTurnSchema.extend({
   supportsHierarchy: z.boolean().optional(),
   sessionKey: z.uuid().optional(),
@@ -68,22 +85,8 @@ export const interviewInput = interviewTurnSchema.extend({
         .max(10),
     })
     .optional(),
-  projectKnowledge: z
-    .array(
-      z.strictObject({
-        title: z.string().min(1).max(160),
-        category: z.enum([
-          "architecture",
-          "domain",
-          "decisions",
-          "conventions",
-          "other",
-        ]),
-        content: z.string().min(1).max(65536),
-      }),
-    )
-    .max(20)
-    .optional(),
+  projectKnowledge: knowledgeEntries,
+  organizationKnowledge: knowledgeEntries,
 });
 export type InterviewInput = z.infer<typeof interviewInput>;
 export const interviewReply = interviewOutputSchema.shape.reply;

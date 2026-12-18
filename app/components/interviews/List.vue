@@ -123,10 +123,12 @@ function keepInterviewOpen(event: Event) {
   event.preventDefault();
 }
 const projectKnowledge = useProjectKnowledge(toRef(props, "projectId"));
+const organizationKnowledge = useOrganizationKnowledge();
 const form = reactive({
   connectionId: "",
   topic: "",
   useProjectKnowledge: true,
+  useOrganizationKnowledge: true,
 });
 function resetCreateDrafts() {
   startAfterCreate.value = true;
@@ -142,6 +144,7 @@ function open(existing?: Ticket) {
   form.connectionId = props.connection.id;
   form.topic = "";
   form.useProjectKnowledge = true;
+  form.useOrganizationKnowledge = true;
   createModelChoice.value = defaultCreateModelChoice();
   action.error.value = "";
   resetCreateDrafts();
@@ -791,6 +794,20 @@ async function create() {
               :label="
                 tx('Includi knowledge di progetto ({value0} attivi)', {
                   value0: projectKnowledge.data.value.enabledCount,
+                })
+              "
+              :disabled="action.busy.value || !!createdInterview"
+            />
+          </div>
+          <div
+            v-if="organizationKnowledge.data.value?.enabledCount"
+            class="ds-py-related"
+          >
+            <UCheckbox
+              v-model="form.useOrganizationKnowledge"
+              :label="
+                tx('Includi knowledge dell’organizzazione ({value0} attivi)', {
+                  value0: organizationKnowledge.data.value.enabledCount,
                 })
               "
               :disabled="action.busy.value || !!createdInterview"

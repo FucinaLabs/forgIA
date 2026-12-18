@@ -181,6 +181,10 @@ https
         }
         if (input.topic === "__runtime_slow__")
           await new Promise((resolve) => setTimeout(resolve, 650));
+        const organizationKnowledgeInherited =
+          input.organizationKnowledge?.some(
+            (item) => item.content === "Organization knowledge fixture marker",
+          );
         res.end(
           JSON.stringify({
             executionId: "00000000-0000-4000-8000-000000000123",
@@ -201,7 +205,9 @@ https
                   }
                 : {
                     kind: "question",
-                    question: "Quale comportamento è richiesto?",
+                    question: organizationKnowledgeInherited
+                      ? "Organization knowledge inherited."
+                      : "Quale comportamento è richiesto?",
                   },
             skillVersion: "f".repeat(64),
             consulted: input.repositories.map((repo) => ({

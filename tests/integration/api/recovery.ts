@@ -40,12 +40,19 @@ export async function verifyRecoveryApi(
     400,
   );
 
-  // Self-service request never reveals whether an email exists.
+  // Self-service request requires system SMTP (never org SMTP) and never leaks whether an email exists.
   const unknownReq = await anonymous.post("/api/recovery/request", {
     data: { email: "nobody@example.test" },
   });
-  assert.equal(unknownReq.status(), 200);
-  assert.deepEqual(await unknownReq.json(), { ok: true });
+  assert.equal(unknownReq.status(), 422);
+  const unknownBody = (await unknownReq.json()) as {
+    message?: string;
+    statusMessage?: string;
+  };
+  assert.match(
+    unknownBody.message || unknownBody.statusMessage || "",
+    /SMTP di sistema/,
+  );
 
   // Impersonation must block recovery mutations.
   const impersonateStart = await admin.post("/api/impersonation/start", {

@@ -22,6 +22,7 @@ export const interviewCreateSchema = z
       .optional(),
     topic: z.string().trim().max(8000).default(""),
     useProjectKnowledge: z.boolean().default(true),
+    useOrganizationKnowledge: z.boolean().default(true),
     ai: interviewAiSelectionSchema.optional(),
   })
   .refine(
@@ -141,6 +142,7 @@ export interface SavedInterview {
   originalTicket: import("./ticketing").Ticket | null;
   publishedTicket: import("./ticketing").Ticket | null;
   useProjectKnowledge: boolean;
+  useOrganizationKnowledge: boolean;
   attachments?: InterviewAttachment[];
   updatedAt: string;
 }

@@ -3,6 +3,8 @@ import test from "node:test";
 import {
   knowledgeByteLength,
   MAX_KNOWLEDGE_CONTENT_BYTES,
+  organizationKnowledgeInputSchema,
+  organizationKnowledgePatchSchema,
   projectKnowledgeInputSchema,
   projectKnowledgePatchSchema,
 } from "../../shared/schemas/knowledge";
@@ -71,5 +73,15 @@ test("knowledge schemas validate bounds, UTF-8 byte limits, and strict fields", 
       content: "x".repeat(MAX_KNOWLEDGE_CONTENT_BYTES + 1),
     }).success,
     false,
+  );
+
+  const organizationDocument = organizationKnowledgeInputSchema.parse({
+    title: "Organization rules",
+    content: "Shared conventions",
+  });
+  assert.equal(organizationDocument.enabled, true);
+  assert.equal(
+    organizationKnowledgePatchSchema.safeParse({ enabled: false }).success,
+    true,
   );
 });

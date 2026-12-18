@@ -139,6 +139,13 @@ const sections = computed<PaletteItem[]>(() => {
             onSelect: () => router.push("/settings#invitations"),
           },
           {
+            id: "nav:/settings#knowledge",
+            group: tx("Amministrazione"),
+            label: tx("Knowledge"),
+            icon: "i-lucide-book-open",
+            onSelect: () => router.push("/settings#knowledge"),
+          },
+          {
             id: "nav:/monitor",
             group: tx("Amministrazione"),
             label: tx("Monitor"),

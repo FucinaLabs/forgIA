@@ -3,9 +3,10 @@ import { z } from "zod";
 import { projectId } from "../../../../domains/projects/http";
 import { deleteProjectKnowledge } from "../../../../domains/projects/knowledge";
 import { requireMember } from "../../../../lib/identity";
-import { fail } from "../../../../lib/security";
+import { checkOrigin, fail } from "../../../../lib/security";
 
 export default defineEventHandler(async (event) => {
+  checkOrigin(event);
   const actor = await requireMember(event);
   const id = z.uuid().safeParse(getRouterParam(event, "knowledgeId"));
   if (!id.success) fail(404, "Documento knowledge non trovato.");

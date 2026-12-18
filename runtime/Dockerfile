@@ -27,7 +27,7 @@ WORKDIR /app/runtime
 ENV NODE_ENV=production
 USER node
 COPY --from=dependencies /app/node_modules /app/node_modules
-COPY runtime/package.json runtime/contract.ts runtime/coordinator.ts runtime/session-files.ts runtime/pool.ts runtime/auth.ts runtime/errors.ts ./
+COPY runtime/package.json runtime/contract.ts runtime/coordinator.ts runtime/session-files.ts runtime/pool.ts runtime/auth.ts runtime/errors.ts runtime/url-safety.ts ./
 COPY shared/schemas/interviews.ts shared/schemas/ai.ts shared/schemas/ai-errors.ts shared/schemas/ai-exclusions.ts /app/shared/schemas/
 CMD ["node", "coordinator.ts"]
 

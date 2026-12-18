@@ -186,6 +186,22 @@ try {
     kind: "question",
     question: "Domanda naturale in Markdown senza tool?",
   });
+  const organizationKnowledge = await turn({
+    ...input,
+    topic: "fixture-organization-knowledge",
+    organizationKnowledge: [
+      {
+        title: "Runtime organization knowledge fixture",
+        category: "conventions",
+        content: "Organization knowledge fixture marker",
+      },
+    ],
+  });
+  assert.equal(organizationKnowledge.status, 200);
+  assert.deepEqual((await organizationKnowledge.json()).reply, {
+    kind: "question",
+    question: "Organization knowledge inherited.",
+  });
   const sessionFileCount = Number(
     docker([
       "exec",

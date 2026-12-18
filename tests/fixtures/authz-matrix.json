@@ -26,7 +26,19 @@
   "admin/diagnostics.get.ts": {
     "policy": "company-admin"
   },
+  "admin/knowledge/[knowledgeId].delete.ts": {
+    "policy": "company-admin"
+  },
+  "admin/knowledge/[knowledgeId].patch.ts": {
+    "policy": "company-admin"
+  },
   "admin/invitations/[id]/revoke.post.ts": {
+    "policy": "company-admin"
+  },
+  "admin/knowledge/index.get.ts": {
+    "policy": "company-admin"
+  },
+  "admin/knowledge/index.post.ts": {
     "policy": "company-admin"
   },
   "admin/metrics.get.ts": {
@@ -174,6 +186,9 @@
   },
   "identity.get.ts": {
     "policy": "session-optional"
+  },
+  "knowledge/index.get.ts": {
+    "policy": "member"
   },
   "impersonation/role.post.ts": {
     "policy": "raw-session-admin"

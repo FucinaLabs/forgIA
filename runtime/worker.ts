@@ -32,6 +32,7 @@ import {
   workerFailure,
 } from "./errors.ts";
 import { interviewProposalSchema } from "../shared/schemas/interviews.ts";
+import { fetchPublicUrl } from "./url-safety.ts";
 import {
   readDecryptedSessionFile,
   writeEncryptedSessionFile,
@@ -285,6 +286,9 @@ function buildInitialSkillPrompt(
     ...(input.projectKnowledge?.length
       ? { projectKnowledge: input.projectKnowledge }
       : {}),
+    ...(input.organizationKnowledge?.length
+      ? { organizationKnowledge: input.organizationKnowledge }
+      : {}),
     ...(requestedImages.length
       ? {
           imageNames: requestedImages.map((image) => image.name),
@@ -436,33 +440,8 @@ async function main(input: InterviewInput) {
     }),
     async execute(_id, params) {
       const rawUrl = String((params as { url?: unknown }).url ?? "").trim();
-      let parsed: URL;
-      try {
-        parsed = new URL(rawUrl);
-      } catch {
-        throw new Error("url-invalid");
-      }
-      if (parsed.protocol !== "http:" && parsed.protocol !== "https:")
-        throw new Error("url-invalid");
-      const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
-      if (
-        host === "localhost" ||
-        host.endsWith(".localhost") ||
-        host === "0.0.0.0" ||
-        host === "::1" ||
-        host.startsWith("127.") ||
-        host.startsWith("169.254.") ||
-        host.startsWith("fe80:") ||
-        host === "metadata.google.internal" ||
-        host === "pi-coordinator" ||
-        host === "ai-worker" ||
-        host === "database"
-      )
-        throw new Error("url-not-allowed");
-      const response = await fetch(parsed.href, {
+      const response = await fetchPublicUrl(rawUrl, {
         method: "GET",
-        credentials: "omit",
-        redirect: "follow",
         headers: {
           Accept:
             "text/markdown, text/plain, application/json, text/html;q=0.9",

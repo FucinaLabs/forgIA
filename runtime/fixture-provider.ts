@@ -139,6 +139,13 @@ export function fixtureStream(model: Model<Api>, context: TranscriptContext) {
     return stream;
   }
 
+  if (serialized.includes("Organization knowledge fixture marker"))
+    return assistantStream(
+      model,
+      [{ type: "text", text: "Organization knowledge inherited." }],
+      "stop",
+    );
+
   const results = context.messages.filter((m) => m.role === "toolResult");
   const readStep = ensureFindAndRead(model, results);
   if (

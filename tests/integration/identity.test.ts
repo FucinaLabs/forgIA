@@ -42,6 +42,7 @@ import { verifyCompanies } from "./api/companies";
 import { verifyResourceLogos } from "../support/resource-logos";
 import { verifyRecoveryApi, verifyRecoveryBrowser } from "./api/recovery";
 import { verifyThemes } from "../support/themes";
+import { verifyOrganizationKnowledge } from "./api/organization-knowledge";
 
 const base = process.env.FORGIA_TEST_URL!;
 const databaseUrl = process.env.FORGIA_TEST_DATABASE_URL!;
@@ -772,6 +773,16 @@ test(
         },
       );
       await t.test(
+        "organization knowledge: inherited context, admin management and tenant isolation",
+        () =>
+          verifyOrganizationKnowledge({
+            admin,
+            member,
+            anonymous,
+            stale,
+          }),
+      );
+      await t.test(
         "user removal is scoped and installation deletion preserves history",
         async () => {
           const id = randomUUID();
@@ -1024,6 +1035,25 @@ test(
               method: "POST",
               path: "/api/clients",
             });
+            assert.equal((await admin.get("/api/ai")).status(), 403);
+            assert.equal(
+              (await admin.post("/api/ai?x=1", { data: {} })).status(),
+              403,
+            );
+            assert.equal(
+              (
+                await admin.put("/api/admin/ai-exclusions?x=1", { data: {} })
+              ).status(),
+              403,
+            );
+            assert.equal(
+              (await admin.put("/api/admin/smtp", { data: {} })).status(),
+              403,
+            );
+            assert.equal(
+              (await admin.patch("/api/admin/settings", { data: {} })).status(),
+              403,
+            );
             await db.query("DELETE FROM forgia_client WHERE id=$1", [
               client.id,
             ]);

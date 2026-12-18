@@ -5,15 +5,11 @@ import { fail } from "../lib/security";
 import { setDiagnosticOperation } from "../domains/audit/diagnostics";
 
 export default defineEventHandler(async (event) => {
-  if (
-    !event.path.startsWith("/api/") ||
-    ["GET", "HEAD", "OPTIONS"].includes(event.method)
-  )
-    return;
-  if (
-    event.path === "/api/impersonation/stop" ||
-    event.path === "/api/auth/sign-out"
-  )
+  const path = event.path.split("?", 1)[0]!.replace(/\/+$/, "") || "/";
+  if (!path.startsWith("/api/")) return;
+  const isAiRead = path === "/api/ai" || path.startsWith("/api/ai/");
+  if (["GET", "HEAD", "OPTIONS"].includes(event.method) && !isAiRead) return;
+  if (path === "/api/impersonation/stop" || path === "/api/auth/sign-out")
     return;
   setDiagnosticOperation(event, { step: "middleware.impersonation" });
   const actual = await rawSession(event);
@@ -22,6 +18,11 @@ export default defineEventHandler(async (event) => {
   if (!preview) return;
   if (preview.actorId !== actual.user.id || !actual.ready)
     fail(403, "Sessione di impersonazione non valida.");
+  if (isAiRead && ["GET", "HEAD", "OPTIONS"].includes(event.method))
+    fail(
+      403,
+      "Torna al tuo account per consultare o modificare l’AI personale.",
+    );
   if (
     !event.context.organization ||
     event.context.organization.id !== preview.companyId
@@ -33,27 +34,33 @@ export default defineEventHandler(async (event) => {
       "L'anteprima del ruolo è in sola lettura. Esci dall'anteprima per modificare i dati.",
     );
   if (
-    event.path.startsWith("/api/auth/") ||
-    event.path.startsWith("/api/account/") ||
-    event.path === "/api/ai" ||
-    event.path.startsWith("/api/profile/") ||
-    event.path.startsWith("/api/security/") ||
-    event.path.startsWith("/api/companies") ||
-    event.path.startsWith("/api/organizations") ||
-    event.path.endsWith("/ai-exclusions") ||
-    event.path === "/api/invitations/accept" ||
-    event.path.startsWith("/api/setup") ||
-    event.path.startsWith("/api/recovery") ||
-    (event.path.startsWith("/api/admin/people/") &&
-      event.path.endsWith("/recovery")) ||
-    event.path.startsWith("/api/impersonation/")
+    path.startsWith("/api/auth/") ||
+    path.startsWith("/api/account/") ||
+    isAiRead ||
+    path.startsWith("/api/profile/") ||
+    path.startsWith("/api/security/") ||
+    path.startsWith("/api/companies") ||
+    path.startsWith("/api/organizations") ||
+    path.endsWith("/ai-exclusions") ||
+    path === "/api/invitations/accept" ||
+    path.startsWith("/api/setup") ||
+    path.startsWith("/api/recovery") ||
+    path === "/api/admin/smtp" ||
+    path.startsWith("/api/admin/smtp/") ||
+    path === "/api/admin/settings" ||
+    path.startsWith("/api/admin/settings/") ||
+    (path.startsWith("/api/admin/people/") &&
+      (event.method === "DELETE" ||
+        path.endsWith("/roles") ||
+        path.endsWith("/admin") ||
+        path.endsWith("/recovery"))) ||
+    path.startsWith("/api/impersonation/")
   )
     fail(
       403,
       "Torna al tuo account per modificare la sicurezza o l'organizzazione.",
     );
   const method = event.method;
-  const path = event.path.split("?", 1)[0]!;
   // Persist the original actor before allowing a real write. A process failure
   // leaves status 0 (attempted), never an untracked impersonated mutation.
   const action = await getRootDatabase().query<{ id: string }>(

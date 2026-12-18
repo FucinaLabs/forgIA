@@ -103,13 +103,21 @@ export async function verifyInterviews(
   let connectionId = "";
   let repositoryId = "",
     originalHead = "";
-  const create = async (topic = "Fixture request", ticketId?: string) =>
+  const create = async (
+    topic = "Fixture request",
+    ticketId?: string,
+    options: {
+      useProjectKnowledge?: boolean;
+      useOrganizationKnowledge?: boolean;
+    } = {},
+  ) =>
     json(
       await admin.post(base, {
         data: {
           connectionId,
           topic,
           ticketId,
+          ...options,
         },
       }),
     ) as Promise<SavedInterview>;
@@ -208,6 +216,61 @@ export async function verifyInterviews(
           },
         }),
       );
+    }
+    if (provider === "redmine") {
+      const organizationDocument = await json(
+        await admin.post("/api/admin/knowledge", {
+          data: {
+            title: "Runtime organization knowledge fixture",
+            category: "conventions",
+            content: "Organization knowledge fixture marker",
+            enabled: true,
+          },
+        }),
+        201,
+      );
+      let inherited = await create(
+        "fixture-organization-knowledge",
+        undefined,
+        {
+          useProjectKnowledge: false,
+          useOrganizationKnowledge: true,
+        },
+      );
+      assert.equal(inherited.useProjectKnowledge, false);
+      assert.equal(inherited.useOrganizationKnowledge, true);
+      inherited = await command(inherited, { action: "check" });
+      inherited = await command(inherited, { action: "turn" });
+      assert.equal(inherited.output?.reply.kind, "question");
+      assert.equal(
+        inherited.output?.reply.kind === "question"
+          ? inherited.output.reply.question
+          : "",
+        "Organization knowledge inherited.",
+      );
+      let optedOut = await create(
+        "fixture-organization-knowledge-opt-out",
+        undefined,
+        {
+          useProjectKnowledge: false,
+          useOrganizationKnowledge: false,
+        },
+      );
+      assert.equal(optedOut.useOrganizationKnowledge, false);
+      optedOut = await command(optedOut, { action: "check" });
+      optedOut = await command(optedOut, { action: "turn" });
+      assert.equal(optedOut.output?.reply.kind, "question");
+      assert.equal(
+        optedOut.output?.reply.kind === "question"
+          ? optedOut.output.reply.question
+          : "",
+        "Quale comportamento è richiesto?",
+      );
+      await json(
+        await admin.delete(`/api/admin/knowledge/${organizationDocument.id}`),
+      );
+      await command(inherited, { action: "delete" });
+      await command(optedOut, { action: "delete" });
     }
     const orgPolicy = await json(await admin.get("/api/admin/ai-exclusions"));
     const frozenSettings = await json(

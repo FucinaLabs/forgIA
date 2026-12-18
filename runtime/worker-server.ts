@@ -127,6 +127,14 @@ async function handleRequest(
           ...(process.env.FORGIA_SESSIONS_DIR
             ? { FORGIA_SESSIONS_DIR: process.env.FORGIA_SESSIONS_DIR }
             : {}),
+          ...(process.env.FORGIA_SESSION_ENCRYPTION_KEY ||
+          process.env.BETTER_AUTH_SECRET
+            ? {
+                FORGIA_SESSION_ENCRYPTION_KEY:
+                  process.env.FORGIA_SESSION_ENCRYPTION_KEY ||
+                  process.env.BETTER_AUTH_SECRET,
+              }
+            : {}),
           ...(process.env.FORGIA_SKILLS_DIR
             ? { FORGIA_SKILLS_DIR: process.env.FORGIA_SKILLS_DIR }
             : {}),

@@ -104,6 +104,11 @@ const links = computed(() =>
           label: tx("Esclusioni AI"),
           icon: "i-lucide-shield-check",
         },
+        {
+          to: "/settings#knowledge",
+          label: tx("Knowledge"),
+          icon: "i-lucide-book-open",
+        },
       ]
     : project.value
       ? [

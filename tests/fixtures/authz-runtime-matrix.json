@@ -11,7 +11,17 @@
   },
   {
     "method": "GET",
+    "path": "/api/knowledge",
+    "expected": { "anonymous": 401, "stale": 403, "member": 200, "admin": 200 }
+  },
+  {
+    "method": "GET",
     "path": "/api/admin/overview",
+    "expected": { "anonymous": 401, "stale": 403, "member": 403, "admin": 200 }
+  },
+  {
+    "method": "GET",
+    "path": "/api/admin/knowledge",
     "expected": { "anonymous": 401, "stale": 403, "member": 403, "admin": 200 }
   },
   {

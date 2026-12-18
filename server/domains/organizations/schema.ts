@@ -50,6 +50,7 @@ export function configureOrganizationMigrations(
     "048_ai_exclusions.sql",
     "049_session_cleanup_retry.sql",
     "050_organization_description.sql",
+    "052_organization_knowledge.sql",
   ]);
   expectedBusinessMigrations = companyNames.size;
   const installationNames = new Set([

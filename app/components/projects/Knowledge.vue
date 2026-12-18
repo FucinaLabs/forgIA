@@ -1,28 +1,53 @@
 <script setup lang="ts">
+import { useQuery, useQueryClient } from "@tanstack/vue-query";
 import {
   knowledgeByteLength,
   knowledgeCategories,
   MAX_KNOWLEDGE_CONTENT_BYTES,
   projectKnowledgeInputSchema,
+  organizationKnowledgeInputSchema,
+  type KnowledgeItem,
+  type KnowledgeList,
   type KnowledgeCategory,
-  type ProjectKnowledgeItem,
 } from "#shared/schemas/knowledge";
 import type { ProjectRecord } from "#shared/types/projects";
 import { formatActionError } from "~/utils/errors";
 
-const props = defineProps<{ project: ProjectRecord }>();
+const props = defineProps<{
+  project?: ProjectRecord;
+  organization?: boolean;
+}>();
 const { tx, localizedSchema } = useAppLocale();
 const request = useOrganizationFetch();
+const scope = useOrganizationScope();
+const queryClient = useQueryClient();
 const notifications = useAppNotification();
-const { data, error, isPending, refetch, invalidate } = useProjectKnowledge(
-  computed(() => props.project.id),
+const isOrganization = computed(() => props.organization === true);
+const projectId = computed(() => props.project?.id ?? "");
+const endpoint = computed(() =>
+  isOrganization.value
+    ? "/api/admin/knowledge"
+    : `/api/projects/${projectId.value}/knowledge`,
 );
+const queryKey = computed(() =>
+  isOrganization.value
+    ? (["company", scope, "organization-knowledge"] as const)
+    : (["company", scope, "project-knowledge", projectId.value] as const),
+);
+const { data, error, isPending, refetch } = useQuery({
+  queryKey,
+  enabled: computed(() => isOrganization.value || !!projectId.value),
+  queryFn: () => request<KnowledgeList>(endpoint.value),
+});
+function invalidate() {
+  return queryClient.invalidateQueries({ queryKey: queryKey.value });
+}
 const action = useAction();
 
 const editorOpen = ref(false);
-const editing = ref<ProjectKnowledgeItem | null>(null);
-const previewing = ref<ProjectKnowledgeItem | null>(null);
-const deleting = ref<ProjectKnowledgeItem | null>(null);
+const editing = ref<KnowledgeItem | null>(null);
+const previewing = ref<KnowledgeItem | null>(null);
+const deleting = ref<KnowledgeItem | null>(null);
 const editorTab = ref<"write" | "preview">("write");
 const isFullscreen = ref(false);
 const isDragging = ref(false);
@@ -119,7 +144,7 @@ function openCreate() {
   resetEditorState();
 }
 
-function openEdit(item: ProjectKnowledgeItem) {
+function openEdit(item: KnowledgeItem) {
   editing.value = item;
   form.title = item.title;
   form.category = item.category;
@@ -267,24 +292,21 @@ function applyMarkdownFormat(kind: FormatAction) {
 async function save() {
   await action.run(async () => {
     if (editing.value) {
-      await request(
-        `/api/projects/${props.project.id}/knowledge/${editing.value.id}`,
-        {
-          method: "PATCH",
-          body: {
-            title: form.title,
-            category: form.category,
-            content: form.content,
-            enabled: form.enabled,
-          },
+      await request(`${endpoint.value}/${editing.value.id}`, {
+        method: "PATCH",
+        body: {
+          title: form.title,
+          category: form.category,
+          content: form.content,
+          enabled: form.enabled,
         },
-      );
+      });
       notifications.show({
         color: "success",
         title: tx("Documento knowledge aggiornato."),
       });
     } else {
-      await request(`/api/projects/${props.project.id}/knowledge`, {
+      await request(endpoint.value, {
         method: "POST",
         body: {
           title: form.title,
@@ -307,7 +329,7 @@ async function confirmDelete() {
   if (!deleting.value) return;
   const target = deleting.value;
   await action.run(async () => {
-    await request(`/api/projects/${props.project.id}/knowledge/${target.id}`, {
+    await request(`${endpoint.value}/${target.id}`, {
       method: "DELETE",
     });
     deleting.value = null;
@@ -337,7 +359,9 @@ defineExpose({ openCreate });
         :empty-title="tx('Nessun documento knowledge')"
         :empty-description="
           tx(
-            'Aggiungi vincoli, architettura o decisioni di progetto per evitare domande ripetitive nelle interviste AI.',
+            isOrganization
+              ? 'Aggiungi vincoli, architettura o decisioni dell’organizzazione per ereditarli nelle interviste AI.'
+              : 'Aggiungi vincoli, architettura o decisioni di progetto per evitare domande ripetitive nelle interviste AI.',
           )
         "
         :columns="[
@@ -432,7 +456,9 @@ defineExpose({ openCreate });
       :fullscreen="isFullscreen"
       :description="
         tx(
-          'Aggiungi documenti Markdown di contesto per le interviste AI del progetto.',
+          isOrganization
+            ? 'Aggiungi documenti Markdown condivisi a livello di organizzazione per ereditarli nelle interviste AI.'
+            : 'Aggiungi documenti Markdown di contesto per le interviste AI del progetto.',
         )
       "
       :busy="action.busy.value"
@@ -455,7 +481,13 @@ defineExpose({ openCreate });
           <UForm
             ref="formRef"
             :state="form"
-            :schema="localizedSchema(projectKnowledgeInputSchema)"
+            :schema="
+              localizedSchema(
+                isOrganization
+                  ? organizationKnowledgeInputSchema
+                  : projectKnowledgeInputSchema,
+              )
+            "
             :validate-on="['blur']"
             class="ds-stack-section"
             @submit="save"
@@ -638,7 +670,9 @@ defineExpose({ openCreate });
                         :disabled="action.busy.value"
                         :placeholder="
                           tx(
-                            'Scrivi in Markdown vincoli, decisioni o regole del progetto…',
+                            isOrganization
+                              ? 'Scrivi in Markdown vincoli, decisioni o regole dell’organizzazione…'
+                              : 'Scrivi in Markdown vincoli, decisioni o regole del progetto…',
                           )
                         "
                         class="w-full"
@@ -675,7 +709,9 @@ defineExpose({ openCreate });
                     <p class="ds-type-metadata ds-text-muted">
                       {{
                         tx(
-                          "Includi automaticamente questo documento come contesto nelle interviste AI del progetto.",
+                          isOrganization
+                            ? "Includi automaticamente questo documento come contesto nelle interviste AI dell’organizzazione."
+                            : "Includi automaticamente questo documento come contesto nelle interviste AI del progetto.",
                         )
                       }}
                     </p>
@@ -752,7 +788,9 @@ defineExpose({ openCreate });
       :title="tx('Elimina documento knowledge')"
       :description="
         tx(
-          'Il documento verrà rimosso definitivamente dal progetto e non sarà più incluso nelle future interviste AI.',
+          isOrganization
+            ? 'Il documento verrà rimosso definitivamente dall’organizzazione e non sarà più incluso nelle future interviste AI.'
+            : 'Il documento verrà rimosso definitivamente dal progetto e non sarà più incluso nelle future interviste AI.',
         )
       "
       :confirmation-text="tx('ELIMINA')"

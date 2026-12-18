@@ -30,6 +30,10 @@ function normalizeBaseUrl(raw?: string) {
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:")
     fail(400, "L’URL base deve usare http:// o https://.");
+  if (parsed.username || parsed.password)
+    fail(400, "L’URL base non può contenere credenziali.");
+  if (parsed.search || parsed.hash)
+    fail(400, "L’URL base non può contenere parametri di query o frammenti.");
   return value;
 }
 

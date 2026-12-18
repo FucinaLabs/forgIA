@@ -40,20 +40,19 @@ export async function activePreview(
   return result.rows[0] ?? null;
 }
 
-async function cleanupRolePreviews() {
+export async function cleanupRolePreviews() {
   await transaction(async (db) => {
     await db.query("SELECT pg_advisory_xact_lock(50481501)");
     const expired = await db.query<{ session_id: string }>(
-      "SELECT session_id FROM public.forgia_role_preview WHERE expires_at<=now() LIMIT 20",
+      "SELECT session_id FROM public.forgia_role_preview WHERE expires_at<=now() LIMIT 100",
     );
     for (const row of expired.rows) await removeRolePreview(db, row.session_id);
     await db.query(
       `DELETE FROM public."user" u WHERE u.id IN (
          SELECT candidate.id FROM public."user" candidate
          WHERE candidate.id LIKE 'preview:%'
-           AND candidate.email LIKE '%@preview.forgia.invalid'
            AND NOT EXISTS (SELECT 1 FROM public.forgia_role_preview r WHERE r.synthetic_id=candidate.id)
-         LIMIT 20)`,
+         LIMIT 100)`,
     );
   }, getRootDatabase());
 }
@@ -204,7 +203,7 @@ export async function startPreview(input: {
     await db.query("SELECT pg_advisory_xact_lock(50481501)");
     const actor = (
       await db.query<{ isAdmin: boolean; isInstallationAdmin: boolean }>(
-        `SELECT "isAdmin","isInstallationAdmin" FROM "user" WHERE id=$1`,
+        `SELECT "isAdmin","isInstallationAdmin" FROM "user" WHERE id=$1 AND id NOT LIKE 'preview:%'`,
         [input.actorId],
       )
     ).rows[0];
@@ -219,7 +218,7 @@ export async function startPreview(input: {
         isInstallationAdmin: boolean;
         twoFactorEnabled: boolean;
       }>(
-        `SELECT id,"isInstallationAdmin","twoFactorEnabled" FROM "user" WHERE id=$1`,
+        `SELECT id,"isInstallationAdmin","twoFactorEnabled" FROM "user" WHERE id=$1 AND id NOT LIKE 'preview:%'`,
         [input.targetId],
       )
     ).rows[0];

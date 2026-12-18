@@ -31,6 +31,7 @@ export interface RolePeople {
     id: string;
     name: string;
     email: string;
+    isInstallationAdmin: boolean;
     clients?: { id: string; name: string }[];
     projects: {
       id: string;

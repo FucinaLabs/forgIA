@@ -20,7 +20,7 @@ export default defineEventHandler(async (event): Promise<Identity> => {
   if (!session)
     return {
       state: "anonymous",
-      instanceName: instance.name,
+      instanceName: "ForgIA",
       user: null,
       capabilities: [],
     };
@@ -45,6 +45,9 @@ export default defineEventHandler(async (event): Promise<Identity> => {
     const updated = await currentSession(event);
     if (updated) session.user = updated.user;
   }
+  const organizationId = companies.length
+    ? event.context.organization?.id
+    : undefined;
   const { mfaVerified: _, ...user } = session.user;
   return {
     state: session.ready
@@ -52,10 +55,10 @@ export default defineEventHandler(async (event): Promise<Identity> => {
       : user.twoFactorEnabled
         ? "reauthenticate"
         : "enroll",
-    instanceName: instance.name,
-    organizationId: event.context.organization?.id,
+    instanceName: companies.length ? instance.name : "ForgIA",
+    organizationId,
     organizations: companies,
-    companyId: event.context.organization?.id,
+    companyId: organizationId,
     companies,
     user,
     preview: session.preview

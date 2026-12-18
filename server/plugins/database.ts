@@ -6,6 +6,7 @@ import {
 import { migrate } from "../lib/migrations";
 import { cleanupExpiredInterviews } from "../domains/interviews/attachments";
 import { cleanupRepositoryCheckouts } from "../domains/repositories/cleanup";
+import { cleanupRolePreviews } from "../domains/access/impersonation";
 import {
   cleanupDiagnostics,
   encryptLegacyDiagnostics,
@@ -99,6 +100,13 @@ export default defineNitroPlugin(async (nitro) => {
           cleanupRunning = false;
         });
 
+      void runWithDiagnosticOperation(
+        { area: "database", name: "cleanup.rolePreviews" },
+        async () => {
+          await cleanupRolePreviews();
+        },
+        { missingContextReason: "Pulizia periodica schedulata in background." },
+      ).catch(() => undefined);
       void runWithDiagnosticOperation(
         { area: "database", name: "cleanup.diagnostics" },
         async () => {

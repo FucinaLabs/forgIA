@@ -27,9 +27,10 @@ export default defineEventHandler(async (event) => {
     )
       fail(404, "Organizzazione non disponibile.");
     const person = (
-      await client.query('SELECT id FROM public."user" WHERE email=$1', [
-        input.email,
-      ])
+      await client.query(
+        "SELECT id FROM public.\"user\" WHERE email=$1 AND id NOT LIKE 'preview:%'",
+        [input.email],
+      )
     ).rows[0];
     if (!person)
       fail(

@@ -26,7 +26,7 @@ export function capabilityPeople(actorId: string, capabilityId: string) {
       ? "EXISTS(SELECT 1 FROM forgia_project p WHERE forgia_project_has_capability(p.id,u.id,$1))"
       : "EXISTS(SELECT 1 FROM forgia_client c WHERE forgia_client_has_capability(c.id,u.id,$1))";
     const result = await db.query<{ id: string }>(
-      `SELECT u.id FROM "user" u WHERE ${predicate} ORDER BY u.id`,
+      `SELECT u.id FROM "user" u WHERE u.id NOT LIKE 'preview:%' AND (${predicate}) ORDER BY u.id`,
       [capabilityId],
     );
     return { capabilityId, personIds: result.rows.map((person) => person.id) };

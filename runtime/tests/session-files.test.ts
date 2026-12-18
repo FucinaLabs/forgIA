@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createServer } from "node:net";
 import { test } from "node:test";
 import {
   mkdtemp,
   mkdir,
+  readdir,
   writeFile,
   utimes,
   access,
@@ -77,5 +80,101 @@ test("Session files encrypt and decrypt with installation secret and sessionKey"
   assert.deepEqual(
     await readDecryptedSessionFile(legacyFile, secret, sessionKey),
     plaintext,
+  );
+});
+
+async function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const srv = createServer();
+    srv.listen(0, "127.0.0.1", () => {
+      const addr = srv.address();
+      if (!addr || typeof addr === "string") {
+        srv.close();
+        reject(new Error("no-port"));
+        return;
+      }
+      const port = addr.port;
+      srv.close(() => resolve(port));
+    });
+  });
+}
+
+test("worker-server cleans stale temp dirs on startup and after aborted turn", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "forgia-ws-test-"));
+  const tempRoot = join(root, "tmp");
+  const reposDir = join(root, "repos");
+  const sessionsDir = join(root, "sessions");
+  const tokenFile = join(root, "token");
+  const token = "t".repeat(40);
+  await mkdir(tempRoot, { recursive: true });
+  await mkdir(reposDir, { recursive: true });
+  await mkdir(sessionsDir, { recursive: true });
+  await writeFile(tokenFile, token);
+  await mkdir(join(tempRoot, "forgia-session-stale"));
+  await mkdir(join(tempRoot, "forgia-turn-stale"));
+
+  const port = await freePort();
+  const child = spawn(
+    process.execPath,
+    [join(import.meta.dirname, "..", "worker-server.ts")],
+    {
+      env: {
+        ...process.env,
+        TMPDIR: tempRoot,
+        FORGIA_WORKER_PORT: String(port),
+        FORGIA_PI_TOKEN_FILE: tokenFile,
+        FORGIA_REPOS_DIR: reposDir,
+        FORGIA_SESSIONS_DIR: sessionsDir,
+        FORGIA_PI_FIXTURE: "1",
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
+  t.after(async () => {
+    child.kill("SIGKILL");
+    await rm(root, { recursive: true, force: true });
+  });
+
+  const baseUrl = `http://127.0.0.1:${port}`;
+  for (let i = 0; i < 40; i++) {
+    try {
+      const res = await fetch(`${baseUrl}/health`, {
+        headers: { authorization: `Bearer ${token}` },
+      });
+      if (res.ok) break;
+    } catch {
+      /* waiting for startup */
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+
+  const afterStartup = await readdir(tempRoot);
+  assert.deepEqual(
+    afterStartup.filter(
+      (n) => n.startsWith("forgia-session-") || n.startsWith("forgia-turn-"),
+    ),
+    [],
+  );
+
+  const controller = new AbortController();
+  const req = fetch(`${baseUrl}/turn`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${token}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({}),
+    signal: controller.signal,
+  }).catch(() => undefined);
+  controller.abort();
+  await req;
+  await new Promise((r) => setTimeout(r, 150));
+
+  const afterAbort = await readdir(tempRoot);
+  assert.deepEqual(
+    afterAbort.filter(
+      (n) => n.startsWith("forgia-session-") || n.startsWith("forgia-turn-"),
+    ),
+    [],
   );
 });

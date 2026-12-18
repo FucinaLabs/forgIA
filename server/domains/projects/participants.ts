@@ -75,7 +75,7 @@ export function lookupProjectPerson(
           }>(
             `SELECT u.id, u.name, u.email,
       EXISTS(SELECT 1 FROM forgia_project_exclusion WHERE project_id = $1 AND person_id = u.id) AS excluded
-      FROM "user" u WHERE u.email = $2`,
+      FROM "user" u WHERE u.email = $2 AND u.id NOT LIKE 'preview:%'`,
             [id, email],
           )
         ).rows[0] ?? null,
@@ -94,7 +94,7 @@ export function changeProjectPerson(
     assertProjectRevision(project.revision, input.revision);
     const person = (
       await db.query<{ isAdmin: boolean }>(
-        'SELECT "isAdmin" FROM "user" WHERE id = $1',
+        'SELECT "isAdmin" FROM "user" WHERE id = $1 AND id NOT LIKE \'preview:%\'',
         [input.personId],
       )
     ).rows[0];

@@ -121,7 +121,7 @@ export function saveRoleAssignments(
         !input.installationAdmin &&
         !(
           await db.query(
-            'SELECT 1 FROM public."user" WHERE "isAdmin" AND id<>$1 LIMIT 1',
+            'SELECT 1 FROM public."user" WHERE "isAdmin" AND id<>$1 AND id NOT LIKE \'preview:%\' LIMIT 1',
             [personId],
           )
         ).rowCount

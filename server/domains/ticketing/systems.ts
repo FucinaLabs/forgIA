@@ -24,6 +24,7 @@ export async function systemContext(
   actor: string,
   id: string,
   credential = true,
+  refreshJira = true,
 ) {
   if (!(await db.query('SELECT 1 FROM "user" WHERE id=$1', [actor])).rowCount)
     fail(403, "Non hai accesso a questa organizzazione.");
@@ -48,7 +49,7 @@ export async function systemContext(
         : "Collega la tua chiave API personale.",
     );
   if (row.provider === "jira" && credential)
-    return { ...row, ...(await jiraCredential(db, actor, id)) };
+    return { ...row, ...(await jiraCredential(db, actor, id, refreshJira)) };
   return {
     ...row,
     apiUrl: undefined as string | undefined,
@@ -65,7 +66,7 @@ export async function assertSystemCurrent(
   current: Awaited<ReturnType<typeof systemContext>>,
   credential = true,
 ) {
-  const row = await systemContext(db, actor, current.id, credential);
+  const row = await systemContext(db, actor, current.id, credential, false);
   if (
     row.revision !== current.revision ||
     (credential &&

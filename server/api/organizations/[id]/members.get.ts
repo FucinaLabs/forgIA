@@ -19,7 +19,7 @@ export default defineEventHandler(async (event) => {
     await getRootDatabase().query(
       `SELECT u.id,u.name,u.email,m.is_admin AS "isAdmin",u."isAdmin" AS "isInstallationAdmin"
     FROM public.forgia_organization_member m JOIN public."user" u ON u.id=m.person_id
-    WHERE m.organization_id=$1 ORDER BY u.name,u.id`,
+    WHERE m.organization_id=$1 AND u.id NOT LIKE 'preview:%' ORDER BY u.name,u.id`,
       [id],
     )
   ).rows;

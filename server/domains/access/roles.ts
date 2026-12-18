@@ -61,7 +61,7 @@ export function listRolePeople(
           : 'u."isAdmin" AND NOT u."isInstallationAdmin"';
       const items = (
         await db.query<RolePeople["items"][number]>(
-          `SELECT u.id,u.name,u.email,'[]'::jsonb AS projects FROM "user" u WHERE u.id NOT LIKE 'preview:%' AND (${predicate}) ORDER BY lower(u.name),u.email,u.id`,
+          `SELECT u.id,u.name,u.email,u."isInstallationAdmin",'[]'::jsonb AS projects FROM "user" u WHERE u.id NOT LIKE 'preview:%' AND (${predicate}) ORDER BY lower(u.name),u.email,u.id`,
         )
       ).rows;
       return { role, items };
@@ -70,10 +70,10 @@ export function listRolePeople(
       const items = (
         await db.query<
           RolePeople["items"][number]
-        >(`SELECT u.id,u.name,u.email,'[]'::jsonb AS projects,
+        >(`SELECT u.id,u.name,u.email,u."isInstallationAdmin",'[]'::jsonb AS projects,
         jsonb_agg(jsonb_build_object('id',c.id::text,'name',c.name) ORDER BY lower(c.name),c.id) AS clients
         FROM forgia_client_manager m JOIN "user" u ON u.id=m.person_id JOIN forgia_client c ON c.id=m.client_id
-        WHERE u.id NOT LIKE 'preview:%' GROUP BY u.id,u.name,u.email ORDER BY lower(u.name),u.email,u.id`)
+        WHERE u.id NOT LIKE 'preview:%' GROUP BY u.id,u.name,u.email,u."isInstallationAdmin" ORDER BY lower(u.name),u.email,u.id`)
       ).rows;
       return { role, items };
     }
@@ -82,11 +82,13 @@ export function listRolePeople(
         ? "NOT a.is_project_admin"
         : "a.is_project_admin";
     const items = (
-      await db.query<RolePeople["items"][number]>(`SELECT u.id,u.name,u.email,
+      await db.query<
+        RolePeople["items"][number]
+      >(`SELECT u.id,u.name,u.email,u."isInstallationAdmin",
       jsonb_agg(jsonb_build_object('id',p.id::text,'name',p.name,'clientName',c.name,'participating',true) ORDER BY lower(c.name),lower(p.name),p.id) AS projects
       FROM forgia_project_person a JOIN forgia_project_participation part USING(project_id,person_id) JOIN "user" u ON u.id=a.person_id
       JOIN forgia_project p ON p.id=a.project_id JOIN forgia_client c ON c.id=p.client_id
-      WHERE u.id NOT LIKE 'preview:%' AND (${predicate}) GROUP BY u.id,u.name,u.email ORDER BY lower(u.name),u.email,u.id`)
+      WHERE u.id NOT LIKE 'preview:%' AND (${predicate}) GROUP BY u.id,u.name,u.email,u."isInstallationAdmin" ORDER BY lower(u.name),u.email,u.id`)
     ).rows;
     return { role, items };
   });

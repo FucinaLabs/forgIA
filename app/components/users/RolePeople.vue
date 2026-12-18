@@ -3,7 +3,15 @@ import type { RoleReference } from "#shared/types/users";
 import { formatActionError } from "~/utils/errors";
 const props = defineProps<{ role: RoleReference }>();
 const { tx } = useAppLocale();
+const { identity } = useIdentity();
 const impersonation = useImpersonation();
+function canImpersonate(person: { id: string; isInstallationAdmin: boolean }) {
+  return (
+    person.id !== identity.value?.user?.id &&
+    (!person.isInstallationAdmin ||
+      Boolean(identity.value?.user?.isInstallationAdmin))
+  );
+}
 const { data, error, isFetching, refetch } = useRolePeople(
   toRef(props, "role"),
 );
@@ -48,6 +56,7 @@ const columns = computed(() => [
     >
       <template #actions-cell="{ row }">
         <AppIconAction
+          v-if="canImpersonate(row.original)"
           icon="i-lucide-eye"
           :disabled="impersonation.busy.value"
           @click="impersonation.start(row.original.id)"

@@ -1,7 +1,7 @@
 import { setActiveDiagnosticOperation } from "../audit/diagnostics";
 import { randomUUID } from "node:crypto";
 import type pg from "pg";
-import { transaction } from "../../lib/database";
+import { getDatabase, transaction } from "../../lib/database";
 import {
   encryptValue,
   decryptValue,
@@ -150,6 +150,28 @@ async function release(id: string | undefined, lease: string | undefined) {
       ),
     );
 }
+async function withRepositoryLeaseHeartbeat<T>(
+  id: string | undefined,
+  lease: string | undefined,
+  fn: () => Promise<T>,
+): Promise<T> {
+  if (!id || !lease) return fn();
+  const database = getDatabase();
+  const timer = setInterval(() => {
+    void database
+      .query(
+        "UPDATE forgia_repository_activity SET expires_at=now()+interval '90 seconds' WHERE repository_id=$1 AND lease_id=$2",
+        [id, lease],
+      )
+      .catch(() => undefined);
+  }, 30_000);
+  timer.unref();
+  try {
+    return await fn();
+  } finally {
+    clearInterval(timer);
+  }
+}
 function credentials(
   input: RepositoryInput,
   company: string,
@@ -237,16 +259,18 @@ export async function saveRepository(
           aad(lock.company, repositoryId),
         )
       : undefined;
-    const result = await remoteGit(
-      connection.url,
-      connection.username,
-      connection.token,
-      undefined,
-      {
-        operation: id ? "update" : "create",
-        projectId,
-        repositoryId,
-      },
+    const result = await withRepositoryLeaseHeartbeat(id, lock.lease, () =>
+      remoteGit(
+        connection.url,
+        connection.username,
+        connection.token,
+        undefined,
+        {
+          operation: id ? "update" : "create",
+          projectId,
+          repositoryId,
+        },
+      ),
     );
     const branch =
       input.referenceBranch ||
@@ -265,113 +289,122 @@ export async function saveRepository(
         "Il collegamento richiede un branch con codice da acquisire. Controlla il repository e il branch di riferimento.",
       );
     const copy = needsCopy
-      ? await remoteGit(
-          connection.url,
-          connection.username,
-          connection.token,
-          {
-            branch: branch!,
-            previousOid: null,
-            checkoutDir: repositoryCheckoutPath(
-              lock.company,
+      ? await withRepositoryLeaseHeartbeat(id, lock.lease, () =>
+          remoteGit(
+            connection.url,
+            connection.username,
+            connection.token,
+            {
+              branch: branch!,
+              previousOid: null,
+              checkoutDir: repositoryCheckoutPath(
+                lock.company,
+                projectId,
+                repositoryId,
+              ),
+            },
+            {
+              operation: id ? "update" : "create",
               projectId,
               repositoryId,
-            ),
-          },
-          {
-            operation: id ? "update" : "create",
-            projectId,
-            repositoryId,
-          },
+            },
+          ),
         )
       : undefined;
     if (needsCopy && (!copy?.checkoutUpdated || !copy.headOid))
       fail(422, "Impossibile acquisire la copia del repository. Riprova.");
-    return await transaction(async (db) => {
-      await lockProjects(db);
-      const project = await manager(db, actor, projectId);
-      assertProjectRevision(project.revision, lock.projectRevision);
-      if (id) {
-        if (needsCopy) await assertNoRunningInterview(db, projectId);
-        const current = await stored(db, projectId, id);
-        assertProjectRevision(current.revision, input.revision ?? -1);
-        if (
-          !(
-            await db.query(
-              "SELECT 1 FROM forgia_repository_activity WHERE repository_id=$1 AND lease_id=$2 AND expires_at>now()",
-              [id, lock.lease],
-            )
-          ).rowCount
-        )
-          fail(409, "La verifica è scaduta. Riprova.");
-      }
-      const identity = repositoryIdentity(connection.identity);
-      if (id)
-        await db.query(
-          "UPDATE public.forgia_repository_key SET identity_hash=$1 WHERE id=$2 AND organization_id=$3",
-          [identity, id, lock.company],
+    try {
+      const saved = await transaction(async (db) => {
+        await lockProjects(db);
+        const project = await manager(db, actor, projectId);
+        assertProjectRevision(project.revision, lock.projectRevision);
+        if (id) {
+          if (needsCopy) await assertNoRunningInterview(db, projectId);
+          const current = await stored(db, projectId, id);
+          assertProjectRevision(current.revision, input.revision ?? -1);
+          if (
+            !(
+              await db.query(
+                "SELECT 1 FROM forgia_repository_activity WHERE repository_id=$1 AND lease_id=$2 AND expires_at>now()",
+                [id, lock.lease],
+              )
+            ).rowCount
+          )
+            fail(409, "La verifica è scaduta. Riprova.");
+        }
+        const identity = repositoryIdentity(connection.identity);
+        if (id)
+          await db.query(
+            "UPDATE public.forgia_repository_key SET identity_hash=$1 WHERE id=$2 AND organization_id=$3",
+            [identity, id, lock.company],
+          );
+        else
+          await db.query(
+            "INSERT INTO public.forgia_repository_key(id,organization_id,identity_hash) VALUES($1,$2,$3)",
+            [repositoryId, lock.company, identity],
+          );
+        const encryptedToken =
+          input.visibility === "private" && input.credentialMode === "saved"
+            ? encryptValue(
+                connection.token,
+                "git-token",
+                aad(lock.company, repositoryId),
+              )
+            : null;
+        const encryptedUrl = encryptValue(
+          connection.url,
+          "git-url",
+          aad(lock.company, repositoryId),
         );
-      else
-        await db.query(
-          "INSERT INTO public.forgia_repository_key(id,organization_id,identity_hash) VALUES($1,$2,$3)",
-          [repositoryId, lock.company, identity],
+        if (id)
+          await db.query(
+            "UPDATE forgia_repository SET name=$1,url_encrypted=$2,visibility=$3,username=$4,token_encrypted=$5,reference_branch=$6,checked_at=now(),revision=revision+1 WHERE id=$7",
+            [
+              input.name,
+              encryptedUrl,
+              input.visibility,
+              connection.username,
+              encryptedToken,
+              branch,
+              id,
+            ],
+          );
+        else
+          await db.query(
+            "INSERT INTO forgia_repository(id,project_id,name,url_encrypted,visibility,username,token_encrypted,reference_branch) VALUES($1,$2,$3,$4,$5,$6,$7,$8)",
+            [
+              repositoryId,
+              projectId,
+              input.name,
+              encryptedUrl,
+              input.visibility,
+              connection.username,
+              encryptedToken,
+              branch,
+            ],
+          );
+        if (copy?.checkoutUpdated) {
+          await db.query(
+            "UPDATE forgia_repository SET synced_at=now(),head_oid=$1 WHERE id=$2",
+            [copy.headOid, repositoryId],
+          );
+        }
+        await bumpProject(db, projectId);
+        await projectAudit(
+          db,
+          actor,
+          id ? "project.repository.updated" : "project.repository.connected",
+          projectId,
+          { repositoryId },
         );
-      const encryptedToken =
-        input.visibility === "private" && input.credentialMode === "saved"
-          ? encryptValue(
-              connection.token,
-              "git-token",
-              aad(lock.company, repositoryId),
-            )
-          : null;
-      const encryptedUrl = encryptValue(
-        connection.url,
-        "git-url",
-        aad(lock.company, repositoryId),
-      );
-      if (id)
-        await db.query(
-          "UPDATE forgia_repository SET name=$1,url_encrypted=$2,visibility=$3,username=$4,token_encrypted=$5,reference_branch=$6,checked_at=now(),revision=revision+1 WHERE id=$7",
-          [
-            input.name,
-            encryptedUrl,
-            input.visibility,
-            connection.username,
-            encryptedToken,
-            branch,
-            id,
-          ],
-        );
-      else
-        await db.query(
-          "INSERT INTO forgia_repository(id,project_id,name,url_encrypted,visibility,username,token_encrypted,reference_branch) VALUES($1,$2,$3,$4,$5,$6,$7,$8)",
-          [
-            repositoryId,
-            projectId,
-            input.name,
-            encryptedUrl,
-            input.visibility,
-            connection.username,
-            encryptedToken,
-            branch,
-          ],
-        );
-      if (copy?.checkoutUpdated) {
-        await db.query(
-          "UPDATE forgia_repository SET synced_at=now(),head_oid=$1 WHERE id=$2",
-          [copy.headOid, repositoryId],
-        );
-      }
-      await bumpProject(db, projectId);
-      await projectAudit(
-        db,
-        actor,
-        id ? "project.repository.updated" : "project.repository.connected",
-        projectId,
-        { repositoryId },
-      );
-      return { id: repositoryId };
-    });
+        return { id: repositoryId };
+      });
+      await copy?.commitCheckout?.();
+      return saved;
+    } catch (error) {
+      await copy?.rollbackCheckout?.();
+      throw error;
+    }
   } catch (cause) {
     if ((cause as { code?: string }).code === "23505")
       fail(409, "Questo repository è già collegato a un progetto.");
@@ -487,47 +520,56 @@ export async function synchronizeRepository(
       projectId,
       id,
     );
-    const result = await remoteGit(
-      connection.url,
-      connection.username,
-      connection.token,
-      {
-        branch: row.reference_branch,
-        previousOid: row.synced_at && hasCheckout ? row.head_oid : null,
-        checkoutDir: repositoryCheckoutPath(lock.company, projectId, id),
-      },
-      { operation: "synchronize", projectId, repositoryId: id },
+    const result = await withRepositoryLeaseHeartbeat(id, lock.lease, () =>
+      remoteGit(
+        connection.url,
+        connection.username,
+        connection.token,
+        {
+          branch: row.reference_branch!,
+          previousOid: row.synced_at && hasCheckout ? row.head_oid : null,
+          checkoutDir: repositoryCheckoutPath(lock.company, projectId, id),
+        },
+        { operation: "synchronize", projectId, repositoryId: id },
+      ),
     );
-    return await transaction(async (db) => {
-      await lockProjects(db);
-      const project = await manager(db, actor, projectId);
-      assertProjectRevision(project.revision, lock.projectRevision);
-      await assertNoRunningInterview(db, projectId);
-      const current = await stored(db, projectId, id);
-      assertProjectRevision(current.revision, input.revision);
-      if (
-        !(
-          await db.query(
-            "SELECT 1 FROM forgia_repository_activity WHERE repository_id=$1 AND lease_id=$2 AND expires_at>now()",
-            [id, lock.lease],
-          )
-        ).rowCount
-      )
-        fail(409, "La verifica è scaduta. Riprova.");
-      await db.query(
-        "UPDATE forgia_repository SET synced_at=now(),checked_at=now(),head_oid=$1,revision=revision+1 WHERE id=$2",
-        [result.headOid, id],
-      );
-      await bumpProject(db, projectId);
-      await projectAudit(
-        db,
-        actor,
-        "project.repository.synchronized",
-        projectId,
-        { repositoryId: id },
-      );
-      return { updated: !!result.checkoutUpdated, headOid: result.headOid };
-    });
+    try {
+      const synchronized = await transaction(async (db) => {
+        await lockProjects(db);
+        const project = await manager(db, actor, projectId);
+        assertProjectRevision(project.revision, lock.projectRevision);
+        await assertNoRunningInterview(db, projectId);
+        const current = await stored(db, projectId, id);
+        assertProjectRevision(current.revision, input.revision);
+        if (
+          !(
+            await db.query(
+              "SELECT 1 FROM forgia_repository_activity WHERE repository_id=$1 AND lease_id=$2 AND expires_at>now()",
+              [id, lock.lease],
+            )
+          ).rowCount
+        )
+          fail(409, "La verifica è scaduta. Riprova.");
+        await db.query(
+          "UPDATE forgia_repository SET synced_at=now(),checked_at=now(),head_oid=$1,revision=revision+1 WHERE id=$2",
+          [result.headOid, id],
+        );
+        await bumpProject(db, projectId);
+        await projectAudit(
+          db,
+          actor,
+          "project.repository.synchronized",
+          projectId,
+          { repositoryId: id },
+        );
+        return { updated: !!result.checkoutUpdated, headOid: result.headOid };
+      });
+      await result.commitCheckout?.();
+      return synchronized;
+    } catch (error) {
+      await result.rollbackCheckout?.();
+      throw error;
+    }
   } finally {
     await release(id, lock.lease);
   }

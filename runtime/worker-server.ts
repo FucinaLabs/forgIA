@@ -1,6 +1,8 @@
 import http from "node:http";
 import { spawn, type ChildProcess } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { interviewInput, interviewOutput, readJson } from "./contract.ts";
 import { runtimeFailureSchema } from "../shared/schemas/ai-errors.ts";
@@ -26,6 +28,26 @@ if (
   maxToolCalls > 500
 )
   throw new Error("runtime-config-invalid");
+async function cleanupTempPrefixes() {
+  const root = tmpdir();
+  const entries = await readdir(root, { withFileTypes: true }).catch(() => []);
+  await Promise.all(
+    entries
+      .filter(
+        (entry) =>
+          entry.isDirectory() &&
+          (entry.name.startsWith("forgia-turn-") ||
+            entry.name.startsWith("forgia-session-")),
+      )
+      .map((entry) =>
+        rm(join(root, entry.name), { recursive: true, force: true }).catch(
+          () => undefined,
+        ),
+      ),
+  );
+}
+await cleanupTempPrefixes();
+
 function parseJsonLine(rawLine: string): Record<string, unknown> | null {
   if (!rawLine.trim()) return null;
   try {
@@ -89,6 +111,7 @@ async function handleRequest(
   turnStartedAt = Date.now();
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let turnTmpDir: string | undefined;
   const cancel = () => {
     stopped = true;
     child?.kill("SIGKILL");
@@ -107,6 +130,7 @@ async function handleRequest(
     )
       return send(400, { error: "input-invalid" });
     if (stopped) throw new Error("aborted");
+    turnTmpDir = await mkdtemp(join(tmpdir(), "forgia-turn-"));
     // Fresh process for every turn; never inherit server authentication secrets.
     const processChild = spawn(
       process.execPath,
@@ -117,6 +141,7 @@ async function handleRequest(
           PATH: process.env.PATH,
           NODE_ENV: "production",
           HOME: "/tmp",
+          TMPDIR: turnTmpDir,
           PI_CODING_AGENT_DIR: "/tmp/pi",
           PI_OFFLINE: process.env.PI_OFFLINE || "1",
           FORGIA_PI_TIMEOUT_MS: String(timeout),
@@ -285,6 +310,11 @@ async function handleRequest(
     }
   } finally {
     if (timer) clearTimeout(timer);
+    if (turnTmpDir)
+      await rm(turnTmpDir, { recursive: true, force: true }).catch(
+        () => undefined,
+      );
+    await cleanupTempPrefixes();
     child = undefined;
     stage = "starting";
     turnStartedAt = null;

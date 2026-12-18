@@ -71,14 +71,17 @@ export async function aiCommand(
       await authorizeAi(db, actor);
     }, database);
     const login = aiLoginStateSchema.parse(await aiRuntime(input));
+    let replacedIds: string[] = [];
     try {
       await transaction(async (db) => {
         await lockProjects(db);
         await authorizeAi(db, actor);
-        await db.query(
-          "DELETE FROM forgia_ai_login WHERE owner_id=$1 AND provider=$2",
-          [actor, input.provider],
-        );
+        replacedIds = (
+          await db.query<{ id: string }>(
+            "DELETE FROM forgia_ai_login WHERE owner_id=$1 AND provider=$2 RETURNING id",
+            [actor, input.provider],
+          )
+        ).rows.map((r) => r.id);
         await db.query(
           "INSERT INTO forgia_ai_login(id,owner_id,provider) VALUES($1,$2,$3)",
           [login.id, actor, input.provider],
@@ -88,6 +91,11 @@ export async function aiCommand(
       await aiRuntime({ action: "cancel", id: login.id }, true).catch(() => {});
       throw error;
     }
+    await Promise.all(
+      replacedIds.map((id) =>
+        aiRuntime({ action: "cancel", id }, true).catch(() => {}),
+      ),
+    );
     return login;
   }
   if (input.action === "connectKey") {
@@ -141,8 +149,9 @@ export async function aiCommand(
       return { ok: true };
     }, database);
   }
-  if (input.action === "configure" || input.action === "disconnect")
-    return transaction(async (db) => {
+  if (input.action === "configure" || input.action === "disconnect") {
+    let cancelledIds: string[] = [];
+    const result = await transaction(async (db) => {
       await lockProjects(db);
       await authorizeAi(db, actor);
       const row = (
@@ -159,10 +168,12 @@ export async function aiCommand(
           "DELETE FROM forgia_ai_connection WHERE owner_id=$1 AND provider=$2",
           [actor, input.provider],
         );
-        await db.query(
-          "DELETE FROM forgia_ai_login WHERE owner_id=$1 AND provider=$2",
-          [actor, input.provider],
-        );
+        cancelledIds = (
+          await db.query<{ id: string }>(
+            "DELETE FROM forgia_ai_login WHERE owner_id=$1 AND provider=$2 RETURNING id",
+            [actor, input.provider],
+          )
+        ).rows.map((r) => r.id);
       } else {
         if (
           !(
@@ -193,6 +204,13 @@ export async function aiCommand(
       );
       return { ok: true };
     }, database);
+    await Promise.all(
+      cancelledIds.map((id) =>
+        aiRuntime({ action: "cancel", id }, true).catch(() => {}),
+      ),
+    );
+    return result;
+  }
   const pending = await transaction(async (db) => {
     await authorizeAi(db, actor);
     const row = (
@@ -255,7 +273,7 @@ export async function aiCommand(
           ? existing.model
           : "";
       await db.query(
-        `INSERT INTO forgia_ai_connection(owner_id,provider,credential_encrypted,models,model) VALUES($1,$2,$3,$4,$5) ON CONFLICT(owner_id,provider) DO UPDATE SET credential_encrypted=EXCLUDED.credential_encrypted,models=EXCLUDED.models,model=EXCLUDED.model,revision=forgia_ai_connection.revision+1`,
+        `INSERT INTO forgia_ai_connection(owner_id,provider,credential_encrypted,models,model) VALUES($1,$2,$3,$4,$5) ON CONFLICT(owner_id,provider) DO UPDATE SET credential_encrypted=EXCLUDED.credential_encrypted,models=EXCLUDED.models,model=EXCLUDED.model,is_default=CASE WHEN EXCLUDED.model='' THEN false ELSE forgia_ai_connection.is_default END,revision=forgia_ai_connection.revision+1`,
         [
           actor,
           pending.provider,
@@ -369,7 +387,7 @@ export async function acquireAi(actor: string, provider: string) {
     revision: number;
   } | null = null;
   // Lock only around OAuth token check/refresh so the same user can run parallel turns on distinct tickets.
-  for (let attempt = 0; attempt < 25; attempt++) {
+  for (let attempt = 0; attempt < 130; attempt++) {
     locked = await transaction(async (db) => {
       await lockProjects(db);
       await authorizeAi(db, actor);

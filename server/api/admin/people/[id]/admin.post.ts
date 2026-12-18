@@ -21,8 +21,18 @@ export default defineEventHandler(async (event) => {
       ).rows[0]?.isAdmin
     )
       fail(403, "Permesso amministrativo revocato.");
+    if (
+      !input.isAdmin &&
+      !(
+        await client.query(
+          'SELECT 1 FROM public."user" WHERE "isAdmin" AND id <> $1 AND id NOT LIKE \'preview:%\' LIMIT 1',
+          [id],
+        )
+      ).rowCount
+    )
+      fail(409, "Deve rimanere almeno un amministratore di ForgIA.");
     const changed = await client.query(
-      'UPDATE public."user" SET "isAdmin" = $1, "updatedAt" = now() WHERE id = $2 AND "isAdmin" IS DISTINCT FROM $1 RETURNING id',
+      'UPDATE public."user" SET "isAdmin" = $1, "updatedAt" = now() WHERE id = $2 AND id NOT LIKE \'preview:%\' AND "isAdmin" IS DISTINCT FROM $1 RETURNING id',
       [input.isAdmin, id],
     );
     if (!changed.rowCount)

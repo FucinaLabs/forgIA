@@ -96,7 +96,15 @@ async function sanitizeCheckoutTree(dir: string): Promise<void> {
   }
 }
 
-async function swapDirectory(staging: string, target: string): Promise<void> {
+interface SwappedCheckout {
+  commit: () => Promise<void>;
+  rollback: () => Promise<void>;
+}
+
+async function swapDirectory(
+  staging: string,
+  target: string,
+): Promise<SwappedCheckout> {
   const backup = join(dirname(target), `.backup-${randomUUID()}`);
   let hadPrevious = false;
   try {
@@ -112,8 +120,18 @@ async function swapDirectory(staging: string, target: string): Promise<void> {
     if (hadPrevious) await rename(backup, target).catch(() => undefined);
     throw error;
   }
-  if (hadPrevious)
-    await rm(backup, { recursive: true, force: true }).catch(() => undefined);
+  return {
+    commit: async () => {
+      if (hadPrevious)
+        await rm(backup, { recursive: true, force: true }).catch(
+          () => undefined,
+        );
+    },
+    rollback: async () => {
+      await rm(target, { recursive: true, force: true }).catch(() => undefined);
+      if (hadPrevious) await rename(backup, target).catch(() => undefined);
+    },
+  };
 }
 
 export async function remoteGit(
@@ -127,7 +145,14 @@ export async function remoteGit(
     checkoutDir?: string;
   },
   gitContext?: GitDiagnosticContext,
-): Promise<RepositoryProbe & { headOid?: string; checkoutUpdated?: boolean }> {
+): Promise<
+  RepositoryProbe & {
+    headOid?: string;
+    checkoutUpdated?: boolean;
+    commitCheckout?: () => Promise<void>;
+    rollbackCheckout?: () => Promise<void>;
+  }
+> {
   const started = Date.now();
   const directory = await mkdtemp(join(tmpdir(), "forgia-git-"));
   let currentStep: "ls-remote" | "clone" | "rev-parse" = "ls-remote";
@@ -254,6 +279,7 @@ export async function remoteGit(
     }
     let headOid: string | undefined;
     let checkoutUpdated = false;
+    let swapped: SwappedCheckout | undefined;
     if (sync) {
       if (!branches.includes(sync.branch)) throw new GitFailure("branch");
       headOid = oids.get(sync.branch)!;
@@ -289,7 +315,7 @@ export async function remoteGit(
             .trim();
           await rm(join(staging, ".git"), { recursive: true, force: true });
           await sanitizeCheckoutTree(staging);
-          await swapDirectory(staging, sync.checkoutDir);
+          swapped = await swapDirectory(staging, sync.checkoutDir);
           checkoutUpdated = true;
         } catch (error) {
           await rm(staging, { recursive: true, force: true }).catch(
@@ -302,6 +328,8 @@ export async function remoteGit(
     return {
       headOid,
       checkoutUpdated,
+      commitCheckout: swapped?.commit,
+      rollbackCheckout: swapped?.rollback,
       branches: branches.sort(),
       defaultBranch,
       empty: branches.length === 0,

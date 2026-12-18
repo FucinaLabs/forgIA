@@ -264,7 +264,7 @@ export function lookupClientPerson(actorId: string, id: string, email: string) {
       person:
         (
           await db.query<ClientPerson>(
-            'SELECT id, name, email, "isAdmin" FROM "user" WHERE email = $1',
+            'SELECT id, name, email, "isAdmin" FROM "user" WHERE email = $1 AND id NOT LIKE \'preview:%\'',
             [email],
           )
         ).rows[0] ?? null,
@@ -277,7 +277,7 @@ export function searchClientPeople(actorId: string, id: string, q: string) {
     return {
       items: (
         await db.query<ClientPerson>(
-          'SELECT id, name, email, "isAdmin" FROM "user" WHERE position($1 in lower(email)) > 0 ORDER BY email LIMIT 20',
+          'SELECT id, name, email, "isAdmin" FROM "user" WHERE id NOT LIKE \'preview:%\' AND position($1 in lower(email)) > 0 ORDER BY email LIMIT 20',
           [q],
         )
       ).rows,
@@ -306,7 +306,7 @@ export function updateClientAccess(
       );
     const target = (
       await db.query<ClientPerson>(
-        'SELECT id, "isAdmin" FROM "user" WHERE id = $1',
+        'SELECT id, "isAdmin" FROM "user" WHERE id = $1 AND id NOT LIKE \'preview:%\'',
         [personId],
       )
     ).rows[0];
@@ -360,7 +360,7 @@ export function removeClientAccess(
       );
     const target = (
       await db.query<{ isAdmin: boolean }>(
-        'SELECT "isAdmin" FROM "user" WHERE id=$1',
+        'SELECT "isAdmin" FROM "user" WHERE id=$1 AND id NOT LIKE \'preview:%\'',
         [personId],
       )
     ).rows[0];

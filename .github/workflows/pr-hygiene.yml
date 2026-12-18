@@ -35,17 +35,64 @@ jobs:
                 "PR description is too short. Summarize what changed and how it was verified."
               );
             }
+            if (/generated with claude code/i.test(body)) {
+              core.setFailed(
+                "Remove generic AI attribution boilerplate and summarize the verified change instead."
+              );
+            }
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: pr.number,
+            });
+            // Never allow modifying or deleting historical SQL migrations (append-only invariant).
+            const alteredMigrations = files
+              .filter(
+                (f) =>
+                  /^server\/database\/migrations\/.+\.sql$/.test(f.filename) &&
+                  f.status !== "added",
+              )
+              .map((f) => `${f.filename} (${f.status})`);
+            if (alteredMigrations.length) {
+              core.setFailed(
+                `Existing SQL migrations are append-only and cannot be modified or deleted: ${alteredMigrations.join(", ")}`
+              );
+            }
+            const criticalPrefixes = [
+              "server/middleware/",
+              "server/lib/security.ts",
+              "server/lib/identity.ts",
+              "compose.yaml",
+              "Dockerfile",
+              "runtime/Dockerfile",
+              ".github/workflows/",
+              "app/components/",
+              "app/design-system/",
+            ];
+            const criticalTouched = files
+              .map((f) => f.filename)
+              .filter((name) =>
+                criticalPrefixes.some((prefix) => name.startsWith(prefix)),
+              );
+            if (criticalTouched.length) {
+              core.notice(
+                `Critical areas modified (ensure release:preflight and surgical diff review): ${criticalTouched.join(", ")}`
+              );
+            }
             const maintainers = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
             if (!maintainers.has(pr.author_association)) {
-              const files = await github.paginate(github.rest.pulls.listFiles, {
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                pull_number: pr.number,
-              });
-              const protectedFiles = new Set(["LICENSE", "SECURITY.md"]);
+              const protectedFiles = new Set([
+                "LICENSE",
+                "SECURITY.md",
+                ".github/CODEOWNERS",
+              ]);
               const touched = files
                 .map((f) => f.filename)
-                .filter((name) => protectedFiles.has(name));
+                .filter(
+                  (name) =>
+                    protectedFiles.has(name) ||
+                    name.startsWith(".github/workflows/"),
+                );
               if (touched.length) {
                 core.setFailed(
                   `External PRs cannot modify protected governance files (${touched.join(", ")}) without maintainer approval.`

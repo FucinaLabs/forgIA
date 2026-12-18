@@ -4,18 +4,20 @@ Thank you for your interest in contributing to ForgIA! Alignment, clarity, and m
 
 ## Expectations
 
+- **Global production discipline (zero-regression standard):** ForgIA is built as a mission-critical enterprise product used by thousands of organizations. Every change must be **surgical**: modify only the files strictly required for the task, avoid unrelated edits, and inspect `git diff --stat` and `git diff` before opening a PR or releasing.
 - **One pull request = one logical change.** Do not combine unrelated refactors, formatting passes, or drive-by cleanup with a bug fix or feature.
 - **Discuss larger changes first.** Open an issue or discussion before submitting new features, UI/UX changes, architectural refactors, database migrations, or changes to default behavior.
-- **AI-assisted contributions:** AI tools are welcome, provided you understand every line of your diff and verify it with the local checks below. Low-effort or unverified pull requests will be closed.
+- **AI-assisted contributions:** AI tools are welcome only when you verify every changed line, keep edits strictly within scope, include regression tests for bug fixes, and pass every local gate below. Unscoped, noisy, or unverified pull requests will be closed.
 - **Keep external resources safe:** ForgIA never deletes resources on external Git or ticketing providers. Preserve this invariant across all integrations.
 
 ## Local Setup
 
 1. Install the exact Node.js version specified in [.nvmrc](.nvmrc), plus Docker and Docker Compose.
-2. Install dependencies:
+2. Install dependencies and local Git safety hooks:
    ```sh
    npm ci
    npm --prefix runtime ci --ignore-scripts
+   npm run hooks:install
    ```
 3. For running the full stack locally, copy [.env.example](.env.example) to `.env` (or generate local development secrets with `npm run configure`) and follow [CONFIGURATION.md](CONFIGURATION.md).
 
@@ -29,15 +31,13 @@ npm run check
 
 This runs formatting checks, `nuxt typecheck`, unused code and cycle analysis (`knip`), AST architecture and Design System guards, guard tests, unit tests, and runtime unit/type checks.
 
-For full-stack or container changes, also run:
+For full-stack, container, or pre-release certification, run the complete release preflight:
 
 ```sh
-npm run build
-npm run test:integration
-npm run test:pool
+npm run release:preflight
 ```
 
-`test:integration` and `test:pool` use isolated Docker Compose projects and synthetic fixtures only. Never test against live production data or real external accounts.
+(`check`, `build`, `test:integration`, and `test:pool`). `test:integration` and `test:pool` use isolated Docker Compose projects and synthetic fixtures only. Never test against live production data or real external accounts.
 
 ## Testing & Guard Rules
 

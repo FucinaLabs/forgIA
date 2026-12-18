@@ -12,12 +12,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
-    name: Verify and create GitHub release
+  check:
+    name: Static checks and build
     runs-on: ubuntu-latest
     permissions:
-      contents: write
-    timeout-minutes: 20
+      contents: read
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -30,8 +30,61 @@ jobs:
       - run: npm --prefix runtime ci --ignore-scripts --no-audit --no-fund
       - run: npm run check
       - run: npm run build
+
+  integration:
+    name: Integration & browser suite
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:integration
+        env:
+          COMPOSE_PROGRESS: plain
+
+  worker-pool:
+    name: AI worker pool suite
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run test:pool
+        env:
+          COMPOSE_PROGRESS: plain
+
+  release:
+    name: Create GitHub release
+    needs: [check, integration, worker-pool]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" --generate-notes
+        run: gh release create "$TAG" --generate-notes --verify-tag

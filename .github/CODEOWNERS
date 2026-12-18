@@ -1,0 +1,30 @@
+# Protected areas requiring maintainer review before merge.
+# Ensure @FucinaLabs/maintainers exists in the GitHub organization settings.
+
+* @FucinaLabs/maintainers
+
+# Database migrations (append-only) and multi-organization schema
+/server/database/migrations/ @FucinaLabs/maintainers
+/server/domains/organizations/schema.ts @FucinaLabs/maintainers
+
+# Security, authentication, middleware, and runtime isolation
+/server/middleware/ @FucinaLabs/maintainers
+/server/lib/security.ts @FucinaLabs/maintainers
+/server/lib/identity.ts @FucinaLabs/maintainers
+/server/lib/encryption.ts @FucinaLabs/maintainers
+/runtime/ @FucinaLabs/maintainers
+
+# Container topology, build, environment, and release gates
+/compose.yaml @FucinaLabs/maintainers
+/Dockerfile @FucinaLabs/maintainers
+/runtime/Dockerfile @FucinaLabs/maintainers
+/.github/ @FucinaLabs/maintainers
+/package.json @FucinaLabs/maintainers
+/package-lock.json @FucinaLabs/maintainers
+
+# Shared Design System and UI primitives
+/app/components/ @FucinaLabs/maintainers
+/app/design-system/ @FucinaLabs/maintainers
+/shared/appearance/ @FucinaLabs/maintainers
+/tests/fixtures/authz-matrix.json @FucinaLabs/maintainers
+/tests/fixtures/authz-runtime-matrix.json @FucinaLabs/maintainers

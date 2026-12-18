@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+
+if git rev-parse --verify origin/main >/dev/null 2>&1; then
+  altered=$(git diff --name-status --diff-filter=MD origin/main..HEAD -- server/database/migrations/)
+  if [ -n "$altered" ]; then
+    echo "ERROR: Existing SQL migrations are append-only and cannot be modified or deleted:"
+    echo "$altered"
+    exit 1
+  fi
+fi
+
+npm run check

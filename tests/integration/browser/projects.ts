@@ -199,7 +199,7 @@ export async function verifyProjectsBrowser(
   );
   await admin.goto(base + `/projects/${project.id}`);
   await verifyRepositoriesBrowser(admin, base, project.id);
-  await admin.goto(base + `/projects/${project.id}#knowledge`);
+  await admin.getByRole("link", { name: "Knowledge", exact: true }).click();
   await expect(
     admin.getByRole("heading", { name: "Knowledge", exact: true, level: 1 }),
   ).toBeVisible();

@@ -37,6 +37,7 @@ import { verifyProjectsBrowser } from "./browser/projects";
 import { verifyPreferencesBrowser } from "./browser/preferences";
 import { verifyTranslations } from "../support/localization";
 import { verifyCompaniesBrowser } from "./browser/companies";
+import { verifyMonitorMetricsBrowser } from "./browser/monitor";
 import { verifyCompanies } from "./api/companies";
 import { verifyResourceLogos } from "../support/resource-logos";
 import { verifyRecoveryApi, verifyRecoveryBrowser } from "./api/recovery";
@@ -1920,6 +1921,8 @@ test(
             await verifyProjectsBrowser(page, invited, base, diagnostics);
             await verifyPreferencesBrowser(page, invited, base, diagnostics);
             await verifyCompaniesBrowser(page, invited, base);
+            await verifyMonitorMetricsBrowser(page, base);
+            await page.goto(base + "/users");
             const readsBeforeReload = overviewReads;
             await page.reload();
             const memberRow = page

@@ -1,15 +1,21 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import type pg from "pg";
 import { transaction } from "../../server/lib/database";
 import { resolveTurnAttachments } from "../../server/domains/interviews/attachments";
 import { aiRuntime } from "../../server/domains/ai/transport";
 import { decryptValue, encryptValue } from "../../server/lib/encryption";
 import { jiraCredential } from "../../server/domains/ticketing/jira-credentials";
+import {
+  attachmentFilePath,
+  deleteEncryptedAttachmentFile,
+  readEncryptedAttachmentFile,
+  writeEncryptedAttachmentFile,
+} from "../../server/domains/interviews/attachment-storage";
 
 test("transaction preserves the original work error and destroys broken connections on rollback failure", async () => {
   const releasedWith: unknown[] = [];
@@ -52,27 +58,35 @@ test("resolveTurnAttachments returns text documents without fetching", async () 
   assert.equal(result?.documents[0]?.content, "Specifica di test");
 });
 
+function withEnv(t: TestContext, overrides: Record<string, string>) {
+  const previous = Object.fromEntries(
+    Object.keys(overrides).map((k) => [k, process.env[k]]),
+  );
+  Object.assign(process.env, overrides);
+  t.after(() => {
+    for (const [k, v] of Object.entries(previous)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  });
+}
+
 test("aiRuntime redacts nested OAuth access and refresh credentials in diagnostic logs", async (t) => {
   const require = createRequire(resolve(process.cwd(), "package.json"));
   const pgMod = require("pg") as { Pool: { prototype: { query: unknown } } };
   const originalQuery = pgMod.Pool.prototype.query;
   const originalFetch = globalThis.fetch;
-  const previousEnv = {
-    DATABASE_URL: process.env.DATABASE_URL,
-    BETTER_AUTH_SECRET: process.env.BETTER_AUTH_SECRET,
-    FORGIA_BOOTSTRAP_TOKEN: process.env.FORGIA_BOOTSTRAP_TOKEN,
-    FORGIA_PI_COORDINATOR_URL: process.env.FORGIA_PI_COORDINATOR_URL,
-    FORGIA_PI_TOKEN_FILE: process.env.FORGIA_PI_TOKEN_FILE,
-  };
   const dir = await mkdtemp(join(tmpdir(), "forgia-ai-diag-"));
   const tokenFile = join(dir, "token");
   await writeFile(tokenFile, "fixture-runtime-token-".repeat(3));
   const writes: unknown[][] = [];
-  process.env.DATABASE_URL = "postgresql://unused.test/unused";
-  process.env.BETTER_AUTH_SECRET = "x".repeat(32);
-  process.env.FORGIA_BOOTSTRAP_TOKEN = "x".repeat(32);
-  process.env.FORGIA_PI_COORDINATOR_URL = "http://runtime.test:4319";
-  process.env.FORGIA_PI_TOKEN_FILE = tokenFile;
+  withEnv(t, {
+    DATABASE_URL: "postgresql://unused.test/unused",
+    BETTER_AUTH_SECRET: "x".repeat(32),
+    FORGIA_BOOTSTRAP_TOKEN: "x".repeat(32),
+    FORGIA_PI_COORDINATOR_URL: "http://runtime.test:4319",
+    FORGIA_PI_TOKEN_FILE: tokenFile,
+  });
 
   pgMod.Pool.prototype.query = (_sql: string, params: unknown[]) => {
     writes.push(params);
@@ -86,10 +100,6 @@ test("aiRuntime redacts nested OAuth access and refresh credentials in diagnosti
   t.after(async () => {
     pgMod.Pool.prototype.query = originalQuery;
     globalThis.fetch = originalFetch;
-    for (const [k, v] of Object.entries(previousEnv)) {
-      if (v === undefined) delete process.env[k];
-      else process.env[k] = v;
-    }
     await rm(dir, { recursive: true, force: true });
   });
 
@@ -122,20 +132,14 @@ test("jiraCredential refreshes OAuth token in an independent committed transacti
   const pgMod = require("pg") as { Pool: { prototype: { connect: unknown } } };
   const originalConnect = pgMod.Pool.prototype.connect;
   const originalFetch = globalThis.fetch;
-  const previousEnv = {
-    DATABASE_URL: process.env.DATABASE_URL,
-    BETTER_AUTH_SECRET: process.env.BETTER_AUTH_SECRET,
-    FORGIA_BOOTSTRAP_TOKEN: process.env.FORGIA_BOOTSTRAP_TOKEN,
-    FORGIA_URL: process.env.FORGIA_URL,
-    FORGIA_JIRA_CLIENT_ID: process.env.FORGIA_JIRA_CLIENT_ID,
-    FORGIA_JIRA_CLIENT_SECRET: process.env.FORGIA_JIRA_CLIENT_SECRET,
-  };
-  process.env.DATABASE_URL = "postgresql://unused.test/unused";
-  process.env.BETTER_AUTH_SECRET = "x".repeat(32);
-  process.env.FORGIA_BOOTSTRAP_TOKEN = "x".repeat(32);
-  process.env.FORGIA_URL = "http://localhost:3000";
-  process.env.FORGIA_JIRA_CLIENT_ID = "jira-client-id";
-  process.env.FORGIA_JIRA_CLIENT_SECRET = "jira-client-secret";
+  withEnv(t, {
+    DATABASE_URL: "postgresql://unused.test/unused",
+    BETTER_AUTH_SECRET: "x".repeat(32),
+    FORGIA_BOOTSTRAP_TOKEN: "x".repeat(32),
+    FORGIA_URL: "http://localhost:3000",
+    FORGIA_JIRA_CLIENT_ID: "jira-client-id",
+    FORGIA_JIRA_CLIENT_SECRET: "jira-client-secret",
+  });
 
   const systemId = "00000000-0000-4000-8000-000000000101";
   const connectionId = "00000000-0000-4000-8000-000000000102";
@@ -184,10 +188,6 @@ test("jiraCredential refreshes OAuth token in an independent committed transacti
   t.after(() => {
     pgMod.Pool.prototype.connect = originalConnect;
     globalThis.fetch = originalFetch;
-    for (const [k, v] of Object.entries(previousEnv)) {
-      if (v === undefined) delete process.env[k];
-      else process.env[k] = v;
-    }
   });
 
   const resolved = await jiraCredential(outerDb, actor, systemId);
@@ -201,5 +201,48 @@ test("jiraCredential refreshes OAuth token in an independent committed transacti
     refreshQueries.some((q) =>
       q.includes("UPDATE forgia_ticketing_credential"),
     ),
+  );
+});
+
+test("interview attachments are stored encrypted on filesystem with strict AAD and deleted cleanly", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "forgia-files-test-"));
+  withEnv(t, {
+    FORGIA_FILES_DIR: dir,
+    BETTER_AUTH_SECRET: "x".repeat(32),
+    DATABASE_URL: "postgresql://unused.test/unused",
+    FORGIA_BOOTSTRAP_TOKEN: "x".repeat(32),
+  });
+  t.after(() => rm(dir, { recursive: true, force: true }));
+
+  const companyId = "00000000-0000-4000-8000-000000000001";
+  const interviewId = "00000000-0000-4000-8000-000000000201";
+  const otherInterviewId = "00000000-0000-4000-8000-000000000202";
+  const attachmentId = "00000000-0000-4000-8000-000000000301";
+  const plaintext = Buffer.from("CONFIDENTIAL-ATTACHMENT-BYTES", "utf8");
+
+  await writeEncryptedAttachmentFile(
+    companyId,
+    interviewId,
+    attachmentId,
+    plaintext,
+  );
+  const rawDisk = await readFile(
+    attachmentFilePath(companyId, interviewId, attachmentId),
+  );
+  assert.ok(!rawDisk.includes(plaintext));
+
+  const decoded = await readEncryptedAttachmentFile(
+    companyId,
+    interviewId,
+    attachmentId,
+  );
+  assert.deepEqual(decoded, plaintext);
+
+  await assert.rejects(
+    readEncryptedAttachmentFile(companyId, otherInterviewId, attachmentId),
+  );
+  await deleteEncryptedAttachmentFile(companyId, interviewId, attachmentId);
+  await assert.rejects(
+    access(attachmentFilePath(companyId, interviewId, attachmentId)),
   );
 });

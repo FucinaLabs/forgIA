@@ -27,6 +27,18 @@ function safeTicketingEndpoint(path: string): string {
 }
 
 /** A write is sent exactly once. Unknown outcomes must never be retried automatically. */
+export async function throwTicketHttpFailure(
+  response: Response,
+  endpoint: string,
+): Promise<never> {
+  await response.body?.cancel();
+  throw new TicketWriteFailure(
+    response.status >= 400 && response.status < 500 && response.status !== 408,
+    "http-response",
+    response.status,
+    endpoint,
+  );
+}
 export async function ticketingWrite<T>(
   context: TicketingSystemContext,
   path: string,
@@ -59,17 +71,7 @@ export async function ticketingWrite<T>(
       signal: AbortSignal.timeout(15000),
     });
     status = response.status;
-    if (!response.ok) {
-      await response.body?.cancel();
-      throw new TicketWriteFailure(
-        response.status >= 400 &&
-          response.status < 500 &&
-          response.status !== 408,
-        "http-response",
-        response.status,
-        endpoint,
-      );
-    }
+    if (!response.ok) await throwTicketHttpFailure(response, endpoint);
     if (response.status === 204) return undefined;
     if (!response.body)
       throw new TicketWriteFailure(false, "invalid-response", status, endpoint);

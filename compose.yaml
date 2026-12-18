@@ -45,6 +45,7 @@ services:
       FORGIA_AI_QUEUE_TIMEOUT_MS: ${FORGIA_AI_QUEUE_TIMEOUT_MS:-20000}
       FORGIA_AI_EXCLUDE_PATHS: "${FORGIA_AI_EXCLUDE_PATHS:-[]}"
       FORGIA_REPOS_DIR: /var/lib/forgia/repos
+      FORGIA_FILES_DIR: /var/lib/forgia/files
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_SECURE: ${SMTP_SECURE:-false}
@@ -54,6 +55,7 @@ services:
     volumes:
       - pi-token:/run/secrets:ro
       - pi-repos:/var/lib/forgia/repos
+      - forgia-files:/var/lib/forgia/files
     networks: [default, pi-control]
     depends_on:
       runtime-secret:
@@ -183,6 +185,7 @@ volumes:
   pi-token:
   pi-repos:
   pi-sessions:
+  forgia-files:
 
 networks:
   pi-control:

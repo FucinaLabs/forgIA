@@ -75,3 +75,13 @@ export async function transaction<T>(
     client.release(broken);
   }
 }
+export async function currentOrganizationId(
+  db: Pick<pg.PoolClient, "query">,
+): Promise<string> {
+  const row = (
+    await db.query<{ id: string }>(
+      "SELECT coalesce(nullif(current_setting('forgia.organization_id',true),''),'00000000-0000-4000-8000-000000000001') AS id",
+    )
+  ).rows[0];
+  return row?.id || "00000000-0000-4000-8000-000000000001";
+}

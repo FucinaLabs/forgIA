@@ -2,7 +2,7 @@ import { recordDiagnostic } from "../audit/diagnostics";
 import { failureCategory } from "../audit/failure";
 import type { z } from "zod";
 import type { TicketingSystemContext } from "./provider";
-import { TicketWriteFailure } from "./http";
+import { TicketWriteFailure, throwTicketHttpFailure } from "./http";
 import { fail } from "../../lib/security";
 
 export function jiraBase(raw: string): string {
@@ -99,17 +99,7 @@ export async function jiraRequest<T>(
       signal: AbortSignal.timeout(15000),
     });
     status = response.status;
-    if (write && !response.ok) {
-      await response.body?.cancel();
-      throw new TicketWriteFailure(
-        response.status >= 400 &&
-          response.status < 500 &&
-          response.status !== 408,
-        "http-response",
-        response.status,
-        endpoint,
-      );
-    }
+    if (write && !response.ok) await throwTicketHttpFailure(response, endpoint);
     if (write && response.status === 204) return undefined;
     return await jiraJson(response, schema);
   } catch (error) {

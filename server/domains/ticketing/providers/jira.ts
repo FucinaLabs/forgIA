@@ -17,6 +17,14 @@ const project = z.object({
   name: z.string(),
 });
 const reference = z.object({ id, name: z.string() });
+const jiraCommentSchema = z.object({
+  author: z
+    .object({ displayName: z.string().optional() })
+    .nullable()
+    .optional(),
+  body: z.unknown().optional(),
+  created: z.string().optional(),
+});
 const issue = z.object({
   id,
   key: z.string(),
@@ -32,18 +40,7 @@ const issue = z.object({
     comment: z
       .object({
         total: z.number().int().nonnegative().optional(),
-        comments: z
-          .array(
-            z.object({
-              author: z
-                .object({ displayName: z.string().optional() })
-                .nullable()
-                .optional(),
-              body: z.unknown().optional(),
-              created: z.string().optional(),
-            }),
-          )
-          .optional(),
+        comments: z.array(jiraCommentSchema).optional(),
       })
       .optional(),
   }),
@@ -391,16 +388,7 @@ export const jiraProvider: TicketingProvider = {
           context,
           `issue/${ticketId}/comment`,
           z.object({
-            comments: z.array(
-              z.object({
-                author: z
-                  .object({ displayName: z.string().optional() })
-                  .nullable()
-                  .optional(),
-                body: z.unknown().optional(),
-                created: z.string().optional(),
-              }),
-            ),
+            comments: z.array(jiraCommentSchema),
           }),
           {
             startAt: String(Math.max(0, total - 20)),

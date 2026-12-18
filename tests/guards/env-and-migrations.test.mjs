@@ -142,3 +142,85 @@ test("Migration and environment guards reject gaps, unclassified migrations, and
   assert.equal(undocumented.length, 1);
   assert.match(undocumented[0], /^FORGIA_UNDOCUMENTED_SECRET/);
 });
+
+async function findMediaColumnsInNewMigrations(migrationsDir) {
+  const files = (await readdir(migrationsDir))
+    .filter((name) => name.endsWith(".sql"))
+    .sort();
+  const violations = [];
+  for (const name of files) {
+    const num = Number(name.slice(0, 3));
+    if (!Number.isFinite(num) || num < 53) continue;
+    const sql = await readFile(join(migrationsDir, name), "utf8");
+    for (const match of sql.matchAll(/\b([a-z_][a-z0-9_]*)\s+bytea\b/gi)) {
+      const column = match[1].toLowerCase();
+      if (!column.endsWith("_encrypted")) {
+        violations.push(`${name}: ${column} bytea`);
+      }
+    }
+  }
+  return violations;
+}
+
+async function findMediaDbWrites(serverDir) {
+  const files = await walkTs(serverDir);
+  const violations = [];
+  const mediaTables = [
+    "forgia_interview_attachment",
+    "forgia_organization_photo",
+    "forgia_client_photo",
+    "forgia_project_photo",
+  ];
+  for (const file of files) {
+    const source = await readFile(file, "utf8");
+    for (const table of mediaTables) {
+      if (!source.includes(table)) continue;
+      for (const match of source.matchAll(
+        new RegExp(
+          `(?:INSERT\\s+INTO\\s+${table}[^;]*?\\([^)]*\\b(?:content|text_content)\\b[^)]*\\)\\s*VALUES\\s*\\([^;]+?\\)|UPDATE\\s+${table}\\s+SET\\s+[^;]*?\\bcontent\\s*=\\s*\\$)`,
+          "gi",
+        ),
+      )) {
+        const snippet = match[0];
+        if (
+          /INSERT\s+INTO/i.test(snippet) &&
+          !/VALUES\s*\([^)]*,\s*NULL\s*,/i.test(snippet)
+        ) {
+          violations.push(`${table} insert in ${file}`);
+        } else if (/UPDATE/i.test(snippet)) {
+          violations.push(`${table} update in ${file}`);
+        }
+      }
+    }
+  }
+  return violations;
+}
+
+test("Database never stores raw media or files in new migrations or domain writes", async (t) => {
+  const migrationViolations = await findMediaColumnsInNewMigrations(
+    join(root, "server/database/migrations"),
+  );
+  assert.deepEqual(migrationViolations, []);
+
+  const writeViolations = await findMediaDbWrites(join(root, "server/domains"));
+  assert.deepEqual(writeViolations, []);
+
+  const fixture = await mkdtemp(join(tmpdir(), "forgia-no-media-db-"));
+  t.after(() => rm(fixture, { recursive: true, force: true }));
+  await mkdir(join(fixture, "migrations"), { recursive: true });
+  await writeFile(
+    join(fixture, "migrations/053_bad_media.sql"),
+    "CREATE TABLE bad_file (id uuid PRIMARY KEY, photo bytea);\n",
+  );
+  assert.equal(
+    (await findMediaColumnsInNewMigrations(join(fixture, "migrations"))).length,
+    1,
+  );
+
+  await mkdir(join(fixture, "server"), { recursive: true });
+  await writeFile(
+    join(fixture, "server/bad.ts"),
+    'db.query("INSERT INTO forgia_client_photo(client_id,content) VALUES($1,$2)", [id, buf]);\n',
+  );
+  assert.equal((await findMediaDbWrites(join(fixture, "server"))).length, 1);
+});

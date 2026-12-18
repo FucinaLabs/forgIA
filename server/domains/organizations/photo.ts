@@ -1,6 +1,11 @@
 import type { H3Event } from "h3";
 import { accessibleOrganizationRecords } from "./service";
 import { getOrganizationDatabase, transaction } from "../../lib/database";
+import {
+  deleteEncryptedLogoFile,
+  readEncryptedLogoFile,
+  writeEncryptedLogoFile,
+} from "../../lib/file-storage";
 import { requireMember } from "../../lib/identity";
 import { audit, fail } from "../../lib/security";
 import { z } from "zod";
@@ -20,7 +25,7 @@ export async function companyPhotoDatabase(event: H3Event) {
   };
 }
 export async function readOrganizationPhoto(event: H3Event) {
-  const { actor, database } = await companyPhotoDatabase(event);
+  const { actor, company, database } = await companyPhotoDatabase(event);
   return transaction(async (db) => {
     await db.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
     if (
@@ -28,11 +33,17 @@ export async function readOrganizationPhoto(event: H3Event) {
     )
       fail(404, "Organizzazione non disponibile.");
     const row = (
-      await db.query<{ content: Buffer | null }>(
-        "SELECT content FROM forgia_organization_photo WHERE id=1",
+      await db.query<{ hasPhoto: boolean; content: Buffer | null }>(
+        'SELECT has_photo AS "hasPhoto", content FROM forgia_organization_photo WHERE id=1',
       )
     ).rows[0];
-    if (!row?.content) fail(404, "Immagine non disponibile.");
+    if (!row) fail(404, "Immagine non disponibile.");
+    if (row.hasPhoto && !row.content) {
+      return readEncryptedLogoFile(company.id, "organization").catch(() =>
+        fail(404, "Immagine non disponibile."),
+      );
+    }
+    if (!row.content) fail(404, "Immagine non disponibile.");
     return row.content;
   }, database);
 }
@@ -42,33 +53,57 @@ export async function writeOrganizationPhoto(
   content: Buffer | null,
 ) {
   const { actor, database, company } = await companyPhotoDatabase(event);
-  return transaction(async (db) => {
-    await db.query("SELECT pg_advisory_xact_lock(50481501)");
-    if (
-      !(
-        await db.query('SELECT 1 FROM "user" WHERE id=$1 AND "isAdmin"', [
-          actor.id,
-        ])
-      ).rowCount
-    )
-      fail(403, "È richiesto un amministratore di ForgIA.");
-    const row = (
-      await db.query(
-        "SELECT revision FROM forgia_organization_photo WHERE id=1 FOR UPDATE",
-      )
-    ).rows[0];
-    if (row.revision !== revision)
-      fail(409, "I dati sono stati modificati. Aggiorna la pagina e riprova.");
-    await db.query(
-      "UPDATE forgia_organization_photo SET content=$1,revision=revision+1 WHERE id=1",
-      [content],
-    );
-    await audit(
-      db,
-      actor.id,
-      content ? "company.photo.updated" : "company.photo.removed",
+  let wroteFile = false;
+  if (content) {
+    await writeEncryptedLogoFile(
       company.id,
+      "organization",
+      undefined,
+      content,
     );
-    return { ok: true };
-  }, database);
+    wroteFile = true;
+  }
+  try {
+    const result = await transaction(async (db) => {
+      await db.query("SELECT pg_advisory_xact_lock(50481501)");
+      if (
+        !(
+          await db.query('SELECT 1 FROM "user" WHERE id=$1 AND "isAdmin"', [
+            actor.id,
+          ])
+        ).rowCount
+      )
+        fail(403, "È richiesto un amministratore di ForgIA.");
+      const row = (
+        await db.query(
+          "SELECT revision FROM forgia_organization_photo WHERE id=1 FOR UPDATE",
+        )
+      ).rows[0];
+      if (row.revision !== revision)
+        fail(
+          409,
+          "I dati sono stati modificati. Aggiorna la pagina e riprova.",
+        );
+      await db.query(
+        "UPDATE forgia_organization_photo SET content=NULL,has_photo=$1,revision=revision+1 WHERE id=1",
+        [Boolean(content)],
+      );
+      await audit(
+        db,
+        actor.id,
+        content ? "company.photo.updated" : "company.photo.removed",
+        company.id,
+      );
+      return { ok: true };
+    }, database);
+    if (!content) {
+      await deleteEncryptedLogoFile(company.id, "organization");
+    }
+    return result;
+  } catch (error) {
+    if (wroteFile) {
+      await deleteEncryptedLogoFile(company.id, "organization");
+    }
+    throw error;
+  }
 }

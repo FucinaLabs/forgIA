@@ -1,4 +1,5 @@
-import { transaction } from "../../lib/database";
+import { currentOrganizationId, transaction } from "../../lib/database";
+import { resolveLogoContent, runWithLogoFile } from "../../lib/file-storage";
 import { fail } from "../../lib/security";
 import {
   readProject,
@@ -12,15 +13,17 @@ import {
 export function readProjectPhoto(actorId: string, id: string) {
   return transaction(async (db) => {
     await db.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
+    const companyId = await currentOrganizationId(db);
     await readProject(db, actorId, id);
     const row = (
-      await db.query<{ content: Buffer }>(
-        "SELECT content FROM forgia_project_photo WHERE project_id=$1",
+      await db.query<{ storedOnDisk: boolean; content: Buffer | null }>(
+        'SELECT stored_on_disk AS "storedOnDisk", content FROM forgia_project_photo WHERE project_id=$1',
         [id],
       )
     ).rows[0];
-    if (!row) fail(404, "Immagine non disponibile.");
-    return row.content;
+    const resolved = await resolveLogoContent(companyId, "projects", id, row);
+    if (!resolved) fail(404, "Immagine non disponibile.");
+    return resolved;
   });
 }
 export function writeProjectPhoto(
@@ -29,28 +32,33 @@ export function writeProjectPhoto(
   revision: number,
   content: Buffer | null,
 ) {
-  return transaction(async (db) => {
-    await lockProjects(db);
-    const project = await readProject(db, actorId, id);
-    assertProjectCapability(project, "project.update");
-    assertProjectEditable(project);
-    assertProjectRevision(project.revision, revision);
-    if (content)
-      await db.query(
-        "INSERT INTO forgia_project_photo(project_id,content) VALUES($1,$2) ON CONFLICT(project_id) DO UPDATE SET content=EXCLUDED.content",
-        [id, content],
-      );
-    else
-      await db.query("DELETE FROM forgia_project_photo WHERE project_id=$1", [
+  return runWithLogoFile("projects", id, content, (writeLogo) =>
+    transaction(async (db) => {
+      await lockProjects(db);
+      const company = await currentOrganizationId(db);
+      const project = await readProject(db, actorId, id);
+      assertProjectCapability(project, "project.update");
+      assertProjectEditable(project);
+      assertProjectRevision(project.revision, revision);
+      if (content) {
+        await writeLogo(company);
+        await db.query(
+          "INSERT INTO forgia_project_photo(project_id,content,stored_on_disk) VALUES($1,NULL,true) ON CONFLICT(project_id) DO UPDATE SET content=NULL,stored_on_disk=true",
+          [id],
+        );
+      } else {
+        await db.query("DELETE FROM forgia_project_photo WHERE project_id=$1", [
+          id,
+        ]);
+      }
+      await bumpProject(db, id);
+      await projectAudit(
+        db,
+        actorId,
+        content ? "project.photo.updated" : "project.photo.removed",
         id,
-      ]);
-    await bumpProject(db, id);
-    await projectAudit(
-      db,
-      actorId,
-      content ? "project.photo.updated" : "project.photo.removed",
-      id,
-    );
-    return { ok: true };
-  });
+      );
+      return company;
+    }),
+  );
 }

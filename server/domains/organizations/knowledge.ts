@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import { z } from "zod";
 import {
@@ -8,7 +9,11 @@ import {
   type OrganizationKnowledgeItem,
   type OrganizationKnowledgeList,
 } from "../../../shared/schemas/knowledge";
-import { transaction } from "../../lib/database";
+import { currentOrganizationId, transaction } from "../../lib/database";
+import {
+  decryptKnowledgeContent,
+  encryptKnowledgeContent,
+} from "../../lib/encryption";
 import { audit, fail } from "../../lib/security";
 import { lockProjects } from "../projects/policy";
 
@@ -16,7 +21,9 @@ interface KnowledgeRow {
   id: string;
   title: string;
   category: KnowledgeCategory;
-  content: string;
+  content: string | null;
+  contentEncrypted: Buffer | null;
+  byteLength: number;
   enabled: boolean;
   createdBy: string;
   updatedBy: string;
@@ -24,10 +31,25 @@ interface KnowledgeRow {
   updatedAt: string;
 }
 
-const knowledgeSelect = `SELECT id::text, title, category, content, enabled,
+const knowledgeSelect = `SELECT id::text, title, category, content,
+  content_encrypted AS "contentEncrypted", byte_length AS "byteLength", enabled,
   created_by AS "createdBy", updated_by AS "updatedBy",
   created_at::text AS "createdAt", updated_at::text AS "updatedAt"
   FROM forgia_organization_knowledge`;
+
+function organizationKnowledgeAad(companyId: string, id: string) {
+  return `${companyId}:${id}`;
+}
+
+function decryptOrganizationKnowledge(
+  companyId: string,
+  row: KnowledgeRow,
+): string {
+  return decryptKnowledgeContent(
+    organizationKnowledgeAad(companyId, row.id),
+    row,
+  );
+}
 
 const notFoundMessage = "Documento knowledge dell’organizzazione non trovato.";
 
@@ -63,10 +85,16 @@ function summarize(
   };
 }
 
-function toItem(row: KnowledgeRow): OrganizationKnowledgeItem {
+function toItem(
+  companyId: string,
+  row: KnowledgeRow,
+): OrganizationKnowledgeItem {
+  const { contentEncrypted: _, ...rest } = row;
+  const content = decryptOrganizationKnowledge(companyId, row);
   return {
-    ...row,
-    byteLength: knowledgeByteLength(row.content),
+    ...rest,
+    content,
+    byteLength: row.byteLength || knowledgeByteLength(content),
   };
 }
 
@@ -87,7 +115,7 @@ async function assertOrganizationAdmin(db: pg.PoolClient, actorId: string) {
 async function readStats(db: pg.PoolClient, excludeId?: string) {
   return (
     await db.query<{ count: string; bytes: string }>(
-      `SELECT COUNT(*)::text AS count, COALESCE(SUM(octet_length(content)), 0)::text AS bytes
+      `SELECT COUNT(*)::text AS count, COALESCE(SUM(CASE WHEN byte_length > 0 THEN byte_length ELSE COALESCE(octet_length(content), 0) END), 0)::text AS bytes
        FROM forgia_organization_knowledge
        WHERE ($1::uuid IS NULL OR id <> $1)`,
       [excludeId ?? null],
@@ -99,6 +127,7 @@ export async function listOrganizationKnowledge(
   actorId: string,
 ): Promise<OrganizationKnowledgeList> {
   return transaction(async (db) => {
+    const companyId = await currentOrganizationId(db);
     const actor = (
       await db.query<{ isAdmin: boolean }>(
         'SELECT "isAdmin" FROM "user" WHERE id = $1',
@@ -114,8 +143,8 @@ export async function listOrganizationKnowledge(
       )
     ).rows.map((row) =>
       actor.isAdmin
-        ? toItem(row)
-        : toItem({ ...row, createdBy: "", updatedBy: "" }),
+        ? toItem(companyId, row)
+        : toItem(companyId, { ...row, createdBy: "", updatedBy: "" }),
     );
     return summarize(items, actor.isAdmin);
   });
@@ -124,13 +153,16 @@ export async function listOrganizationKnowledge(
 export async function listEnabledOrganizationKnowledge(
   db: pg.PoolClient,
 ): Promise<{ title: string; category: KnowledgeCategory; content: string }[]> {
-  return (
+  const companyId = await currentOrganizationId(db);
+  const rows = (
     await db.query<{
+      id: string;
       title: string;
       category: KnowledgeCategory;
-      content: string;
+      content: string | null;
+      contentEncrypted: Buffer | null;
     }>(
-      `SELECT title, category, content
+      `SELECT id::text, title, category, content, content_encrypted AS "contentEncrypted"
        FROM forgia_organization_knowledge
        WHERE enabled = true
        ORDER BY category ASC, title ASC
@@ -138,6 +170,14 @@ export async function listEnabledOrganizationKnowledge(
       [MAX_KNOWLEDGE_DOCUMENTS],
     )
   ).rows;
+  return rows.map((row) => ({
+    title: row.title,
+    category: row.category,
+    content: decryptKnowledgeContent(
+      organizationKnowledgeAad(companyId, row.id),
+      row,
+    ),
+  }));
 }
 
 export async function createOrganizationKnowledge(
@@ -151,6 +191,7 @@ export async function createOrganizationKnowledge(
 ): Promise<OrganizationKnowledgeItem> {
   return transaction(async (db) => {
     await lockProjects(db);
+    const companyId = await currentOrganizationId(db);
     await assertOrganizationAdmin(db, actorId);
     const stats = await readStats(db);
     if (Number(stats.count) >= MAX_KNOWLEDGE_DOCUMENTS) {
@@ -159,29 +200,41 @@ export async function createOrganizationKnowledge(
         `Limite raggiunto: massimo ${MAX_KNOWLEDGE_DOCUMENTS} documenti di knowledge per organizzazione.`,
       );
     }
-    if (
-      Number(stats.bytes) + knowledgeByteLength(input.content) >
-      MAX_KNOWLEDGE_TOTAL_BYTES
-    ) {
+    const byteLength = knowledgeByteLength(input.content);
+    if (Number(stats.bytes) + byteLength > MAX_KNOWLEDGE_TOTAL_BYTES) {
       fail(
         409,
         "Spazio knowledge dell’organizzazione esaurito (massimo 256 KiB complessivi).",
       );
     }
 
+    const id = randomUUID();
+    const contentEncrypted = encryptKnowledgeContent(
+      organizationKnowledgeAad(companyId, id),
+      input.content,
+    );
     try {
       const row = (
         await db.query<KnowledgeRow>(
-          `INSERT INTO forgia_organization_knowledge (title, category, content, enabled, created_by, updated_by)
-           VALUES ($1, $2, $3, $4, $5, $5)
-           RETURNING id::text, title, category, content, enabled,
+          `INSERT INTO forgia_organization_knowledge (id, title, category, content, content_encrypted, byte_length, enabled, created_by, updated_by)
+           VALUES ($1, $2, $3, NULL, $4, $5, $6, $7, $7)
+           RETURNING id::text, title, category, content,
+             content_encrypted AS "contentEncrypted", byte_length AS "byteLength", enabled,
              created_by AS "createdBy", updated_by AS "updatedBy",
              created_at::text AS "createdAt", updated_at::text AS "updatedAt"`,
-          [input.title, input.category, input.content, input.enabled, actorId],
+          [
+            id,
+            input.title,
+            input.category,
+            contentEncrypted,
+            byteLength,
+            input.enabled,
+            actorId,
+          ],
         )
       ).rows[0]!;
       await audit(db, actorId, "organization.knowledge.created", row.id);
-      return toItem(row);
+      return toItem(companyId, row);
     } catch (error) {
       throwIfDuplicateTitle(error);
     }
@@ -200,6 +253,7 @@ export async function updateOrganizationKnowledge(
 ): Promise<OrganizationKnowledgeItem> {
   return transaction(async (db) => {
     await lockProjects(db);
+    const companyId = await currentOrganizationId(db);
     await assertOrganizationAdmin(db, actorId);
     const existing = (
       await db.query<KnowledgeRow>(`${knowledgeSelect} WHERE id = $1`, [
@@ -211,15 +265,14 @@ export async function updateOrganizationKnowledge(
     const next = {
       title: input.title ?? existing.title,
       category: input.category ?? existing.category,
-      content: input.content ?? existing.content,
+      content:
+        input.content ?? decryptOrganizationKnowledge(companyId, existing),
       enabled: input.enabled ?? existing.enabled,
     };
+    const nextByteLength = knowledgeByteLength(next.content);
     if (input.content !== undefined) {
       const stats = await readStats(db, knowledgeId);
-      if (
-        Number(stats.bytes) + knowledgeByteLength(next.content) >
-        MAX_KNOWLEDGE_TOTAL_BYTES
-      ) {
+      if (Number(stats.bytes) + nextByteLength > MAX_KNOWLEDGE_TOTAL_BYTES) {
         fail(
           409,
           "Spazio knowledge dell’organizzazione esaurito (massimo 256 KiB complessivi).",
@@ -227,27 +280,33 @@ export async function updateOrganizationKnowledge(
       }
     }
 
+    const contentEncrypted = encryptKnowledgeContent(
+      organizationKnowledgeAad(companyId, knowledgeId),
+      next.content,
+    );
     try {
       const row = (
         await db.query<KnowledgeRow>(
           `UPDATE forgia_organization_knowledge
-           SET title = $2, category = $3, content = $4, enabled = $5, updated_by = $6, updated_at = now()
+           SET title = $2, category = $3, content = NULL, content_encrypted = $4, byte_length = $5, enabled = $6, updated_by = $7, updated_at = now()
            WHERE id = $1
-           RETURNING id::text, title, category, content, enabled,
+           RETURNING id::text, title, category, content,
+             content_encrypted AS "contentEncrypted", byte_length AS "byteLength", enabled,
              created_by AS "createdBy", updated_by AS "updatedBy",
              created_at::text AS "createdAt", updated_at::text AS "updatedAt"`,
           [
             knowledgeId,
             next.title,
             next.category,
-            next.content,
+            contentEncrypted,
+            nextByteLength,
             next.enabled,
             actorId,
           ],
         )
       ).rows[0]!;
       await audit(db, actorId, "organization.knowledge.updated", knowledgeId);
-      return toItem(row);
+      return toItem(companyId, row);
     } catch (error) {
       throwIfDuplicateTitle(error);
     }

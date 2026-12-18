@@ -7,6 +7,8 @@ import type {
 } from "../../../shared/types/projects";
 import { removeProjectCheckouts } from "../repositories/git";
 import { releaseRuntimeSession } from "../interviews/preview";
+import { deleteEncryptedLogoFile } from "../../lib/file-storage";
+import { deleteEncryptedInterviewDir } from "../interviews/attachment-storage";
 import {
   assertClientProjectCreation,
   assertProjectCapability,
@@ -188,8 +190,11 @@ export async function changeProjectState(
   });
   if (cleanup) {
     await removeProjectCheckouts(cleanup.companyId, id).catch(() => undefined);
-    for (const interviewId of cleanup.interviewIds)
+    await deleteEncryptedLogoFile(cleanup.companyId, "projects", id);
+    for (const interviewId of cleanup.interviewIds) {
       await releaseRuntimeSession(interviewId).catch(() => undefined);
+      await deleteEncryptedInterviewDir(cleanup.companyId, interviewId);
+    }
   }
   return result;
 }

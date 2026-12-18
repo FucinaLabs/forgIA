@@ -32,7 +32,7 @@ export async function listOrganizations(personId: string) {
       name: await companyName(c.schema_name),
       ...(
         await getOrganizationDatabase(c.id, c.schema_name).query(
-          'SELECT content IS NOT NULL AS "hasPhoto", revision FROM forgia_organization_photo WHERE id=1',
+          'SELECT (has_photo OR content IS NOT NULL) AS "hasPhoto", revision FROM forgia_organization_photo WHERE id=1',
         )
       ).rows[0],
     })),

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import {
   knowledgeByteLength,
@@ -7,7 +8,11 @@ import {
   type ProjectKnowledgeItem,
   type ProjectKnowledgeList,
 } from "../../../shared/schemas/knowledge";
-import { transaction } from "../../lib/database";
+import { currentOrganizationId, transaction } from "../../lib/database";
+import {
+  decryptKnowledgeContent,
+  encryptKnowledgeContent,
+} from "../../lib/encryption";
 import { fail } from "../../lib/security";
 import {
   assertProjectCapability,
@@ -22,7 +27,9 @@ interface KnowledgeRow {
   projectId: string;
   title: string;
   category: KnowledgeCategory;
-  content: string;
+  content: string | null;
+  contentEncrypted: Buffer | null;
+  byteLength: number;
   enabled: boolean;
   createdBy: string;
   updatedBy: string;
@@ -30,15 +37,30 @@ interface KnowledgeRow {
   updatedAt: string;
 }
 
-const knowledgeSelect = `SELECT id::text, project_id::text AS "projectId", title, category, content, enabled,
+const knowledgeSelect = `SELECT id::text, project_id::text AS "projectId", title, category, content,
+  content_encrypted AS "contentEncrypted", byte_length AS "byteLength", enabled,
   created_by AS "createdBy", updated_by AS "updatedBy",
   created_at::text AS "createdAt", updated_at::text AS "updatedAt"
   FROM forgia_project_knowledge`;
 
-function toItem(row: KnowledgeRow): ProjectKnowledgeItem {
+function projectKnowledgeAad(companyId: string, projectId: string, id: string) {
+  return `${companyId}:${projectId}:${id}`;
+}
+
+function decryptProjectKnowledge(companyId: string, row: KnowledgeRow): string {
+  return decryptKnowledgeContent(
+    projectKnowledgeAad(companyId, row.projectId, row.id),
+    row,
+  );
+}
+
+function toItem(companyId: string, row: KnowledgeRow): ProjectKnowledgeItem {
+  const { contentEncrypted: _, ...rest } = row;
+  const content = decryptProjectKnowledge(companyId, row);
   return {
-    ...row,
-    byteLength: knowledgeByteLength(row.content),
+    ...rest,
+    content,
+    byteLength: row.byteLength || knowledgeByteLength(content),
   };
 }
 
@@ -47,6 +69,7 @@ export async function listProjectKnowledge(
   projectId: string,
 ): Promise<ProjectKnowledgeList> {
   return transaction(async (db) => {
+    const companyId = await currentOrganizationId(db);
     const project = await readProject(db, actorId, projectId);
     const rows = (
       await db.query<KnowledgeRow>(
@@ -54,7 +77,7 @@ export async function listProjectKnowledge(
         [projectId],
       )
     ).rows;
-    const items = rows.map(toItem);
+    const items = rows.map((row) => toItem(companyId, row));
     return {
       items,
       enabledCount: items.filter((item) => item.enabled).length,
@@ -72,13 +95,16 @@ export async function listEnabledProjectKnowledge(
   db: pg.PoolClient,
   projectId: string,
 ): Promise<{ title: string; category: KnowledgeCategory; content: string }[]> {
+  const companyId = await currentOrganizationId(db);
   const rows = (
     await db.query<{
+      id: string;
       title: string;
       category: KnowledgeCategory;
-      content: string;
+      content: string | null;
+      contentEncrypted: Buffer | null;
     }>(
-      `SELECT title, category, content
+      `SELECT id::text, title, category, content, content_encrypted AS "contentEncrypted"
        FROM forgia_project_knowledge
        WHERE project_id = $1 AND enabled = true
        ORDER BY category ASC, title ASC
@@ -86,7 +112,14 @@ export async function listEnabledProjectKnowledge(
       [projectId, MAX_KNOWLEDGE_DOCUMENTS],
     )
   ).rows;
-  return rows;
+  return rows.map((row) => ({
+    title: row.title,
+    category: row.category,
+    content: decryptKnowledgeContent(
+      projectKnowledgeAad(companyId, projectId, row.id),
+      row,
+    ),
+  }));
 }
 
 export async function createProjectKnowledge(
@@ -101,13 +134,14 @@ export async function createProjectKnowledge(
 ): Promise<ProjectKnowledgeItem> {
   return transaction(async (db) => {
     await lockProjects(db);
+    const companyId = await currentOrganizationId(db);
     const project = await readProject(db, actorId, projectId);
     assertProjectCapability(project, "project.update");
     assertProjectEditable(project);
 
     const stats = (
       await db.query<{ count: string; bytes: string }>(
-        `SELECT COUNT(*)::text AS count, COALESCE(SUM(octet_length(content)), 0)::text AS bytes
+        `SELECT COUNT(*)::text AS count, COALESCE(SUM(CASE WHEN byte_length > 0 THEN byte_length ELSE COALESCE(octet_length(content), 0) END), 0)::text AS bytes
          FROM forgia_project_knowledge WHERE project_id = $1`,
         [projectId],
       )
@@ -118,7 +152,8 @@ export async function createProjectKnowledge(
         `Limite raggiunto: massimo ${MAX_KNOWLEDGE_DOCUMENTS} documenti di knowledge per progetto.`,
       );
     }
-    const nextBytes = Number(stats.bytes) + knowledgeByteLength(input.content);
+    const byteLength = knowledgeByteLength(input.content);
+    const nextBytes = Number(stats.bytes) + byteLength;
     if (nextBytes > MAX_KNOWLEDGE_TOTAL_BYTES) {
       fail(
         409,
@@ -126,19 +161,27 @@ export async function createProjectKnowledge(
       );
     }
 
+    const id = randomUUID();
+    const contentEncrypted = encryptKnowledgeContent(
+      projectKnowledgeAad(companyId, projectId, id),
+      input.content,
+    );
     try {
       const row = (
         await db.query<KnowledgeRow>(
-          `INSERT INTO forgia_project_knowledge (project_id, title, category, content, enabled, created_by, updated_by)
-           VALUES ($1, $2, $3, $4, $5, $6, $6)
-           RETURNING id::text, project_id::text AS "projectId", title, category, content, enabled,
+          `INSERT INTO forgia_project_knowledge (id, project_id, title, category, content, content_encrypted, byte_length, enabled, created_by, updated_by)
+           VALUES ($1, $2, $3, $4, NULL, $5, $6, $7, $8, $8)
+           RETURNING id::text, project_id::text AS "projectId", title, category, content,
+             content_encrypted AS "contentEncrypted", byte_length AS "byteLength", enabled,
              created_by AS "createdBy", updated_by AS "updatedBy",
              created_at::text AS "createdAt", updated_at::text AS "updatedAt"`,
           [
+            id,
             projectId,
             input.title,
             input.category,
-            input.content,
+            contentEncrypted,
+            byteLength,
             input.enabled,
             actorId,
           ],
@@ -147,7 +190,7 @@ export async function createProjectKnowledge(
       await projectAudit(db, actorId, "project.knowledge.created", projectId, {
         knowledgeId: row.id,
       });
-      return toItem(row);
+      return toItem(companyId, row);
     } catch (error) {
       if ((error as { code?: string })?.code === "23505") {
         fail(409, "Esiste già un documento con questo titolo nel progetto.");
@@ -170,6 +213,7 @@ export async function updateProjectKnowledge(
 ): Promise<ProjectKnowledgeItem> {
   return transaction(async (db) => {
     await lockProjects(db);
+    const companyId = await currentOrganizationId(db);
     const project = await readProject(db, actorId, projectId);
     assertProjectCapability(project, "project.update");
     assertProjectEditable(project);
@@ -184,23 +228,22 @@ export async function updateProjectKnowledge(
 
     const nextTitle = input.title ?? existing.title;
     const nextCategory = input.category ?? existing.category;
-    const nextContent = input.content ?? existing.content;
+    const nextContent =
+      input.content ?? decryptProjectKnowledge(companyId, existing);
+    const nextByteLength = knowledgeByteLength(nextContent);
     const nextEnabled = input.enabled ?? existing.enabled;
 
     if (input.content !== undefined) {
       const otherBytes = Number(
         (
           await db.query<{ bytes: string }>(
-            `SELECT COALESCE(SUM(octet_length(content)), 0)::text AS bytes
+            `SELECT COALESCE(SUM(CASE WHEN byte_length > 0 THEN byte_length ELSE COALESCE(octet_length(content), 0) END), 0)::text AS bytes
              FROM forgia_project_knowledge WHERE project_id = $1 AND id <> $2`,
             [projectId, knowledgeId],
           )
         ).rows[0]!.bytes,
       );
-      if (
-        otherBytes + knowledgeByteLength(nextContent) >
-        MAX_KNOWLEDGE_TOTAL_BYTES
-      ) {
+      if (otherBytes + nextByteLength > MAX_KNOWLEDGE_TOTAL_BYTES) {
         fail(
           409,
           "Spazio knowledge del progetto esaurito (massimo 256 KiB complessivi).",
@@ -208,13 +251,18 @@ export async function updateProjectKnowledge(
       }
     }
 
+    const contentEncrypted = encryptKnowledgeContent(
+      projectKnowledgeAad(companyId, projectId, knowledgeId),
+      nextContent,
+    );
     try {
       const row = (
         await db.query<KnowledgeRow>(
           `UPDATE forgia_project_knowledge
-           SET title = $3, category = $4, content = $5, enabled = $6, updated_by = $7, updated_at = now()
+           SET title = $3, category = $4, content = NULL, content_encrypted = $5, byte_length = $6, enabled = $7, updated_by = $8, updated_at = now()
            WHERE id = $1 AND project_id = $2
-           RETURNING id::text, project_id::text AS "projectId", title, category, content, enabled,
+           RETURNING id::text, project_id::text AS "projectId", title, category, content,
+             content_encrypted AS "contentEncrypted", byte_length AS "byteLength", enabled,
              created_by AS "createdBy", updated_by AS "updatedBy",
              created_at::text AS "createdAt", updated_at::text AS "updatedAt"`,
           [
@@ -222,7 +270,8 @@ export async function updateProjectKnowledge(
             projectId,
             nextTitle,
             nextCategory,
-            nextContent,
+            contentEncrypted,
+            nextByteLength,
             nextEnabled,
             actorId,
           ],
@@ -231,7 +280,7 @@ export async function updateProjectKnowledge(
       await projectAudit(db, actorId, "project.knowledge.updated", projectId, {
         knowledgeId,
       });
-      return toItem(row);
+      return toItem(companyId, row);
     } catch (error) {
       if ((error as { code?: string })?.code === "23505") {
         fail(409, "Esiste già un documento con questo titolo nel progetto.");

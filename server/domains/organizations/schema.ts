@@ -51,6 +51,8 @@ export function configureOrganizationMigrations(
     "049_session_cleanup_retry.sql",
     "050_organization_description.sql",
     "052_organization_knowledge.sql",
+    "053_encrypted_attachments_and_knowledge.sql",
+    "054_logos_filesystem_storage.sql",
   ]);
   expectedBusinessMigrations = companyNames.size;
   const installationNames = new Set([

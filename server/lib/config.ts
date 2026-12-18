@@ -67,6 +67,7 @@ function readConfig() {
     piCoordinatorUrl: process.env.FORGIA_PI_COORDINATOR_URL,
     piTokenFile: process.env.FORGIA_PI_TOKEN_FILE,
     reposDir: process.env.FORGIA_REPOS_DIR || "/var/lib/forgia/repos",
+    filesDir: process.env.FORGIA_FILES_DIR || "/var/lib/forgia/files",
     aiExclusions: installationExclusions(),
     piTimeoutMs: readBoundedInt("FORGIA_PI_TIMEOUT_MS", 180000, 1000, 600000),
     piQueueTimeoutMs: readBoundedInt(

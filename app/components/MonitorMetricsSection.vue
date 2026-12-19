@@ -50,66 +50,6 @@ const errorColumns = computed(() => [
   { accessorKey: "count", header: tx("Occorrenze") },
 ]);
 
-const configColumns = computed(() => [
-  { accessorKey: "variable", header: tx("Variabile ENV") },
-  { accessorKey: "description", header: tx("Impostazione") },
-  { accessorKey: "value", header: tx("Valore attivo") },
-]);
-
-const runtimeConfigRows = computed(() => {
-  const snap = props.data?.runtime.snapshot;
-  if (!snap) return [];
-  const workerToolCalls = snap.workers.find(
-    (w) => typeof w.maxToolCalls === "number",
-  )?.maxToolCalls;
-  return [
-    {
-      variable: "FORGIA_AI_WORKERS",
-      description: tx("Worker AI simultanei"),
-      value: String(snap.config.concurrency),
-    },
-    {
-      variable: "FORGIA_AI_QUEUE_LIMIT",
-      description: tx("Limite coda FIFO"),
-      value: String(snap.config.queueLimit),
-    },
-    {
-      variable: "FORGIA_AI_QUEUE_TIMEOUT_MS",
-      description: tx("Timeout attesa in coda"),
-      value: formatDuration(snap.config.queueTimeoutMs),
-    },
-    {
-      variable: "FORGIA_PI_TIMEOUT_MS",
-      description: tx("Timeout singolo turno"),
-      value: formatDuration(snap.config.timeoutMs),
-    },
-    ...(typeof workerToolCalls === "number"
-      ? [
-          {
-            variable: "FORGIA_AI_MAX_TOOL_CALLS",
-            description: tx("Limite chiamate tool per turno"),
-            value: String(workerToolCalls),
-          },
-        ]
-      : []),
-    ...(snap.config.fixtureMode
-      ? [
-          {
-            variable: "FORGIA_PI_FIXTURE",
-            description: tx("Modalità provider fixture"),
-            value: tx("Attiva"),
-          },
-        ]
-      : []),
-  ];
-});
-
-const queueRatioWarning = computed(() => {
-  const snap = props.data?.runtime.snapshot;
-  if (!snap || snap.config.queueLimit <= 0) return false;
-  return snap.live.queuedTurns / snap.config.queueLimit >= 0.75;
-});
-
 const summaryCards = computed(() => {
   const s = props.data?.summary;
   if (!s) return [];
@@ -220,7 +160,11 @@ const runtimeCards = computed(() => {
                 class="ds-text-muted inline-flex cursor-pointer items-center"
                 :aria-label="card.info"
               >
-                <UIcon name="i-lucide-info" class="size-3.5" aria-hidden="true" />
+                <UIcon
+                  name="i-lucide-info"
+                  class="size-3.5"
+                  aria-hidden="true"
+                />
               </button>
               <template #content>
                 <p class="max-w-64 whitespace-normal leading-snug">

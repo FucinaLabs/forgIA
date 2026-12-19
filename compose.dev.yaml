@@ -5,7 +5,12 @@
 #   docker compose -f compose.yaml -f ../forgia-workspace/compose.override.yaml -f compose.dev.yaml up
 services:
   forgia:
-    image: node:26.13.1-bookworm-slim
+    image: forgia-dev:local
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM node:26.13.1-bookworm-slim
+        RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
     working_dir: /app
     environment:
       NODE_ENV: development
@@ -21,9 +26,7 @@ services:
       - sh
       - -c
       - |
-        if ! command -v git >/dev/null 2>&1; then
-          apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
-        fi
+        set -e
         if [ ! -x node_modules/.bin/nuxt ]; then
           npm ci --no-audit --no-fund
         fi

@@ -50,6 +50,7 @@ export function useDiagnostics(
         enabled.value &&
         identity.value?.state === "authenticated" &&
         identity.value.user?.isAdmin === true,
+      refetchOnMount: "always",
       staleTime: 0,
     })),
   );

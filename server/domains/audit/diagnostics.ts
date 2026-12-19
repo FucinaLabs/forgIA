@@ -1016,7 +1016,7 @@ export async function readDiagnostics(
       `SELECT id::text, created_at AS "createdAt", source, reference_id::text AS "referenceId", event,
         organization_id::text AS "organizationId", details_encrypted AS encrypted
        FROM public.forgia_diagnostic WHERE ($1::uuid IS NULL OR organization_id=$1) AND ($2::text IS NULL OR source=$2)
-       ORDER BY id DESC LIMIT $3 OFFSET $4`,
+       ORDER BY created_at DESC, id DESC LIMIT $3 OFFSET $4`,
       [organizationId, sourceFilter, pageSize, (page - 1) * pageSize],
     );
     const pageItems = pageRows.rows.map(decodeDiagnosticRow);
@@ -1032,16 +1032,26 @@ export async function readDiagnostics(
   }
 
   let total = 0;
-  let before: string | null = null;
+  let before: { createdAt: string; id: string } | null = null;
   while (true) {
     const batch: pg.QueryResult<StoredDiagnostic> =
       await database.query<StoredDiagnostic>(
         `SELECT id::text, created_at AS "createdAt", source, reference_id::text AS "referenceId", event,
         organization_id::text AS "organizationId", details_encrypted AS encrypted
        FROM public.forgia_diagnostic
-       WHERE ($1::uuid IS NULL OR organization_id=$1) AND ($2::text IS NULL OR source=$2) AND ($3::bigint IS NULL OR id<$3)
-       ORDER BY id DESC LIMIT 500`,
-        [organizationId, sourceFilter, before],
+       WHERE ($1::uuid IS NULL OR organization_id=$1) AND ($2::text IS NULL OR source=$2)
+         AND (
+           $3::timestamptz IS NULL
+           OR created_at < $3::timestamptz
+           OR (created_at = $3::timestamptz AND id < $4::bigint)
+         )
+       ORDER BY created_at DESC, id DESC LIMIT 500`,
+        [
+          organizationId,
+          sourceFilter,
+          before?.createdAt ?? null,
+          before?.id ?? null,
+        ],
       );
     for (const row of batch.rows) {
       const entry = decodeDiagnosticRow(row);
@@ -1059,7 +1069,9 @@ export async function readDiagnostics(
       total++;
     }
     if (batch.rows.length < 500) break;
-    before = batch.rows[batch.rows.length - 1]!.id;
+    const last = batch.rows[batch.rows.length - 1];
+    if (!last) break;
+    before = { createdAt: last.createdAt, id: last.id };
   }
   return {
     items,

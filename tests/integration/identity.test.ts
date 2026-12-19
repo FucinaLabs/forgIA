@@ -2065,6 +2065,45 @@ test(
                 exact: true,
               })
               .click();
+            const newestDiagnosticRef = randomUUID();
+            const olderDiagnosticRef = randomUUID();
+            const orderingDetails = (summary: string) =>
+              encryptValue(
+                JSON.stringify({
+                  schemaVersion: 2,
+                  kind: "handled",
+                  summary,
+                  category: "test",
+                  operation: { area: "test", name: "diagnostics.order" },
+                }),
+                "diagnostic",
+                "installation",
+              );
+            await db.query(
+              "INSERT INTO public.forgia_diagnostic(source,reference_id,event,created_at,details_encrypted) VALUES('server',$1,'diagnostic-order-new',now() + interval '1 minute',$2)",
+              [newestDiagnosticRef, orderingDetails("Evento più recente")],
+            );
+            await db.query(
+              "INSERT INTO public.forgia_diagnostic(source,reference_id,event,created_at,details_encrypted) VALUES('server',$1,'diagnostic-order-old',now() - interval '1 minute',$2)",
+              [olderDiagnosticRef, orderingDetails("Evento meno recente")],
+            );
+            const orderedDiagnostics = await context.request.get(
+              `${base}/api/admin/diagnostics?page=1&pageSize=10&source=server`,
+            );
+            assert.equal(
+              orderedDiagnostics.status(),
+              200,
+              await orderedDiagnostics.text(),
+            );
+            const orderedPayload = await orderedDiagnostics.json();
+            assert.equal(
+              orderedPayload.items[0].referenceId,
+              newestDiagnosticRef,
+            );
+            assert.equal(
+              orderedPayload.items[1].referenceId,
+              olderDiagnosticRef,
+            );
             const uiDiagnosticRef = randomUUID();
             const uiDiagnosticCorrelation = randomUUID();
             await db.query(

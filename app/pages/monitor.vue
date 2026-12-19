@@ -385,6 +385,14 @@ const technical = useDiagnostics(
   diagnosticKind,
   diagnosticSource,
 );
+watch(section, (value, previous) => {
+  if (
+    value === "technical" &&
+    previous !== "technical" &&
+    diagnosticsEnabled.value
+  )
+    void technical.refetch();
+});
 
 const diagnosticColumns = computed(() => [
   { accessorKey: "summary", header: tx("Evento e causa") },

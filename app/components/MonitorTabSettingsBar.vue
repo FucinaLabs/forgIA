@@ -15,6 +15,7 @@ const emit = defineEmits<{
 }>();
 
 const { tx } = useAppLocale();
+const defaultRetentionDays = 30;
 const draftEnabled = ref(props.enabled);
 const draftDays = ref(
   props.retentionDays === null ? "-1" : String(props.retentionDays),
@@ -48,7 +49,7 @@ function submitModal() {
 function activateFromEmpty() {
   emit("save", {
     enabled: true,
-    retentionDays: resolveDays(),
+    retentionDays: defaultRetentionDays,
   });
 }
 </script>
@@ -59,15 +60,13 @@ function activateFromEmpty() {
       <UIcon :name="icon" class="ds-size-icon-large" aria-hidden="true" />
     </div>
 
-    <div class="ds-monitor-empty-title-row">
-      <h3 class="ds-monitor-empty-title">{{ title }}</h3>
-    </div>
+    <h3 class="ds-monitor-empty-title">{{ title }}</h3>
 
     <p class="ds-monitor-empty-description">
       {{
         canEdit
           ? tx(
-              "Questa sezione è attualmente disattivata. Imposta la conservazione (-1 = illimitata) e attivala per iniziare a raccogliere i dati.",
+              "Questa sezione è attualmente disattivata. Attivala per iniziare a raccogliere i dati.",
             )
           : tx(
               "Questa sezione è attualmente disattivata da un amministratore di ForgIA.",
@@ -76,26 +75,6 @@ function activateFromEmpty() {
     </p>
 
     <template v-if="canEdit">
-      <div class="ds-monitor-empty-form">
-        <label class="ds-type-metadata ds-text-muted">
-          {{ tx("Conservazione") }}
-        </label>
-        <div class="ds-monitor-empty-input-wrap">
-          <AppInput
-            v-model="draftDays"
-            type="number"
-            :min="-1"
-            :max="3650"
-            :disabled="saving"
-            :aria-label="tx('Giorni di conservazione')"
-            class="w-full"
-          />
-          <span class="ds-monitor-empty-input-suffix" aria-hidden="true">
-            {{ tx("giorni") }}
-          </span>
-        </div>
-      </div>
-
       <UButton
         color="primary"
         :loading="saving"

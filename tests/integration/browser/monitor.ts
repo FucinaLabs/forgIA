@@ -50,6 +50,14 @@ export async function verifyMonitorMetricsBrowser(page: Page, base: string) {
 
   // Enable metrics via the centered disabled box button.
   await page.getByRole("button", { name: "Attiva Metriche" }).click();
+  await expect
+    .poll(async () => {
+      const s = await (
+        await api.get(`${base}/api/admin/monitor-settings`)
+      ).json();
+      return s.metricsRetentionDays;
+    })
+    .toBe(30);
   await expect(page.getByText("Turni totali", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Configura" })).toBeVisible();
 

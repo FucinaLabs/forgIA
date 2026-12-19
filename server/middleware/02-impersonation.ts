@@ -5,7 +5,14 @@ import { fail } from "../lib/security";
 import { setDiagnosticOperation } from "../domains/audit/diagnostics";
 
 export default defineEventHandler(async (event) => {
-  const path = event.path.split("?", 1)[0]!.replace(/\/+$/, "") || "/";
+  const rawPath = event.path.split("?", 1)[0] || "/";
+  let decodedPath = rawPath;
+  try {
+    decodedPath = decodeURIComponent(rawPath);
+  } catch {
+    fail(400, "Percorso non valido.");
+  }
+  const path = decodedPath.replace(/\/+/g, "/").replace(/\/+$/, "") || "/";
   if (!path.startsWith("/api/")) return;
   const isAiRead = path === "/api/ai" || path.startsWith("/api/ai/");
   if (["GET", "HEAD", "OPTIONS"].includes(event.method) && !isAiRead) return;
@@ -16,7 +23,11 @@ export default defineEventHandler(async (event) => {
   if (!actual) return;
   const preview = await activePreview(actual.sessionId);
   if (!preview) return;
-  if (preview.actorId !== actual.user.id || !actual.ready)
+  if (
+    preview.actorId !== actual.user.id ||
+    !actual.ready ||
+    !actual.user.isAdmin
+  )
     fail(403, "Sessione di impersonazione non valida.");
   if (isAiRead && ["GET", "HEAD", "OPTIONS"].includes(event.method))
     fail(
@@ -42,7 +53,10 @@ export default defineEventHandler(async (event) => {
     path.startsWith("/api/companies") ||
     path.startsWith("/api/organizations") ||
     path.endsWith("/ai-exclusions") ||
-    path === "/api/invitations/accept" ||
+    path === "/api/invitations" ||
+    path.startsWith("/api/invitations/") ||
+    path === "/api/ticketing/systems" ||
+    path.startsWith("/api/ticketing/systems/") ||
     path.startsWith("/api/setup") ||
     path.startsWith("/api/recovery") ||
     path === "/api/admin/smtp" ||

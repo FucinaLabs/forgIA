@@ -488,3 +488,27 @@ test("non-request background diagnostics and v1 normalization behave determinist
     pg.Pool.prototype.query = originalQuery;
   }
 });
+
+test("sanitizeDiagnosticText strips URL fragments, modern tokens, escaped quotes, truncated keys, and base64url path segments", async () => {
+  const { diagnosticPath, sanitizeDiagnosticText } =
+    await import("../../server/domains/audit/request-diagnostics.ts");
+  const sanitized = sanitizeDiagnosticText(
+    "https://forgia.example.com/invite#token=supersecretinvitetoken123456 " +
+      "token=ATATT3xFfGF0123456789abcdef " +
+      '{"password":"abc\\"def"} ' +
+      "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAtokenbodytruncated",
+    [],
+    400,
+  );
+  assert.equal(sanitized.includes("supersecretinvitetoken"), false);
+  assert.equal(sanitized.includes("ATATT3x"), false);
+  assert.equal(sanitized.includes('def"'), false);
+  assert.equal(sanitized.includes("MIIEowIBAAKCAQEAtokenbodytruncated"), false);
+  assert.equal(
+    diagnosticPath(
+      undefined,
+      "/api/callback/AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdef",
+    ),
+    "/api/callback/[redacted]",
+  );
+});

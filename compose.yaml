@@ -38,6 +38,15 @@ services:
       FORGIA_JIRA_CLIENT_SECRET: ${FORGIA_JIRA_CLIENT_SECRET:-}
       DATABASE_URL: postgresql://forgia:${FORGIA_DB_PASSWORD:?Impostare il segreto nel file .env}@database:5432/forgia
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Impostare il segreto nel file .env}
+      FORGIA_ENCRYPTION_KEY: ${FORGIA_ENCRYPTION_KEY:-}
+      FORGIA_ENCRYPTION_KEY_ID: ${FORGIA_ENCRYPTION_KEY_ID:-k1}
+      FORGIA_ENCRYPTION_KEYS: "${FORGIA_ENCRYPTION_KEYS:-}"
+      FORGIA_DB_CREDENTIALS_KEY: ${FORGIA_DB_CREDENTIALS_KEY:-}
+      FORGIA_REPOSITORY_HMAC_KEY: ${FORGIA_REPOSITORY_HMAC_KEY:-}
+      FORGIA_SMTP_KEY: ${FORGIA_SMTP_KEY:-}
+      FORGIA_KNOWLEDGE_KEY: ${FORGIA_KNOWLEDGE_KEY:-}
+      FORGIA_FILES_KEY: ${FORGIA_FILES_KEY:-}
+      FORGIA_DIAGNOSTICS_KEY: ${FORGIA_DIAGNOSTICS_KEY:-}
       FORGIA_BOOTSTRAP_TOKEN: ${FORGIA_BOOTSTRAP_TOKEN:?Impostare il segreto nel file .env}
       FORGIA_PI_COORDINATOR_URL: http://pi-coordinator:4319
       FORGIA_PI_TOKEN_FILE: /run/secrets/pi-runtime-token
@@ -57,6 +66,11 @@ services:
       - pi-repos:/var/lib/forgia/repos
       - forgia-files:/var/lib/forgia/files
     networks: [default, pi-control]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: ${FORGIA_APP_PIDS:-256}
+    mem_limit: ${FORGIA_APP_MEMORY_MB:-2048}m
+    cpus: ${FORGIA_APP_CPUS:-2}
     depends_on:
       runtime-secret:
         condition: service_completed_successfully
@@ -79,6 +93,9 @@ services:
       FORGIA_REPOS_DIR: /repos
       FORGIA_SESSIONS_DIR: /sessions
       FORGIA_SESSION_ENCRYPTION_KEY: ${FORGIA_SESSION_ENCRYPTION_KEY:-${BETTER_AUTH_SECRET}}
+      FORGIA_SESSION_KEY_ID: ${FORGIA_SESSION_KEY_ID:-k1}
+      FORGIA_SESSION_PREVIOUS_KEYS: "${FORGIA_SESSION_PREVIOUS_KEYS:-}"
+      FORGIA_PI_TOKEN_PREVIOUS: ${FORGIA_PI_TOKEN_PREVIOUS:-}
       PI_OFFLINE: "1"
     user: "1000:1000"
     read_only: true
@@ -127,10 +144,15 @@ services:
       options:
         max-size: "10m"
         max-file: "5"
+    user: "1000:1000"
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
-    tmpfs: [/tmp]
+    pids_limit: ${FORGIA_AI_COORDINATOR_PIDS:-64}
+    mem_limit: ${FORGIA_AI_COORDINATOR_MEMORY_MB:-512}m
+    cpus: ${FORGIA_AI_COORDINATOR_CPUS:-1}
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=${FORGIA_AI_COORDINATOR_TMP_MB:-64}m,mode=1777
     environment:
       FORGIA_AI_WORKERS: ${FORGIA_AI_WORKERS:-2}
       FORGIA_AI_QUEUE_LIMIT: ${FORGIA_AI_QUEUE_LIMIT:-4}
@@ -138,6 +160,9 @@ services:
       FORGIA_PI_TIMEOUT_MS: ${FORGIA_PI_TIMEOUT_MS:-180000}
       FORGIA_SESSIONS_DIR: /sessions
       FORGIA_SESSION_ENCRYPTION_KEY: ${FORGIA_SESSION_ENCRYPTION_KEY:-${BETTER_AUTH_SECRET}}
+      FORGIA_SESSION_KEY_ID: ${FORGIA_SESSION_KEY_ID:-k1}
+      FORGIA_SESSION_PREVIOUS_KEYS: "${FORGIA_SESSION_PREVIOUS_KEYS:-}"
+      FORGIA_PI_TOKEN_PREVIOUS: ${FORGIA_PI_TOKEN_PREVIOUS:-}
     volumes:
       - pi-token:/run/secrets:ro
       - pi-sessions:/sessions

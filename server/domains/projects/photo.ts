@@ -1,4 +1,5 @@
 import { currentOrganizationId, transaction } from "../../lib/database";
+import { recordDiagnostic } from "../audit/diagnostics";
 import { resolveLogoContent, runWithLogoFile } from "../../lib/file-storage";
 import { fail } from "../../lib/security";
 import {
@@ -21,7 +22,29 @@ export function readProjectPhoto(actorId: string, id: string) {
         [id],
       )
     ).rows[0];
-    const resolved = await resolveLogoContent(companyId, "projects", id, row);
+    const resolved = await resolveLogoContent(
+      companyId,
+      "projects",
+      id,
+      row,
+      (error) => {
+        recordDiagnostic({
+          source: "server",
+          kind: "handled",
+          referenceId: id,
+          event: "project-logo-decrypt-failed",
+          category: "unavailable",
+          summary: "Lettura o decifratura logo progetto non riuscita",
+          operation: {
+            area: "project",
+            name: "project.photo.read",
+            targetType: "project",
+            targetId: id,
+          },
+          error,
+        });
+      },
+    );
     if (!resolved) fail(404, "Immagine non disponibile.");
     return resolved;
   });
@@ -47,6 +70,7 @@ export function writeProjectPhoto(
           [id],
         );
       } else {
+        await writeLogo(company);
         await db.query("DELETE FROM forgia_project_photo WHERE project_id=$1", [
           id,
         ]);

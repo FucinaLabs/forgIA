@@ -53,6 +53,7 @@ export function configureOrganizationMigrations(
     "052_organization_knowledge.sql",
     "053_encrypted_attachments_and_knowledge.sql",
     "054_logos_filesystem_storage.sql",
+    "055_schema_integrity_and_cleanup_indexes.sql",
   ]);
   expectedBusinessMigrations = companyNames.size;
   const installationNames = new Set([
@@ -69,6 +70,7 @@ export function configureOrganizationMigrations(
     "043_organizations.sql",
     "045_organization_schemas.sql",
     "051_runtime_metrics.sql",
+    "056_installation_constraints_and_indexes.sql",
   ]);
   if (
     migrations.some(

@@ -172,7 +172,7 @@ const xLabels = computed(() => {
             :width="bar.barWidth"
             :height="bar.busyHeight"
             rx="2"
-            class="ds-status-warning"
+            class="text-warning"
             fill="currentColor"
             fill-opacity="0.85"
           />
@@ -183,7 +183,7 @@ const xLabels = computed(() => {
             :width="bar.barWidth"
             :height="bar.errHeight"
             rx="2"
-            class="ds-status-danger"
+            class="text-error"
             fill="currentColor"
             fill-opacity="0.85"
           />

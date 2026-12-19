@@ -30,6 +30,7 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm --prefix runtime ci --ignore-scripts --no-audit --no-fund
       - run: npm run check
+      - run: npm run check:dependencies
       - run: npm run build
 
   integration:

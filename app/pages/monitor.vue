@@ -201,11 +201,91 @@ watch(
 const { data, error, isPending, isFetching, isPlaceholderData, refetch } =
   useAuditLog(scope, page, filters, pageSize);
 
+const metricsRefreshMs = ref<number>(15000);
+
 const metrics = useAdminMetrics(
   computed(() => hydrationReady.value && section.value === "metrics"),
   metricsWindow,
   metricsScope,
+  metricsRefreshMs,
 );
+
+const metricsPressureWarning = computed(() => {
+  const m = metrics.data.value;
+  if (!m) return false;
+  const latestBusy = m.series.at(-1)?.busy ?? 0;
+  if (latestBusy > 0) return true;
+  const snap = m.runtime.snapshot;
+  if (!snap || snap.config.queueLimit <= 0) return false;
+  return snap.live.queuedTurns / snap.config.queueLimit >= 0.75;
+});
+
+function formatRuntimeDuration(ms: number) {
+  if (ms < 1000) return `${ms} ms`;
+  return `${(ms / 1000).toFixed(2)} s`;
+}
+
+const runtimeConfigColumns = computed(() => [
+  { accessorKey: "variable", header: tx("Variabile ENV") },
+  { accessorKey: "description", header: tx("Impostazione") },
+  { accessorKey: "value", header: tx("Valore attivo") },
+]);
+
+const runtimeConfigRows = computed(() => {
+  const snap = metrics.data.value?.runtime.snapshot;
+  if (!snap) return [];
+  const workerToolCalls = snap.workers.find(
+    (w) => typeof w.maxToolCalls === "number",
+  )?.maxToolCalls;
+  return [
+    {
+      variable: "FORGIA_AI_WORKERS",
+      description: tx("Worker AI simultanei"),
+      value: String(snap.config.concurrency),
+    },
+    {
+      variable: "FORGIA_AI_QUEUE_LIMIT",
+      description: tx("Limite coda FIFO"),
+      value: String(snap.config.queueLimit),
+    },
+    {
+      variable: "FORGIA_AI_QUEUE_TIMEOUT_MS",
+      description: tx("Timeout attesa in coda"),
+      value: formatRuntimeDuration(snap.config.queueTimeoutMs),
+    },
+    {
+      variable: "FORGIA_PI_TIMEOUT_MS",
+      description: tx("Timeout singolo turno"),
+      value: formatRuntimeDuration(snap.config.timeoutMs),
+    },
+    ...(typeof workerToolCalls === "number"
+      ? [
+          {
+            variable: "FORGIA_AI_MAX_TOOL_CALLS",
+            description: tx("Limite chiamate tool per turno"),
+            value: String(workerToolCalls),
+          },
+        ]
+      : []),
+    ...(snap.config.fixtureMode
+      ? [
+          {
+            variable: "FORGIA_PI_FIXTURE",
+            description: tx("Modalità provider fixture"),
+            value: tx("Attiva"),
+          },
+        ]
+      : []),
+  ];
+});
+
+const refreshOptions = computed(() => [
+  { label: tx("5 s"), value: 5000 },
+  { label: tx("15 s"), value: 15000 },
+  { label: tx("30 s"), value: 30000 },
+  { label: tx("60 s"), value: 60000 },
+  { label: tx("Manuale"), value: 0 },
+]);
 
 const windowOptions = computed(() => [
   { label: tx("Ultima ora"), value: "1h" },
@@ -385,10 +465,11 @@ function applyCorrelationFilter(id: string) {
               : isFetching)
         "
       >
-        <AppToolbar>
+        <div class="ds-border-b border-b pb-3 mb-3">
           <UTabs
             v-model="section"
             :content="false"
+            class="w-fit"
             :items="[
               {
                 label: tx('Audit'),
@@ -414,12 +495,22 @@ function applyCorrelationFilter(id: string) {
                       label: tx('Metriche'),
                       value: 'metrics',
                       icon: 'i-lucide-activity',
+                      ...(metricsPressureWarning
+                        ? {
+                            ui: {
+                              leadingIcon: 'text-warning',
+                              label: 'text-warning',
+                            },
+                          }
+                        : {}),
                     },
                   ]
                 : []),
             ]"
             :aria-label="tx('Sezioni di Monitor')"
           />
+        </div>
+        <AppToolbar>
           <AppSelectMenu
             v-if="section === 'logs'"
             v-model="scope"
@@ -443,6 +534,77 @@ function applyCorrelationFilter(id: string) {
               :aria-label="tx('Ambito metriche')"
               class="w-full sm:ds-w-picker"
             />
+            <AppSelectMenu
+              v-model="metricsRefreshMs"
+              :filter-label="tx('Aggiornamento')"
+              :items="refreshOptions"
+              :aria-label="tx('Intervallo aggiornamento metriche')"
+              class="w-full sm:ds-w-picker"
+            />
+            <div
+              v-if="metricsPressureWarning || runtimeConfigRows.length"
+              class="flex flex-wrap items-center ds-gap-related sm:ml-auto"
+            >
+              <UTooltip
+                v-if="metricsPressureWarning"
+                :ui="{ content: 'h-auto py-1.5 px-2.5' }"
+              >
+                <div class="inline-flex cursor-pointer items-center">
+                  <AppStatusBadge
+                    status="warning"
+                    icon="i-lucide-triangle-alert"
+                  >
+                    {{ tx("Pressione sulla coda runtime rilevata") }}
+                  </AppStatusBadge>
+                </div>
+                <template #content>
+                  <p class="max-w-64 whitespace-normal leading-snug">
+                    {{
+                      tx(
+                        "Rifiuti runtime-busy nella finestra: {value}. Valuta di aumentare FORGIA_AI_WORKERS o FORGIA_AI_QUEUE_LIMIT.",
+                        { value: metrics.data.value?.summary.turnsBusy ?? 0 },
+                      )
+                    }}
+                  </p>
+                </template>
+              </UTooltip>
+
+              <UPopover
+                v-if="runtimeConfigRows.length"
+                :content="{ align: 'end', side: 'bottom' }"
+              >
+                <UButton
+                  color="neutral"
+                  variant="outline"
+                  icon="i-lucide-settings"
+                  :label="tx('Variabili ENV')"
+                />
+                <template #content>
+                  <div class="ds-p-related w-[min(92vw,34rem)]">
+                    <AppDataTable
+                      :search="false"
+                      :paginate="false"
+                      :data="runtimeConfigRows"
+                      :columns="runtimeConfigColumns"
+                      :caption="tx('Configurazione runtime attiva')"
+                    >
+                      <template #variable-cell="{ row }">
+                        <span class="ds-font-mono">{{
+                          row.original.variable
+                        }}</span>
+                      </template>
+                      <template #value-cell="{ row }">
+                        <UBadge color="neutral" variant="soft">
+                          <span class="ds-font-mono">{{
+                            row.original.value
+                          }}</span>
+                        </UBadge>
+                      </template>
+                    </AppDataTable>
+                  </div>
+                </template>
+              </UPopover>
+            </div>
           </template>
           <template v-else>
             <AppSelectMenu

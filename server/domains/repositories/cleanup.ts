@@ -1,4 +1,4 @@
-import { lstat, opendir, rm } from "node:fs/promises";
+import { lstat, opendir, rm, rmdir } from "node:fs/promises";
 import { join } from "node:path";
 import {
   getRootDatabase,
@@ -84,7 +84,9 @@ export async function cleanupRepositoryCheckouts(): Promise<void> {
         live,
         budget,
       );
+      await rmdir(join(root, org.name, project.name)).catch(() => undefined);
       if (budget <= 0) return;
     }
+    await rmdir(join(root, org.name)).catch(() => undefined);
   }
 }

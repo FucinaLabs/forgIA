@@ -1,8 +1,13 @@
-import { closeDatabases, getRootDatabase } from "../lib/database";
+import {
+  closeDatabases,
+  evictIdleOrganizationPools,
+  getRootDatabase,
+} from "../lib/database";
 import {
   configureOrganizationMigrations,
   verifyOrganizationSchemas,
 } from "../domains/organizations/schema";
+import { reencryptRotatedRecords } from "../domains/organizations/reencrypt";
 import { migrate } from "../lib/migrations";
 import { cleanupExpiredInterviews } from "../domains/interviews/attachments";
 import { cleanupRepositoryCheckouts } from "../domains/repositories/cleanup";
@@ -74,11 +79,20 @@ export default defineNitroPlugin(async (nitro) => {
       DELETE FROM session WHERE "expiresAt" < now() - interval '1 day'
     ), verifications AS (
       DELETE FROM verification WHERE "expiresAt" < now() - interval '1 day'
+    ), impersonation_previews AS (
+      DELETE FROM public.forgia_impersonation_preview WHERE expires_at < now() - interval '1 day'
+    ), recovery_tokens AS (
+      DELETE FROM public.forgia_recovery_token
+      WHERE expires_at < now() - interval '30 days'
+         OR (used_at IS NOT NULL AND used_at < now() - interval '30 days')
+         OR (revoked_at IS NOT NULL AND revoked_at < now() - interval '30 days')
     ) DELETE FROM "rateLimit" WHERE "lastRequest" < $1`,
             [Date.now() - 86400000],
           );
           await cleanupExpiredInterviews();
           await cleanupRepositoryCheckouts();
+          await reencryptRotatedRecords();
+          await evictIdleOrganizationPools();
         },
         { missingContextReason: "Pulizia periodica schedulata in background." },
       )

@@ -6,12 +6,16 @@ import { setDiagnosticOperation } from "../domains/audit/diagnostics";
 
 export default defineEventHandler(async (event) => {
   // Authentication, bootstrap and installation management never depend on the selected company.
+  const pathname = event.path.split("?", 1)[0] || "/";
   if (
-    event.path.startsWith("/api/auth/") ||
-    event.path.startsWith("/api/companies") ||
-    event.path.startsWith("/api/organizations") ||
-    event.path.startsWith("/api/setup") ||
-    event.path.startsWith("/api/health")
+    pathname.startsWith("/api/auth/") ||
+    pathname === "/api/companies" ||
+    pathname.startsWith("/api/companies/") ||
+    pathname === "/api/organizations" ||
+    pathname.startsWith("/api/organizations/") ||
+    pathname === "/api/setup" ||
+    pathname.startsWith("/api/setup/") ||
+    pathname === "/api/health"
   )
     return;
   setDiagnosticOperation(event, { step: "middleware.organization" });

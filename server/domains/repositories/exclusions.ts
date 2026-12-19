@@ -92,14 +92,29 @@ async function repositoryFileRules(
   );
   let handle: FileHandle | undefined;
   try {
-    handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    handle = await open(
+      path,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
     const info = await handle.stat();
     if (!info.isFile() || info.size > AI_EXCLUSION_MAX_BYTES)
       fail(
         422,
         "Il file .forgiaignore deve essere un file UTF-8 di massimo 8 KiB con regole valide.",
       );
-    const bytes = await handle.readFile();
+    const buffer = Buffer.alloc(AI_EXCLUSION_MAX_BYTES + 1);
+    let totalRead = 0;
+    while (totalRead < buffer.length) {
+      const { bytesRead } = await handle.read(
+        buffer,
+        totalRead,
+        buffer.length - totalRead,
+        null,
+      );
+      if (bytesRead === 0) break;
+      totalRead += bytesRead;
+    }
+    const bytes = buffer.subarray(0, totalRead);
     if (bytes.length > AI_EXCLUSION_MAX_BYTES)
       fail(
         422,

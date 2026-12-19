@@ -127,6 +127,9 @@ const enumFields: Record<string, readonly string[]> = {
     "openai-codex",
     "anthropic",
     "github-copilot",
+    "openai",
+    "google",
+    "opencode",
     "openai-compatible",
     "fixture",
   ],
@@ -179,7 +182,6 @@ const safeQueryParams = new Set([
   "page",
   "pageSize",
   "scope",
-  "state",
   "kind",
   "action",
   "provider",
@@ -216,6 +218,9 @@ function sanitizeUrlInText(rawUrl: string): string {
       const query = next.toString();
       parsed.search = query ? `?${query}` : "";
     }
+    if (parsed.hash) {
+      parsed.hash = "#[redacted]";
+    }
     return hasCreds
       ? parsed.href.replace("://", "://[redacted]@")
       : parsed.href;
@@ -229,8 +234,9 @@ export function sanitizeDiagnosticText(
   extraSecrets: readonly string[] = [],
   maxLength = 500,
 ): string {
-  let text = raw;
-  const secrets = extraSecrets.filter((value) => value.length > 0);
+  const preLimit = Math.max(maxLength * 8, 8192);
+  let text = raw.length > preLimit ? raw.slice(0, preLimit) : raw;
+  const secrets = extraSecrets.filter((value) => value.length >= 4);
   for (const secret of [...secrets].sort((a, b) => b.length - a.length)) {
     const variants = new Set<string>([secret]);
     const jsonEscaped = JSON.stringify(secret).slice(1, -1);
@@ -244,23 +250,31 @@ export function sanitizeDiagnosticText(
       text = text.split(variant).join("[redacted]");
     }
   }
+  const keyStart = text.search(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/i);
+  if (keyStart !== -1) {
+    const keyEndMatch = text
+      .slice(keyStart)
+      .match(/-----END [A-Z0-9 ]*PRIVATE KEY-----/i);
+    text = keyEndMatch
+      ? `${text.slice(0, keyStart)}[private-key-redacted]${text.slice(keyStart + keyEndMatch.index! + keyEndMatch[0].length)}`
+      : `${text.slice(0, keyStart)}[private-key-redacted]`;
+  }
   text = text
     .replace(
-      /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/gi,
-      "[private-key-redacted]",
-    )
-    .replace(
-      /\b(?:postgres(?:ql)?|mysql|mariadb|redis|amqps?|smtps?|https?):\/\/[^\s<>"')\]]+/gi,
+      /\b(?:postgres(?:ql)?|mysql|mariadb|redis|amqps?|smtps?|git\+https?|git\+ssh|ssh|git|mongodb(?:\+srv)?|ftps?|wss?|ldaps?|https?):\/\/[^\s<>"')\]]+/gi,
       (match) => sanitizeUrlInText(match),
     )
     .replace(/\botpauth:\/\/[^\s<>"')\]]+/gi, "otpauth://[redacted]")
-    .replace(/\b(?:Bearer|Basic|Token|ApiKey)\s+[^\s,;'"}\]]+/gi, "[redacted]")
     .replace(
-      /\b(?:api[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|bootstrap[_-]?token|authorization|cookie|set-cookie|x-redmine-api-key|private-token|password|passwd|secret|totpURI|backupCodes|token)["']?\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;}\]]+)/gi,
+      /\b(?:Bearer|Basic|Digest|Negotiate|NTLM|OAuth|Token|ApiKey)\s+[^\s,;'"}\]]+/gi,
+      "[redacted]",
+    )
+    .replace(
+      /\b(?:api[_-]?key|x-api-key|x-auth-token|access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|bootstrap[_-]?token|db[_-]?password|smtp[_-]?pass(?:word)?|passphrase|session[_-]?id|csrf|authorization|cookie|set-cookie|x-redmine-api-key|private[_-]?token|password|passwd|secret|totp[_-]?uri|backup[_-]?codes|recovery[_-]?code|code[_-]?verifier|token)["']?\s*[:=]\s*(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;}\]]+)/gi,
       "credential=[redacted]",
     )
     .replace(
-      /\b(?:sk-[A-Za-z0-9_-]{8,}|oc_(?:sk|at)_[A-Za-z0-9_-]{6,}|AIza[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{8,}|glpat-[A-Za-z0-9_-]{8,}|xox[baprs]-[A-Za-z0-9-]{8,})\b/g,
+      /\b(?:sk-(?:live_|test_)?[A-Za-z0-9_-]{8,}|oc_(?:sk|at)_[A-Za-z0-9_-]{6,}|AIza[A-Za-z0-9_-]{12,}|ATATT3[A-Za-z0-9_=-]{10,}|AKIA[0-9A-Z]{16}|ya29\.[A-Za-z0-9_-]{12,}|SG\.[A-Za-z0-9_-]{12,}|npm_[A-Za-z0-9]{12,}|pypi-[A-Za-z0-9_-]{12,}|hf_[A-Za-z0-9]{12,}|gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{8,}|glpat-[A-Za-z0-9_-]{8,}|xox[baprs]-[A-Za-z0-9-]{8,})\b/g,
       "[redacted]",
     )
     .replace(
@@ -273,7 +287,10 @@ export function sanitizeDiagnosticText(
       "Failing row contains ([redacted])",
     )
     .replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, "[email]")
-    .replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, " ")
+    .replace(
+      /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,
+      " ",
+    )
     .replace(/\s+/g, " ")
     .trim();
   if (text.length > maxLength) {
@@ -403,9 +420,12 @@ export function diagnosticInputDetails(
 function isSafeStaticOrIdSegment(segment: string): boolean {
   if (!segment) return true;
   if (uuidPattern.test(segment)) return true;
-  if (segment.length > 48) return false;
-  if (/^[a-f0-9]{24,}$/i.test(segment)) return false;
-  return /^[a-zA-Z0-9_.-]+$/.test(segment);
+  if (segment.length > 32) return false;
+  if (/^[a-f0-9]{20,}$/i.test(segment)) return false;
+  // Reject base64url/random tokens (mixed case/digits/underscore/hyphen of significant length).
+  if (segment.length >= 20 && /[0-9]/.test(segment) && /[A-Za-z]/.test(segment))
+    return false;
+  return /^[a-z][a-z0-9_.-]*$/.test(segment);
 }
 
 export function diagnosticPath(
@@ -454,6 +474,17 @@ export function diagnosticPath(
     .join("/");
 }
 
+function parseSafeQueryValue(
+  value: string,
+): string | number | boolean | undefined {
+  if (value === "true" || value === "false") return value === "true";
+  if (/^\d+$/.test(value) && Number.isSafeInteger(Number(value)))
+    return Number(value);
+  if (value.length <= 80 && /^[a-zA-Z0-9_.:-]+$/.test(value))
+    return sanitizeDiagnosticText(value, [], 80);
+  return undefined;
+}
+
 export function diagnosticQuery(requestPath: string | undefined): {
   query?: Record<string, string | number | boolean>;
   omitted: DiagnosticOmittedField[];
@@ -464,30 +495,29 @@ export function diagnosticQuery(requestPath: string | undefined): {
   const params = new URLSearchParams(requestPath.slice(idx + 1));
   const query: Record<string, string | number | boolean> = {};
   const omitted: DiagnosticOmittedField[] = [];
+  const omit = (field: string, reason: string) => {
+    if (omitted.length < 12) omitted.push({ field, reason });
+  };
   let count = 0;
   for (const [key, value] of params.entries()) {
     if (sensitiveQueryParams.has(key.toLowerCase())) {
-      omitted.push({ field: `query.${key}`, reason: "sensitive-query-param" });
+      omit(`query.${key}`, "sensitive-query-param");
       continue;
     }
     if (!safeQueryParams.has(key)) {
-      omitted.push({
-        field: `query.${key}`,
-        reason: key === "q" ? "search-query-omitted" : "not-allowlisted",
-      });
+      omit(
+        `query.${key}`,
+        key === "q" ? "search-query-omitted" : "not-allowlisted",
+      );
       continue;
     }
     if (count >= 12) continue;
-    if (value === "true" || value === "false") {
-      query[key] = value === "true";
-    } else if (/^\d+$/.test(value) && Number.isSafeInteger(Number(value))) {
-      query[key] = Number(value);
-    } else if (value.length <= 80 && /^[a-zA-Z0-9_.:-]+$/.test(value)) {
-      query[key] = sanitizeDiagnosticText(value, [], 80);
-    } else {
-      omitted.push({ field: `query.${key}`, reason: "unsafe-query-value" });
+    const parsed = parseSafeQueryValue(value);
+    if (parsed === undefined) {
+      omit(`query.${key}`, "unsafe-query-value");
       continue;
     }
+    query[key] = parsed;
     count++;
   }
   return {
@@ -522,7 +552,7 @@ export function extractSafeFrames(stack: unknown): {
   if (typeof stack !== "string" || !stack.trim()) {
     return { stackStatus: "no-stack", frames: [] };
   }
-  const lines = stack.split("\n").slice(1, 50);
+  const lines = stack.slice(0, 16384).split("\n").slice(1, 50);
   const appFrames: DiagnosticStackFrame[] = [];
   const depFrames: DiagnosticStackFrame[] = [];
   for (const line of lines) {
@@ -569,11 +599,15 @@ export function extractDatabaseError(
   error: unknown,
 ): DiagnosticDatabase | undefined {
   const seen = new Set<unknown>();
-  const queue: unknown[] = [error];
-  while (queue.length) {
-    const current = queue.shift();
+  const queue: { node: unknown; depth: number }[] = [{ node: error, depth: 0 }];
+  let visited = 0;
+  while (queue.length && visited < 16) {
+    const entry = queue.shift()!;
+    const current = entry.node;
     if (!current || typeof current !== "object" || seen.has(current)) continue;
+    if (entry.depth > 5) continue;
     seen.add(current);
+    visited++;
     const value = current as Record<string, unknown>;
     const code = safeIdentifier(value.code, 16);
     const isPg =
@@ -605,8 +639,14 @@ export function extractDatabaseError(
       };
       if (Object.keys(db).length) return db;
     }
-    if (Array.isArray(value.errors)) queue.push(...value.errors.slice(0, 6));
-    if (value.cause !== undefined) queue.push(value.cause);
+    if (Array.isArray(value.errors)) {
+      for (const child of value.errors.slice(0, 6)) {
+        queue.push({ node: child, depth: entry.depth + 1 });
+      }
+    }
+    if (value.cause !== undefined) {
+      queue.push({ node: value.cause, depth: entry.depth + 1 });
+    }
   }
   return undefined;
 }

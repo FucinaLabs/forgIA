@@ -211,6 +211,43 @@ function sessionEncryptionSecret(): string | undefined {
   );
 }
 
+const KEY_ID_RE = /^[a-zA-Z0-9_-]{1,32}$/;
+
+function sessionKeyOptions(): {
+  keyId: string;
+  previousKeys: Record<string, string>;
+} {
+  const keyId = process.env.FORGIA_SESSION_KEY_ID?.trim() || "k1";
+  if (!KEY_ID_RE.test(keyId)) {
+    throw new Error("session-key-id-invalid");
+  }
+  const previousKeys: Record<string, string> = {};
+  const raw = process.env.FORGIA_SESSION_PREVIOUS_KEYS?.trim();
+  if (raw) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      throw new Error("session-previous-keys-invalid");
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error("session-previous-keys-invalid");
+    }
+    for (const [id, secret] of Object.entries(parsed)) {
+      if (
+        !KEY_ID_RE.test(id) ||
+        id === keyId ||
+        typeof secret !== "string" ||
+        secret.length < 32
+      ) {
+        throw new Error("session-previous-keys-invalid");
+      }
+      previousKeys[id] = secret;
+    }
+  }
+  return { keyId, previousKeys };
+}
+
 async function openInterviewSessionManager(
   input: InterviewInput,
   workspaceCwd: string,
@@ -225,20 +262,21 @@ async function openInterviewSessionManager(
       persistAndCleanup: async () => {},
     };
   }
+  const sessionEpoch = input.sessionEpoch ?? 0;
   const sessionKey = input.sessionKey;
   const sessionDir = join(sessionsRoot, sessionKey);
-  const sessionFile = join(
-    sessionDir,
-    `epoch-${input.sessionEpoch ?? 0}.jsonl`,
-  );
-  await mkdir(sessionDir, { recursive: true });
+  const sessionFile = join(sessionDir, `epoch-${sessionEpoch}.jsonl`);
+  await mkdir(sessionDir, { recursive: true, mode: 0o700 });
   const secret = sessionEncryptionSecret();
+  const keyOptions = sessionKeyOptions();
   const tempDir = await mkdtemp(join(tmpdir(), "forgia-session-"));
-  const tempFile = join(tempDir, `epoch-${input.sessionEpoch ?? 0}.jsonl`);
+  const tempFile = join(tempDir, `epoch-${sessionEpoch}.jsonl`);
   const existing = await readDecryptedSessionFile(
     sessionFile,
     secret,
     sessionKey,
+    sessionEpoch,
+    keyOptions,
   );
   if (existing) await writeFile(tempFile, existing, { mode: 0o600 });
   const sessionManager = SessionManager.open(tempFile, tempDir, workspaceCwd);
@@ -247,13 +285,33 @@ async function openInterviewSessionManager(
     persistAndCleanup: async () => {
       try {
         const updated = await readFile(tempFile).catch(() => null);
-        if (updated) {
-          await writeEncryptedSessionFile(
-            sessionFile,
-            updated,
-            secret,
-            sessionKey,
-          );
+        if (updated && updated.length > 0) {
+          const firstNewline = updated.indexOf(10);
+          const firstLine = (
+            firstNewline === -1 ? updated : updated.subarray(0, firstNewline)
+          )
+            .toString("utf8")
+            .trim();
+          let validHeader = false;
+          try {
+            const parsed: unknown = JSON.parse(firstLine);
+            validHeader =
+              typeof parsed === "object" &&
+              parsed !== null &&
+              !Array.isArray(parsed);
+          } catch {
+            validHeader = false;
+          }
+          if (validHeader) {
+            await writeEncryptedSessionFile(
+              sessionFile,
+              updated,
+              secret,
+              sessionKey,
+              sessionEpoch,
+              keyOptions.keyId,
+            );
+          }
         }
       } finally {
         await rm(tempDir, { recursive: true, force: true });

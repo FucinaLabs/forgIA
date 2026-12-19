@@ -385,6 +385,8 @@ export async function openRuntimeStream(
   if (!config.piCoordinatorUrl || !config.piTokenFile) return null;
   try {
     const token = (await readFile(config.piTokenFile, "utf8")).trim();
+    const timeoutSignal = AbortSignal.timeout(config.piTimeoutMs + 30000);
+    const combinedSignal = AbortSignal.any([signal, timeoutSignal]);
     const response = await fetch(
       new URL(`/stream/${jobId}`, config.piCoordinatorUrl),
       {
@@ -394,7 +396,7 @@ export async function openRuntimeStream(
           accept: "text/event-stream",
         },
         redirect: "error",
-        signal,
+        signal: combinedSignal,
       },
     );
     return response.ok && response.body ? response : null;

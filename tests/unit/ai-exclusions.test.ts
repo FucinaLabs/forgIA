@@ -104,3 +104,51 @@ test("Checkout sweep preserves live, recent, symlinked and recoverable resources
   assert.equal(await sweepProjectCheckouts(directory, new Set([live]), 100), 1);
   await access(join(directory, live, "source.ts"));
 });
+
+test(
+  "captureExclusionPolicy rejects a FIFO .forgiaignore without blocking",
+  { timeout: 5000 },
+  async (t) => {
+    const { spawnSync } = await import("node:child_process");
+    const root = await mkdtemp(join(tmpdir(), "forgia-fifo-ignore-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    process.env.DATABASE_URL = "postgresql://forgia:test@127.0.0.1:5432/forgia";
+    process.env.BETTER_AUTH_SECRET = "s".repeat(40);
+    process.env.FORGIA_BOOTSTRAP_TOKEN = "b".repeat(40);
+    process.env.FORGIA_REPOS_DIR = root;
+
+    const { repositoryCheckoutPath } =
+      await import("../../server/domains/repositories/git");
+    const { captureExclusionPolicy } =
+      await import("../../server/domains/repositories/exclusions");
+
+    const orgId = "00000000-0000-4000-8000-000000000001";
+    const projectId = "00000000-0000-4000-8000-000000000002";
+    const repoId = "00000000-0000-4000-8000-000000000003";
+    const checkout = repositoryCheckoutPath(orgId, projectId, repoId);
+    await mkdir(checkout, { recursive: true });
+    const mkfifo = spawnSync("mkfifo", [join(checkout, ".forgiaignore")]);
+    assert.equal(mkfifo.status, 0, mkfifo.stderr?.toString());
+
+    const fakeDb = {
+      query: async (sql: string) => {
+        if (sql.includes("FROM forgia_repository"))
+          return { rows: [{ id: repoId, rules: [] }] };
+        if (sql.includes("FROM forgia_ai_exclusions"))
+          return { rows: [{ rules: [], revision: 0 }] };
+        if (sql.includes("forgia.organization_id"))
+          return { rows: [{ id: orgId }] };
+        throw new Error(`Unexpected SQL: ${sql}`);
+      },
+    } as unknown as import("pg").PoolClient;
+
+    await assert.rejects(
+      () => captureExclusionPolicy(fakeDb, projectId),
+      (error: unknown) =>
+        typeof error === "object" &&
+        error !== null &&
+        "statusCode" in error &&
+        (error as { statusCode: number }).statusCode === 422,
+    );
+  },
+);

@@ -242,6 +242,16 @@ export async function verifyPreferencesBrowser(
     true,
     "An error notification follows the custom palette",
   );
+  await page.locator(".forgia-notification button").evaluateAll((buttons) => {
+    for (const button of buttons) {
+      if (button instanceof HTMLElement) button.click();
+    }
+  });
+  await page
+    .locator(".forgia-notification")
+    .first()
+    .waitFor({ state: "hidden" })
+    .catch(() => undefined);
   await editor.getByRole("button", { name: "Annulla", exact: true }).click();
   await editor.waitFor({ state: "hidden" });
   await page.reload();

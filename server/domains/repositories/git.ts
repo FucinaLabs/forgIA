@@ -175,6 +175,7 @@ export async function remoteGit(
       "http.lowSpeedLimit": "1",
       "http.lowSpeedTime": "15",
       "core.hooksPath": "/dev/null",
+      "core.symlinks": "false",
     };
     if (process.env.FORGIA_GIT_CA_FILE)
       config["http.sslCAInfo"] = process.env.FORGIA_GIT_CA_FILE;
@@ -382,6 +383,8 @@ export async function remoteGit(
     });
     fail(422, gitFailureMessages[reason]);
   } finally {
-    await rm(directory, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true }).catch(
+      () => undefined,
+    );
   }
 }

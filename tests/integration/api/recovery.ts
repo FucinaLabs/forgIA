@@ -299,7 +299,12 @@ export async function verifyRecoveryBrowser(
     await page
       .getByRole("button", { name: "Invia link di recupero", exact: true })
       .click();
-    await page.getByText("Richiesta elaborata", { exact: true }).waitFor();
+    await page
+      .getByText(
+        "Per recuperare la password è necessario configurare l’SMTP di sistema.",
+        { exact: true },
+      )
+      .waitFor();
 
     // Complete admin-issued password recovery link.
     await page.goto(recoveryLink);

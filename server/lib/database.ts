@@ -14,21 +14,45 @@ export function getRootDatabase() {
   }));
 }
 
-const companyPools = new Map<string, pg.Pool>();
+const companyPools = new Map<string, { pool: pg.Pool; lastUsedAt: number }>();
 export function getOrganizationDatabase(id: string, schema: string) {
   if (!/^organization_[a-z0-9_]+$/.test(schema) || !/^[a-f0-9-]{36}$/.test(id))
     throw new Error("Invalid company database scope");
-  let database = companyPools.get(id);
-  if (!database) {
-    database = new pg.Pool({
-      connectionString: getConfig().databaseUrl,
-      max: 5,
-      idleTimeoutMillis: 30000,
-      options: `-c search_path=${schema}${schema === "organization_default" ? ",public" : ""} -c forgia.organization_id=${id}`,
-    });
-    companyPools.set(id, database);
+  let entry = companyPools.get(id);
+  if (!entry) {
+    entry = {
+      pool: new pg.Pool({
+        connectionString: getConfig().databaseUrl,
+        max: 5,
+        idleTimeoutMillis: 30000,
+        options: `-c search_path=${schema}${schema === "organization_default" ? ",public" : ""} -c forgia.organization_id=${id}`,
+      }),
+      lastUsedAt: Date.now(),
+    };
+    companyPools.set(id, entry);
+  } else {
+    entry.lastUsedAt = Date.now();
   }
-  return database;
+  return entry.pool;
+}
+
+export async function evictIdleOrganizationPools(
+  maxIdleMs = 30 * 60 * 1000,
+): Promise<number> {
+  const cutoff = Date.now() - maxIdleMs;
+  const victims: pg.Pool[] = [];
+  for (const [id, entry] of companyPools) {
+    if (
+      entry.lastUsedAt < cutoff &&
+      entry.pool.totalCount === entry.pool.idleCount &&
+      entry.pool.waitingCount === 0
+    ) {
+      companyPools.delete(id);
+      victims.push(entry.pool);
+    }
+  }
+  await Promise.all(victims.map((value) => value.end().catch(() => undefined)));
+  return victims.length;
 }
 export function getDatabase() {
   const event = getContext<{ event: H3Event }>("nitro-app").tryUse()?.event;
@@ -51,7 +75,7 @@ export async function closeDatabases() {
   await Promise.all([
     pool?.end(),
     lockPool?.end(),
-    ...[...companyPools.values()].map((value) => value.end()),
+    ...[...companyPools.values()].map((value) => value.pool.end()),
   ]);
 }
 

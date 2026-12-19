@@ -48,6 +48,15 @@ test("Session inventory has a grace period and pruning retains the current epoch
   await access(join(root, oldId, "epoch-1.jsonl"));
   await access(join(root, oldId, "epoch-2.jsonl"));
   await access(join(root, newId, "epoch-0.jsonl"));
+
+  const staleTmp = join(root, oldId, "epoch-1.jsonl.abcdef012345.tmp");
+  const freshTmp = join(root, oldId, "epoch-1.jsonl.1234567890ab.tmp");
+  await writeFile(staleTmp, "orphan");
+  await writeFile(freshTmp, "active");
+  await utimes(staleTmp, old, old);
+  await pruneSessionEpochs(root, oldId, 1);
+  await assert.rejects(access(staleTmp));
+  await access(freshTmp);
 });
 
 test("Session files encrypt and decrypt with installation secret and sessionKey", async (t) => {
@@ -58,21 +67,95 @@ test("Session files encrypt and decrypt with installation secret and sessionKey"
   const sessionKey = "00000000-0000-4000-8000-000000000010";
   const plaintext = Buffer.from('{"type":"session","id":"1"}\n', "utf8");
 
-  await writeEncryptedSessionFile(file, plaintext, secret, sessionKey);
-  const decrypted = await readDecryptedSessionFile(file, secret, sessionKey);
+  await writeEncryptedSessionFile(file, plaintext, secret, sessionKey, 2, "k2");
+  const decrypted = await readDecryptedSessionFile(
+    file,
+    secret,
+    sessionKey,
+    2,
+    {
+      keyId: "k2",
+    },
+  );
   assert.deepEqual(decrypted, plaintext);
 
-  const encrypted = encryptSessionPayload(plaintext, secret, sessionKey);
+  const encrypted = encryptSessionPayload(
+    plaintext,
+    secret,
+    sessionKey,
+    2,
+    "k2",
+  );
   assert.notDeepEqual(encrypted, plaintext);
+  assert.equal(encrypted.subarray(0, 6).toString("ascii"), "FGENC3");
   assert.throws(() =>
     decryptSessionPayload(
       encrypted,
       secret,
       "00000000-0000-4000-8000-000000000011",
+      2,
+      { keyId: "k2" },
     ),
   );
   assert.throws(() =>
-    decryptSessionPayload(encrypted, "wrong-secret", sessionKey),
+    decryptSessionPayload(encrypted, secret, sessionKey, 1, { keyId: "k2" }),
+  );
+  assert.throws(() =>
+    decryptSessionPayload(encrypted, "wrong-secret", sessionKey, 2, {
+      keyId: "k2",
+    }),
+  );
+
+  // Rotation: FGENC3 encrypted under k1 decrypts with k2 active + previousKeys.
+  const oldSecret = "o".repeat(40);
+  const rotatedSource = encryptSessionPayload(
+    plaintext,
+    oldSecret,
+    sessionKey,
+    2,
+    "k1",
+  );
+  assert.deepEqual(
+    decryptSessionPayload(rotatedSource, secret, sessionKey, 2, {
+      keyId: "k2",
+      previousKeys: { k1: oldSecret },
+    }),
+    plaintext,
+  );
+
+  // Legacy FGENC2 payload (without keyId) remains readable.
+  const { createCipheriv, hkdfSync, randomBytes } = await import("node:crypto");
+  const v1Key = Buffer.from(
+    hkdfSync("sha256", secret, sessionKey, "forgia-pi-session-v1", 32),
+  );
+  const v2Iv = randomBytes(12);
+  const v2Cipher = createCipheriv("aes-256-gcm", v1Key, v2Iv);
+  v2Cipher.setAAD(Buffer.from(`${sessionKey}:2`, "utf8"));
+  const v2Body = Buffer.concat([v2Cipher.update(plaintext), v2Cipher.final()]);
+  const v2Payload = Buffer.concat([
+    Buffer.from("FGENC2", "ascii"),
+    v2Iv,
+    v2Cipher.getAuthTag(),
+    v2Body,
+  ]);
+  assert.deepEqual(
+    decryptSessionPayload(v2Payload, secret, sessionKey, 2),
+    plaintext,
+  );
+
+  // Legacy FGENC1 payload (without AAD) remains readable.
+  const v1Iv = randomBytes(12);
+  const v1Cipher = createCipheriv("aes-256-gcm", v1Key, v1Iv);
+  const v1Body = Buffer.concat([v1Cipher.update(plaintext), v1Cipher.final()]);
+  const v1Payload = Buffer.concat([
+    Buffer.from("FGENC1", "ascii"),
+    v1Iv,
+    v1Cipher.getAuthTag(),
+    v1Body,
+  ]);
+  assert.deepEqual(
+    decryptSessionPayload(v1Payload, secret, sessionKey, 99),
+    plaintext,
   );
 
   const legacyFile = join(root, "legacy.jsonl");
@@ -80,6 +163,10 @@ test("Session files encrypt and decrypt with installation secret and sessionKey"
   assert.deepEqual(
     await readDecryptedSessionFile(legacyFile, secret, sessionKey),
     plaintext,
+  );
+  assert.throws(
+    () => decryptSessionPayload(Buffer.from("FGENC3short"), secret, sessionKey),
+    /session-payload-corrupt/,
   );
 });
 

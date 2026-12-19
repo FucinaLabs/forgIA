@@ -1,5 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  copyFile,
+  mkdir,
+  open,
+  readFile,
+  rename,
+  rm,
+} from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { getConfig } from "./config";
 import { decryptBytes, encryptBytes } from "./encryption";
@@ -15,23 +23,137 @@ export function storageFilePath(segments: string[]): string {
   return join(getConfig().filesDir, ...segments);
 }
 
+async function fsyncDirectory(dir: string): Promise<void> {
+  const handle = await open(dir, "r").catch(() => null);
+  if (!handle) return;
+  try {
+    await handle.sync().catch(() => undefined);
+  } finally {
+    await handle.close().catch(() => undefined);
+  }
+}
+
+async function writeFileDurable(path: string, data: Buffer): Promise<void> {
+  const handle = await open(path, "w", 0o600);
+  try {
+    await handle.writeFile(data);
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+}
+
+async function prepareEncryptedStaging(
+  segments: string[],
+  purpose: string,
+  aad: string,
+  payload: Buffer,
+): Promise<{ target: string; parent: string; staging: string }> {
+  const target = storageFilePath(segments);
+  const parent = dirname(target);
+  await mkdir(parent, { recursive: true, mode: 0o700 });
+  const encrypted = encryptBytes(payload, purpose, aad);
+  const staging = join(parent, `.tmp-${randomUUID()}`);
+  await writeFileDurable(staging, encrypted);
+  return { target, parent, staging };
+}
+
 export async function writeEncryptedStorageFile(
   segments: string[],
   purpose: string,
   aad: string,
   payload: Buffer,
 ): Promise<void> {
+  let staging = "";
+  try {
+    const prepared = await prepareEncryptedStaging(
+      segments,
+      purpose,
+      aad,
+      payload,
+    );
+    staging = prepared.staging;
+    await rename(prepared.staging, prepared.target);
+    await fsyncDirectory(prepared.parent);
+  } catch (error) {
+    if (staging) await rm(staging, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+async function replaceEncryptedStorageFileWithBackup(
+  segments: string[],
+  purpose: string,
+  aad: string,
+  payload: Buffer,
+): Promise<{ backupPath: string | null }> {
+  let staging = "";
+  let backupPath: string | null = null;
+  try {
+    const prepared = await prepareEncryptedStaging(
+      segments,
+      purpose,
+      aad,
+      payload,
+    );
+    staging = prepared.staging;
+    const backup = join(prepared.parent, `.bak-${randomUUID()}`);
+    try {
+      await copyFile(prepared.target, backup);
+      await chmod(backup, 0o600).catch(() => undefined);
+      backupPath = backup;
+    } catch (error) {
+      if (!(
+        error instanceof Error &&
+        "code" in error &&
+        error.code === "ENOENT"
+      )) {
+        throw error;
+      }
+    }
+    await rename(prepared.staging, prepared.target);
+    await fsyncDirectory(prepared.parent);
+    return { backupPath };
+  } catch (error) {
+    if (staging) await rm(staging, { force: true }).catch(() => undefined);
+    if (backupPath)
+      await rm(backupPath, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+async function backupAndDeleteStorageFile(
+  segments: string[],
+): Promise<{ backupPath: string | null }> {
   const target = storageFilePath(segments);
   const parent = dirname(target);
-  await mkdir(parent, { recursive: true, mode: 0o700 });
-  const encrypted = encryptBytes(payload, purpose, aad);
-  const staging = join(parent, `.tmp-${randomUUID()}`);
+  const backup = join(parent, `.bak-${randomUUID()}`);
+  let backupPath: string | null = null;
   try {
-    await writeFile(staging, encrypted, { mode: 0o600 });
-    await rename(staging, target);
+    await copyFile(target, backup);
+    await chmod(backup, 0o600).catch(() => undefined);
+    backupPath = backup;
   } catch (error) {
-    await rm(staging, { force: true }).catch(() => undefined);
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+      return { backupPath: null };
+    }
     throw error;
+  }
+  await rm(target, { force: true });
+  await fsyncDirectory(parent);
+  return { backupPath };
+}
+
+async function restoreOrDeleteStorageFile(
+  segments: string[],
+  backupPath: string | null,
+): Promise<void> {
+  const target = storageFilePath(segments);
+  if (backupPath) {
+    await rename(backupPath, target).catch(() => undefined);
+    await fsyncDirectory(dirname(target));
+  } else {
+    await rm(target, { force: true }).catch(() => undefined);
   }
 }
 
@@ -114,10 +236,14 @@ export async function resolveLogoContent(
   kind: "organization" | "clients" | "projects",
   resourceId: string | undefined,
   row: { storedOnDisk: boolean; content: Buffer | null } | undefined,
+  onError?: (error: unknown) => void,
 ): Promise<Buffer | null> {
   if (!row) return null;
   if (row.storedOnDisk) {
-    return readEncryptedLogoFile(companyId, kind, resourceId).catch(() => null);
+    return readEncryptedLogoFile(companyId, kind, resourceId).catch((error) => {
+      onError?.(error);
+      return null;
+    });
   }
   return row.content;
 }
@@ -128,20 +254,30 @@ export async function runWithLogoFile(
   content: Buffer | null,
   persist: (writeLogo: (companyId: string) => Promise<void>) => Promise<string>,
 ): Promise<{ ok: true }> {
-  let writtenCompanyId: string | undefined;
+  let mutated: { segments: string[]; backupPath: string | null } | undefined;
   try {
-    const companyId = await persist(async (company) => {
-      if (!content) return;
-      await writeEncryptedLogoFile(company, kind, resourceId, content);
-      writtenCompanyId = company;
+    await persist(async (company) => {
+      const segments = logoSegments(company, kind, resourceId);
+      if (content) {
+        const { backupPath } = await replaceEncryptedStorageFileWithBackup(
+          segments,
+          "resource-logo",
+          logoAad(company, kind, resourceId),
+          content,
+        );
+        mutated = { segments, backupPath };
+      } else {
+        const { backupPath } = await backupAndDeleteStorageFile(segments);
+        mutated = { segments, backupPath };
+      }
     });
-    if (!content) {
-      await deleteEncryptedLogoFile(companyId, kind, resourceId);
+    if (mutated?.backupPath) {
+      await rm(mutated.backupPath, { force: true }).catch(() => undefined);
     }
     return { ok: true };
   } catch (error) {
-    if (writtenCompanyId) {
-      await deleteEncryptedLogoFile(writtenCompanyId, kind, resourceId);
+    if (mutated) {
+      await restoreOrDeleteStorageFile(mutated.segments, mutated.backupPath);
     }
     throw error;
   }

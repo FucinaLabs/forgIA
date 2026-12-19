@@ -32,7 +32,7 @@ function formatTokens(count: number) {
 const workerColumns = computed(() => [
   { accessorKey: "address", header: tx("Indirizzo worker") },
   { accessorKey: "status", header: tx("Stato") },
-  { accessorKey: "turns", header: tx("Turni") },
+  { accessorKey: "turns", header: tx("Turni (ok / errori)") },
   { accessorKey: "memory", header: tx("Memoria RSS") },
   { accessorKey: "uptime", header: tx("Uptime") },
 ]);
@@ -116,21 +116,33 @@ const summaryCards = computed(() => {
   return [
     {
       label: tx("Turni totali"),
+      info: tx(
+        "Numero complessivo di richieste inviate all'AI nel periodo selezionato (prima domanda e risposte successive), indipendentemente dall'esito.",
+      ),
       value: String(s.turnsTotal),
       hint: tx("Successo: {value}%", { value: s.successRatePercent }),
     },
     {
       label: tx("Rifiuti busy / Timeout"),
+      info: tx(
+        "Busy indica i turni rifiutati perché tutti i worker e la coda erano pieni (runtime-busy). Timeout indica i turni scaduti in attesa in coda o durante l'elaborazione.",
+      ),
       value: `${s.turnsBusy} / ${s.turnsTimeout}`,
       hint: tx("Altri errori: {value}", { value: s.turnsFailed }),
     },
     {
       label: tx("Latenza media / P95"),
+      info: tx(
+        "Tempo medio di risposta dell'AI. P95 indica il tempo massimo impiegato da quasi tutti i turni (19 su 20), escludendo i casi più lenti.",
+      ),
       value: `${formatDuration(s.avgDurationMs)} / ${formatDuration(s.p95DurationMs)}`,
       hint: tx("Durata complessiva turno"),
     },
     {
       label: tx("Token consumati"),
+      info: tx(
+        "Totale dei token inviati al modello (In) e generati dal modello (Out) nei turni del periodo selezionato.",
+      ),
       value: formatTokens(s.inputTokens + s.outputTokens),
       hint: tx("In: {value0} · Out: {value1}", {
         value0: formatTokens(s.inputTokens),
@@ -146,11 +158,17 @@ const runtimeCards = computed(() => {
   return [
     {
       label: tx("Turni attivi / Worker"),
+      info: tx(
+        "Quanti turni AI sono in elaborazione in questo istante rispetto ai worker disponibili in parallelo.",
+      ),
       value: `${snap.live.activeTurns} / ${snap.config.concurrency}`,
       hint: tx("Worker rilevati: {value}", { value: snap.workers.length }),
     },
     {
       label: tx("Coda attuale / Limite"),
+      info: tx(
+        "Quante richieste stanno aspettando un worker libero rispetto al massimo consentito in coda prima di restituire runtime-busy.",
+      ),
       value: `${snap.live.queuedTurns} / ${snap.config.queueLimit}`,
       hint: tx("Picco coda dall'avvio: {value}", {
         value: snap.live.maxQueueDepth,
@@ -158,6 +176,9 @@ const runtimeCards = computed(() => {
     },
     {
       label: tx("Memoria coordinator (RSS)"),
+      info: tx(
+        "RAM totale occupata dal processo coordinator che gestisce la coda e smista i turni ai worker. Heap è la parte usata da JavaScript.",
+      ),
       value: formatBytes(snap.memory.rssBytes),
       hint: tx("Heap: {value}", {
         value: formatBytes(snap.memory.heapUsedBytes),
@@ -165,6 +186,9 @@ const runtimeCards = computed(() => {
     },
     {
       label: tx("Contatori dall'avvio"),
+      info: tx(
+        "Turni completati con successo rispetto al totale ricevuto dall'ultimo avvio del coordinator (si azzera al riavvio).",
+      ),
       value: `${snap.counters.turnsSucceeded} / ${snap.counters.turnsTotal}`,
       hint: tx("Busy: {value0} · Timeout coda: {value1}", {
         value0: snap.counters.turnsBusy,
@@ -182,30 +206,29 @@ const runtimeCards = computed(() => {
     </p>
 
     <template v-if="data">
-      <div
-        v-if="data.summary.turnsBusy > 0 || queueRatioWarning"
-        class="ds-bg-elevated ds-outline ds-border ds-radius-container ds-p-related flex flex-wrap items-center ds-gap-related"
-      >
-        <AppStatusBadge status="warning" icon="i-lucide-triangle-alert">
-          {{ tx("Pressione sulla coda runtime rilevata") }}
-        </AppStatusBadge>
-        <span class="ds-type-metadata ds-text-muted">
-          {{
-            tx(
-              "Rifiuti runtime-busy nella finestra: {value}. Valuta di aumentare FORGIA_AI_WORKERS o FORGIA_AI_QUEUE_LIMIT.",
-              { value: data.summary.turnsBusy },
-            )
-          }}
-        </span>
-      </div>
-
       <div class="grid min-w-0 ds-gap-related sm:grid-cols-2 lg:grid-cols-4">
         <div
           v-for="card in summaryCards"
           :key="card.label"
           class="ds-bg-elevated ds-outline ds-border ds-radius-container ds-p-related ds-stack-micro"
         >
-          <span class="ds-type-metadata ds-text-muted">{{ card.label }}</span>
+          <div class="flex items-center ds-gap-micro">
+            <span class="ds-type-metadata ds-text-muted">{{ card.label }}</span>
+            <UTooltip :ui="{ content: 'h-auto py-1.5 px-2.5' }">
+              <button
+                type="button"
+                class="ds-text-muted inline-flex cursor-pointer items-center"
+                :aria-label="card.info"
+              >
+                <UIcon name="i-lucide-info" class="size-3.5" aria-hidden="true" />
+              </button>
+              <template #content>
+                <p class="max-w-64 whitespace-normal leading-snug">
+                  {{ card.info }}
+                </p>
+              </template>
+            </UTooltip>
+          </div>
           <p class="ds-type-metric ds-font-mono">{{ card.value }}</p>
           <span class="ds-type-metadata ds-text-muted">{{ card.hint }}</span>
         </div>
@@ -252,8 +275,28 @@ const runtimeCards = computed(() => {
               :key="card.label"
               class="ds-bg-elevated ds-outline ds-border ds-radius-container ds-p-related ds-stack-micro"
             >
-              <dt class="ds-type-metadata ds-text-muted">
-                {{ card.label }}
+              <dt class="flex items-center ds-gap-micro">
+                <span class="ds-type-metadata ds-text-muted">
+                  {{ card.label }}
+                </span>
+                <UTooltip :ui="{ content: 'h-auto py-1.5 px-2.5' }">
+                  <button
+                    type="button"
+                    class="ds-text-muted inline-flex cursor-pointer items-center"
+                    :aria-label="card.info"
+                  >
+                    <UIcon
+                      name="i-lucide-info"
+                      class="size-3.5"
+                      aria-hidden="true"
+                    />
+                  </button>
+                  <template #content>
+                    <p class="max-w-64 whitespace-normal leading-snug">
+                      {{ card.info }}
+                    </p>
+                  </template>
+                </UTooltip>
               </dt>
               <dd class="ds-type-metric ds-font-mono">{{ card.value }}</dd>
               <dd class="ds-type-metadata ds-text-muted">{{ card.hint }}</dd>
@@ -320,22 +363,17 @@ const runtimeCards = computed(() => {
             </template>
           </AppDataTable>
 
-          <AppDataTable
-            :search="false"
-            :paginate="false"
-            :data="runtimeConfigRows"
-            :columns="configColumns"
-            :caption="tx('Configurazione runtime attiva')"
-          >
-            <template #variable-cell="{ row }">
-              <span class="ds-font-mono">{{ row.original.variable }}</span>
-            </template>
-            <template #value-cell="{ row }">
-              <UBadge color="neutral" variant="soft">
-                <span class="ds-font-mono">{{ row.original.value }}</span>
-              </UBadge>
-            </template>
-          </AppDataTable>
+          <div class="flex flex-wrap items-center ds-gap-related">
+            <AppStatusBadge status="success" icon="i-lucide-check-circle">
+              {{ tx("Idle") }}
+            </AppStatusBadge>
+            <AppStatusBadge status="warning" icon="i-lucide-cpu">
+              {{ tx("Occupato") }}
+            </AppStatusBadge>
+            <AppStatusBadge status="error" icon="i-lucide-octagon-alert">
+              {{ tx("Non raggiungibile") }}
+            </AppStatusBadge>
+          </div>
         </template>
       </AppSection>
 

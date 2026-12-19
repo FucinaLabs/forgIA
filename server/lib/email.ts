@@ -31,20 +31,24 @@ export async function sendInvitation(
   smtpOverride?: SmtpSettings,
 ) {
   const { smtp, transport } = await createSmtpTransport(smtpOverride);
-  await transport.sendMail({
-    from: smtp.from,
-    to: email,
-    subject: translateMessage(locale, "Invito a {instanceName} su ForgIA", {
-      instanceName,
-    }),
-    text: translateMessage(
-      locale,
-      "Sei stato invitato a {instanceName}.\n\nAccetta l'invito: {link}\n\nL'invito è personale, utilizzabile una sola volta e scade il {expiresAt}. Per accedere dovrai configurare un'app autenticatore.\n\nSe non ti aspettavi questo invito, ignora il messaggio.",
-      { instanceName, link, expiresAt: expiresAt.toISOString() },
-    ),
-    disableFileAccess: true,
-    disableUrlAccess: true,
-  });
+  try {
+    await transport.sendMail({
+      from: smtp.from,
+      to: email,
+      subject: translateMessage(locale, "Invito a {instanceName} su ForgIA", {
+        instanceName,
+      }),
+      text: translateMessage(
+        locale,
+        "Sei stato invitato a {instanceName}.\n\nAccetta l'invito: {link}\n\nL'invito è personale, utilizzabile una sola volta e scade il {expiresAt}. Per accedere dovrai configurare un'app autenticatore.\n\nSe non ti aspettavi questo invito, ignora il messaggio.",
+        { instanceName, link, expiresAt: expiresAt.toISOString() },
+      ),
+      disableFileAccess: true,
+      disableUrlAccess: true,
+    });
+  } finally {
+    transport.close();
+  }
 }
 
 export async function sendRecoveryEmail(
@@ -60,20 +64,24 @@ export async function sendRecoveryEmail(
   const bodyKey = resetMfa
     ? "È stato generato un link per reimpostare password e autenticazione a due fattori su {instanceName}.\n\nCompleta il recupero: {link}\n\nIl link è personale, utilizzabile una sola volta e scade il {expiresAt}. Al termine dovrai configurare una nuova app autenticatore.\n\nSe non hai richiesto questa operazione, contatta un amministratore."
     : "È stato richiesto il recupero della password per il tuo account su {instanceName}.\n\nImposta una nuova password: {link}\n\nIl link è personale, utilizzabile una sola volta e scade il {expiresAt}.\n\nSe non hai richiesto questa operazione, puoi ignorare questo messaggio.";
-  await transport.sendMail({
-    from: smtp.from,
-    to: email,
-    subject: translateMessage(
-      locale,
-      "Recupero accesso a {instanceName} su ForgIA",
-      { instanceName },
-    ),
-    text: translateMessage(locale, bodyKey, {
-      instanceName,
-      link,
-      expiresAt: expiresAt.toISOString(),
-    }),
-    disableFileAccess: true,
-    disableUrlAccess: true,
-  });
+  try {
+    await transport.sendMail({
+      from: smtp.from,
+      to: email,
+      subject: translateMessage(
+        locale,
+        "Recupero accesso a {instanceName} su ForgIA",
+        { instanceName },
+      ),
+      text: translateMessage(locale, bodyKey, {
+        instanceName,
+        link,
+        expiresAt: expiresAt.toISOString(),
+      }),
+      disableFileAccess: true,
+      disableUrlAccess: true,
+    });
+  } finally {
+    transport.close();
+  }
 }

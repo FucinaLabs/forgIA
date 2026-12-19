@@ -4,7 +4,12 @@ import type {
   TicketingSystemContext,
   TicketingProvider,
 } from "../provider";
-import { ticketingBase, ticketingRequest, ticketingWrite } from "../http";
+import {
+  TicketWriteFailure,
+  ticketingBase,
+  ticketingRequest,
+  ticketingWrite,
+} from "../http";
 import { fail } from "../../../lib/security";
 
 const id = z.number().int().positive().safe();
@@ -114,6 +119,8 @@ export const gitlabProvider: TicketingProvider = {
   id: "gitlab",
   supportsHierarchy: false,
   async write(context, input) {
+    if (input.id && !/^\d{1,15}$/.test(input.id))
+      throw new TicketWriteFailure(true);
     const current = await verify(context);
     const result = await ticketingWrite(
       context,
@@ -222,7 +229,12 @@ export const gitlabProvider: TicketingProvider = {
     if (!options?.includeComments) return normalized;
     try {
       const comments = [];
-      for (let page = 1; page <= 20 && comments.length < 20; page++) {
+      const deadline = Date.now() + 30000;
+      for (
+        let page = 1;
+        page <= 20 && comments.length < 20 && Date.now() < deadline;
+        page++
+      ) {
         const notes = await request(
           context,
           `projects/${current.projectId}/issues/${ticketId}/notes`,

@@ -19,7 +19,7 @@ function download() {
   anchor.href = url;
   anchor.download = "forgia-codici-recupero.txt";
   anchor.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 </script>
 

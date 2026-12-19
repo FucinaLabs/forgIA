@@ -1,9 +1,8 @@
 import { createAuthService } from "./auth.ts";
 import http from "node:http";
-import { readFile } from "node:fs/promises";
 import { createSessionMaintenance } from "./session-files.ts";
-import { createHash, timingSafeEqual } from "node:crypto";
 import {
+  createBearerAuthorizer,
   interviewInput,
   readJson,
   type InterviewInput,
@@ -18,15 +17,7 @@ import {
   probeWorkers,
 } from "./pool.ts";
 
-const token = (
-  await readFile(
-    process.env.FORGIA_PI_TOKEN_FILE || "/run/secrets/pi-runtime-token",
-    "utf8",
-  )
-).trim();
-if (token.length < 32) throw new Error("runtime-token-required");
-const digest = (value: string) => createHash("sha256").update(value).digest();
-const expected = digest(`Bearer ${token}`);
+const isAuthorized = await createBearerAuthorizer();
 interface QueuedTurn {
   controller: AbortController;
   jobId?: string;
@@ -85,6 +76,24 @@ if (
 )
   throw new Error("runtime-config-invalid");
 
+const STREAM_IDLE_TTL_MS = Math.max(timeout + 60000, 120000);
+const streamExpiryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function scheduleStreamExpiry(jobId: string, delayMs: number) {
+  const existing = streamExpiryTimers.get(jobId);
+  if (existing) clearTimeout(existing);
+  const timer = setTimeout(() => {
+    streamExpiryTimers.delete(jobId);
+    const channel = streams.get(jobId);
+    if (channel && (channel.closed || channel.listeners.size === 0)) {
+      streams.delete(jobId);
+      stages.delete(jobId);
+    }
+  }, delayMs);
+  timer.unref();
+  streamExpiryTimers.set(jobId, timer);
+}
+
 function publishStream(jobId: string | undefined, event: RuntimeStreamEvent) {
   if (!jobId) return;
   if (event.type === "stage") stages.set(jobId, event.stage);
@@ -97,9 +106,34 @@ function publishStream(jobId: string | undefined, event: RuntimeStreamEvent) {
   for (const listener of channel.listeners) listener(event);
   if (event.type === "done" || event.type === "error") {
     channel.closed = true;
-    const expiry = setTimeout(() => streams.delete(jobId), 60000);
-    expiry.unref();
+    scheduleStreamExpiry(jobId, 60000);
+  } else {
+    scheduleStreamExpiry(jobId, STREAM_IDLE_TTL_MS);
   }
+}
+
+const MAX_STREAM_CHANNELS = 1000;
+
+function ensureStreamChannel(jobId: string): StreamChannel {
+  let channel = streams.get(jobId);
+  if (channel) return channel;
+  if (streams.size >= MAX_STREAM_CHANNELS) {
+    for (const [candidateId, candidate] of streams) {
+      if (candidate.closed || candidate.listeners.size === 0) {
+        streams.delete(candidateId);
+        stages.delete(candidateId);
+        const timer = streamExpiryTimers.get(candidateId);
+        if (timer) {
+          clearTimeout(timer);
+          streamExpiryTimers.delete(candidateId);
+        }
+        if (streams.size < MAX_STREAM_CHANNELS) break;
+      }
+    }
+  }
+  channel = { backlog: [], listeners: new Set(), closed: false };
+  streams.set(jobId, channel);
+  return channel;
 }
 
 function handleStreamSse(
@@ -116,10 +150,10 @@ function handleStreamSse(
     if (!response.destroyed && response.writable)
       response.write(`data: ${JSON.stringify(event)}\n\n`);
   };
-  let channel = streams.get(jobId);
-  if (!channel) {
-    channel = { backlog: [], listeners: new Set(), closed: false };
-    streams.set(jobId, channel);
+  const existed = streams.has(jobId);
+  const channel = ensureStreamChannel(jobId);
+  if (!existed) {
+    scheduleStreamExpiry(jobId, STREAM_IDLE_TTL_MS);
     const queueIndex = queue.findIndex((entry) => entry.jobId === jobId);
     if (queueIndex !== -1)
       writeEvent({
@@ -148,7 +182,12 @@ function handleStreamSse(
     }
   };
   channel.listeners.add(listener);
-  request.on("close", () => channel.listeners.delete(listener));
+  request.on("close", () => {
+    channel.listeners.delete(listener);
+    if (!channel.closed && channel.listeners.size === 0) {
+      scheduleStreamExpiry(jobId, STREAM_IDLE_TTL_MS);
+    }
+  });
 }
 
 function pumpQueue() {
@@ -225,7 +264,7 @@ async function handleRequest(
     });
     response.end(JSON.stringify(body));
   };
-  if (!timingSafeEqual(expected, digest(request.headers.authorization || ""))) {
+  if (!isAuthorized(request.headers.authorization)) {
     send(401, { error: "unauthorized" });
     return;
   }

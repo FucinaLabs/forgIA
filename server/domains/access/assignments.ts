@@ -108,6 +108,11 @@ export function saveRoleAssignments(
     const current = await snapshot(db, companyId, personId);
     if (current.assignments.version !== input.version)
       fail(409, "I ruoli sono cambiati. Riapri la scheda prima di riprovare.");
+    if (!actor.isInstallationAdmin && current.assignments.installationAdmin)
+      fail(
+        403,
+        "Solo un amministratore di ForgIA può modificare i ruoli di un amministratore globale.",
+      );
     if (
       !actor.isInstallationAdmin &&
       input.installationAdmin !== current.assignments.installationAdmin

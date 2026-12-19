@@ -20,6 +20,7 @@ import type {
   ClientUpdateInput,
 } from "../../../shared/types/clients";
 import { currentOrganizationId, transaction } from "../../lib/database";
+import { recordDiagnostic } from "../audit/diagnostics";
 import { audit, fail } from "../../lib/security";
 import { assertGlobalCapability, readGlobalAccess } from "../access/service";
 import { assertRequestSection } from "../access/section";
@@ -425,6 +426,7 @@ export function writeClientPhoto(
           [id],
         );
       } else {
+        await writeLogo(company);
         await db.query("DELETE FROM forgia_client_photo WHERE client_id=$1", [
           id,
         ]);
@@ -454,7 +456,29 @@ export function readClientPhoto(actorId: string, id: string) {
         [id],
       )
     ).rows[0];
-    const resolved = await resolveLogoContent(companyId, "clients", id, row);
+    const resolved = await resolveLogoContent(
+      companyId,
+      "clients",
+      id,
+      row,
+      (error) => {
+        recordDiagnostic({
+          source: "server",
+          kind: "handled",
+          referenceId: id,
+          event: "client-logo-decrypt-failed",
+          category: "unavailable",
+          summary: "Lettura o decifratura logo cliente non riuscita",
+          operation: {
+            area: "client",
+            name: "client.photo.read",
+            targetType: "client",
+            targetId: id,
+          },
+          error,
+        });
+      },
+    );
     if (!resolved) fail(404, "Immagine non disponibile.");
     return resolved;
   });

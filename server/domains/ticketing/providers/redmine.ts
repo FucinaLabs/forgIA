@@ -113,6 +113,8 @@ export const redmineProvider: TicketingProvider = {
       if (!Number.isSafeInteger(parentIssueId) || parentIssueId <= 0)
         throw new TicketWriteFailure(true);
     }
+    if (input.id && !/^\d{1,15}$/.test(input.id))
+      throw new TicketWriteFailure(true);
     const result = await ticketingWrite(
       context,
       input.id ? `issues/${input.id}.json` : "issues.json",

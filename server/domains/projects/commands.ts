@@ -145,7 +145,7 @@ export async function changeProjectState(
       action === "purge" &&
       (
         await db.query(
-          "SELECT 1 FROM forgia_interview WHERE project_id=$1 AND state='running' AND (expires_at IS NULL OR expires_at>now()) LIMIT 1",
+          "SELECT 1 FROM forgia_interview WHERE project_id=$1 AND state IN ('running','publishing') AND (expires_at IS NULL OR expires_at>now()) LIMIT 1",
           [id],
         )
       ).rowCount

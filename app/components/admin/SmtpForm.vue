@@ -100,7 +100,18 @@ async function submit() {
     state.clearPassword = false;
     confirmingPasswordRemoval.value = false;
     dirty.value = false;
-    await query.refetch();
+    const refetched = await query.refetch();
+    if (refetched.data) {
+      Object.assign(state, {
+        revision: refetched.data.revision,
+        enabled: refetched.data.enabled,
+        host: refetched.data.host,
+        port: refetched.data.port,
+        secure: refetched.data.secure,
+        username: refetched.data.username,
+        sender: refetched.data.sender,
+      });
+    }
     await client.invalidateQueries({
       predicate: (q) =>
         (q.queryKey[0] === "admin" || q.queryKey[0] === "invitations") &&

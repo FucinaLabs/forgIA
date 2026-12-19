@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { lstat, opendir, rm } from "node:fs/promises";
+import { join } from "node:path";
 import type pg from "pg";
 import {
   getOrganizationDatabase,
@@ -370,18 +372,6 @@ export async function resolveTurnAttachments(rows: StoredTurnAttachment[]) {
   return { images, documents };
 }
 
-export async function deleteInterviewAttachments(
-  db: pg.PoolClient,
-  interviewId: string,
-) {
-  const companyId = await currentOrganizationId(db);
-  await db.query(
-    "DELETE FROM forgia_interview_attachment WHERE interview_id=$1",
-    [interviewId],
-  );
-  await deleteEncryptedInterviewDir(companyId, interviewId);
-}
-
 async function migrateLegacyAttachments(database: pg.Pool, companyId: string) {
   const legacy = (
     await database.query<{
@@ -394,105 +384,230 @@ async function migrateLegacyAttachments(database: pg.Pool, companyId: string) {
       `SELECT id::text,interview_id::text AS "interviewId",kind,content,text_content AS "textContent"
        FROM forgia_interview_attachment
        WHERE NOT stored_on_disk AND kind IN ('image','text') AND (content IS NOT NULL OR text_content IS NOT NULL)
+       ORDER BY id
        LIMIT 50`,
     )
   ).rows;
   for (const row of legacy) {
-    const payload =
-      row.kind === "image"
-        ? row.content
-        : row.textContent !== null
-          ? Buffer.from(row.textContent, "utf8")
-          : null;
-    if (!payload) continue;
-    await writeEncryptedAttachmentFile(
-      companyId,
-      row.interviewId,
-      row.id,
-      payload,
-    );
-    await database.query(
-      "UPDATE forgia_interview_attachment SET stored_on_disk=true,content=NULL,text_content=NULL WHERE id=$1",
-      [row.id],
-    );
+    await transaction(async (db) => {
+      const locked = (
+        await db.query<{
+          kind: "image" | "text";
+          content: Buffer | null;
+          textContent: string | null;
+        }>(
+          `SELECT kind,content,text_content AS "textContent"
+           FROM forgia_interview_attachment
+           WHERE id=$1 AND NOT stored_on_disk AND (content IS NOT NULL OR text_content IS NOT NULL)
+           FOR UPDATE SKIP LOCKED`,
+          [row.id],
+        )
+      ).rows[0];
+      if (!locked) return;
+      const payload =
+        locked.kind === "image"
+          ? locked.content
+          : locked.textContent !== null
+            ? Buffer.from(locked.textContent, "utf8")
+            : null;
+      if (!payload) return;
+      await writeEncryptedAttachmentFile(
+        companyId,
+        row.interviewId,
+        row.id,
+        payload,
+      );
+      await db.query(
+        "UPDATE forgia_interview_attachment SET stored_on_disk=true,content=NULL,text_content=NULL WHERE id=$1",
+        [row.id],
+      );
+    }, database);
   }
 }
 
 async function migrateLegacyKnowledge(database: pg.Pool, companyId: string) {
-  const projectRows = (
-    await database.query<{ id: string; projectId: string; content: string }>(
-      `SELECT id::text, project_id::text AS "projectId", content
-       FROM forgia_project_knowledge
-       WHERE content_encrypted IS NULL AND content IS NOT NULL AND content <> ''
-       LIMIT 50`,
-    )
-  ).rows;
-  for (const row of projectRows) {
-    const encrypted = encryptValue(
-      row.content,
-      "knowledge-content",
-      `${companyId}:${row.projectId}:${row.id}`,
-    );
-    await database.query(
-      "UPDATE forgia_project_knowledge SET content=NULL, content_encrypted=$2, byte_length=$3 WHERE id=$1",
-      [row.id, encrypted, Buffer.byteLength(row.content, "utf8")],
-    );
-  }
-  const orgRows = (
-    await database.query<{ id: string; content: string }>(
-      `SELECT id::text, content
-       FROM forgia_organization_knowledge
-       WHERE content_encrypted IS NULL AND content IS NOT NULL AND content <> ''
-       LIMIT 50`,
-    )
-  ).rows;
-  for (const row of orgRows) {
-    const encrypted = encryptValue(
-      row.content,
-      "knowledge-content",
-      `${companyId}:${row.id}`,
-    );
-    await database.query(
-      "UPDATE forgia_organization_knowledge SET content=NULL, content_encrypted=$2, byte_length=$3 WHERE id=$1",
-      [row.id, encrypted, Buffer.byteLength(row.content, "utf8")],
-    );
-  }
+  await transaction(async (db) => {
+    const projectRows = (
+      await db.query<{ id: string; projectId: string; content: string }>(
+        `SELECT id::text, project_id::text AS "projectId", content
+         FROM forgia_project_knowledge
+         WHERE content_encrypted IS NULL AND content IS NOT NULL AND content <> ''
+         ORDER BY id
+         LIMIT 50
+         FOR UPDATE SKIP LOCKED`,
+      )
+    ).rows;
+    for (const row of projectRows) {
+      const encrypted = encryptValue(
+        row.content,
+        "knowledge-content",
+        `${companyId}:${row.projectId}:${row.id}`,
+      );
+      await db.query(
+        "UPDATE forgia_project_knowledge SET content=NULL, content_encrypted=$2, byte_length=$3 WHERE id=$1",
+        [row.id, encrypted, Buffer.byteLength(row.content, "utf8")],
+      );
+    }
+    const orgRows = (
+      await db.query<{ id: string; content: string }>(
+        `SELECT id::text, content
+         FROM forgia_organization_knowledge
+         WHERE content_encrypted IS NULL AND content IS NOT NULL AND content <> ''
+         ORDER BY id
+         LIMIT 50
+         FOR UPDATE SKIP LOCKED`,
+      )
+    ).rows;
+    for (const row of orgRows) {
+      const encrypted = encryptValue(
+        row.content,
+        "knowledge-content",
+        `${companyId}:${row.id}`,
+      );
+      await db.query(
+        "UPDATE forgia_organization_knowledge SET content=NULL, content_encrypted=$2, byte_length=$3 WHERE id=$1",
+        [row.id, encrypted, Buffer.byteLength(row.content, "utf8")],
+      );
+    }
+  }, database);
 }
 
 async function migrateLegacyLogos(database: pg.Pool, companyId: string) {
-  const orgPhoto = (
-    await database.query<{ content: Buffer }>(
-      "SELECT content FROM forgia_organization_photo WHERE id=1 AND content IS NOT NULL",
-    )
-  ).rows[0];
-  if (orgPhoto) {
+  await transaction(async (db) => {
+    await lockProjects(db);
+    const orgPhoto = (
+      await db.query<{ content: Buffer }>(
+        "SELECT content FROM forgia_organization_photo WHERE id=1 AND content IS NOT NULL FOR UPDATE SKIP LOCKED",
+      )
+    ).rows[0];
+    if (!orgPhoto) return;
     await writeEncryptedLogoFile(
       companyId,
       "organization",
       undefined,
       orgPhoto.content,
     );
-    await database.query(
+    await db.query(
       "UPDATE forgia_organization_photo SET content=NULL, has_photo=true WHERE id=1",
     );
-  }
+  }, database);
   for (const target of [
     { kind: "clients", table: "forgia_client_photo", col: "client_id" },
     { kind: "projects", table: "forgia_project_photo", col: "project_id" },
   ] as const) {
-    const rows = (
-      await database.query<{ id: string; content: Buffer }>(
-        `SELECT ${target.col}::text AS id, content FROM ${target.table} WHERE NOT stored_on_disk AND content IS NOT NULL LIMIT 50`,
+    const ids = (
+      await database.query<{ id: string }>(
+        `SELECT ${target.col}::text AS id FROM ${target.table} WHERE NOT stored_on_disk AND content IS NOT NULL ORDER BY ${target.col} LIMIT 50`,
       )
     ).rows;
-    for (const row of rows) {
-      await writeEncryptedLogoFile(companyId, target.kind, row.id, row.content);
-      await database.query(
-        `UPDATE ${target.table} SET content=NULL, stored_on_disk=true WHERE ${target.col}=$1`,
-        [row.id],
-      );
+    for (const item of ids) {
+      await transaction(async (db) => {
+        await lockProjects(db);
+        const locked = (
+          await db.query<{ content: Buffer }>(
+            `SELECT content FROM ${target.table} WHERE ${target.col}=$1 AND NOT stored_on_disk AND content IS NOT NULL FOR UPDATE SKIP LOCKED`,
+            [item.id],
+          )
+        ).rows[0];
+        if (!locked) return;
+        await writeEncryptedLogoFile(
+          companyId,
+          target.kind,
+          item.id,
+          locked.content,
+        );
+        await db.query(
+          `UPDATE ${target.table} SET content=NULL, stored_on_disk=true WHERE ${target.col}=$1`,
+          [item.id],
+        );
+      }, database);
     }
   }
+}
+
+const UUID_DIR_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ORPHAN_GRACE_MS = 24 * 60 * 60 * 1000;
+const STAGING_LEFTOVER_RE = /^\.(?:tmp|bak)-[0-9a-f-]{36}$/i;
+
+async function sweepStaleStagingFiles(dirPath: string, now: number) {
+  let dir: Awaited<ReturnType<typeof opendir>>;
+  try {
+    dir = await opendir(dirPath);
+  } catch {
+    return;
+  }
+  for await (const entry of dir) {
+    if (!entry.isFile() || !STAGING_LEFTOVER_RE.test(entry.name)) continue;
+    const full = join(dirPath, entry.name);
+    const info = await lstat(full).catch(() => null);
+    if (info && now - info.mtimeMs >= ORPHAN_GRACE_MS) {
+      await rm(full, { force: true }).catch(() => undefined);
+    }
+  }
+}
+
+async function cleanupOrphanAttachmentDirs(
+  database: pg.Pool,
+  companyId: string,
+) {
+  if (!UUID_DIR_RE.test(companyId)) return;
+  const now = Date.now();
+  await sweepStaleStagingFiles(
+    join(getConfig().filesDir, "logos", companyId),
+    now,
+  );
+  await sweepStaleStagingFiles(
+    join(getConfig().filesDir, "logos", companyId, "clients"),
+    now,
+  );
+  await sweepStaleStagingFiles(
+    join(getConfig().filesDir, "logos", companyId, "projects"),
+    now,
+  );
+  const orgDir = join(getConfig().filesDir, "interviews", companyId);
+  let dir: Awaited<ReturnType<typeof opendir>>;
+  try {
+    dir = await opendir(orgDir);
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT")
+      return;
+    throw error;
+  }
+  let removed = 0;
+  let batch: string[] = [];
+  const flush = async () => {
+    if (!batch.length) return;
+    const existing = new Set(
+      (
+        await database.query<{ id: string }>(
+          "SELECT id::text FROM forgia_interview WHERE id = ANY($1::uuid[])",
+          [batch],
+        )
+      ).rows.map((r) => r.id),
+    );
+    for (const id of batch) {
+      if (removed >= 100) break;
+      if (!existing.has(id)) {
+        await deleteEncryptedInterviewDir(companyId, id);
+        removed++;
+      } else {
+        await sweepStaleStagingFiles(join(orgDir, id), now);
+      }
+    }
+    batch = [];
+  };
+  for await (const entry of dir) {
+    if (!entry.isDirectory() || !UUID_DIR_RE.test(entry.name)) continue;
+    const info = await lstat(join(orgDir, entry.name)).catch(() => null);
+    if (!info || now - info.mtimeMs < ORPHAN_GRACE_MS) continue;
+    batch.push(entry.name);
+    if (batch.length >= 100) {
+      await flush();
+      if (removed >= 100) break;
+    }
+  }
+  if (removed < 100) await flush();
 }
 
 async function cleanupOrganizationInterviews(
@@ -502,6 +617,18 @@ async function cleanupOrganizationInterviews(
   await migrateLegacyAttachments(database, companyId);
   await migrateLegacyLogos(database, companyId);
   await migrateLegacyKnowledge(database, companyId);
+  await database.query(
+    `DELETE FROM forgia_invitation
+     WHERE accepted_at IS NULL
+       AND (expires_at < now() - interval '30 days'
+         OR (revoked_at IS NOT NULL AND revoked_at < now() - interval '30 days'))`,
+  );
+  await database.query(
+    "DELETE FROM forgia_ai_login WHERE expires_at < now() - interval '1 day'",
+  );
+  await database.query(
+    "DELETE FROM forgia_jira_oauth_login WHERE expires_at < now() - interval '1 day'",
+  );
   const removedAttachments = (
     await database.query<{ id: string; interviewId: string }>(
       `DELETE FROM forgia_interview_attachment a
@@ -534,6 +661,7 @@ async function cleanupOrganizationInterviews(
   for (const item of [...removedPublished, ...removedStale]) {
     await deleteEncryptedInterviewDir(companyId, item.id);
   }
+  await cleanupOrphanAttachmentDirs(database, companyId);
 }
 
 export async function cleanupExpiredInterviews() {

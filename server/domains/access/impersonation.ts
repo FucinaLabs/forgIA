@@ -14,9 +14,6 @@ export interface ActivePreview {
 export async function activePreview(
   sessionId: string,
 ): Promise<ActivePreview | null> {
-  // Session deletion can cascade the preview record. Sweep orphaned and expired
-  // loginless people opportunistically, under the same lock as preview creation.
-  if (Math.random() < 0.02) await cleanupRolePreviews().catch(() => undefined);
   const role = await getRootDatabase().query<
     ActivePreview & { active: boolean }
   >(

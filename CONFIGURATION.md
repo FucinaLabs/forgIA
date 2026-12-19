@@ -18,8 +18,21 @@ Services may be recreated. Do not treat this as a zero-downtime update or restar
 | `BETTER_AUTH_SECRET`     | Required | Session protection and encryption of authentication factors and saved credentials. At least 32 characters. |
 | `FORGIA_BOOTSTRAP_TOKEN` | Required | At least 32 characters; enter in the first-administrator setup screen.                                     |
 | `FORGIA_PI_TOKEN`        | Required | At least 32 hexadecimal characters; internal coordinator/worker authentication.                            |
+| `FORGIA_PI_TOKEN_PREVIOUS` | Empty  | Optional previous runtime token accepted alongside `FORGIA_PI_TOKEN` during zero-downtime rotation.        |
+| `FORGIA_ENCRYPTION_KEY`  | Fallback: `BETTER_AUTH_SECRET` | Optional master data-encryption key (≥32 chars) used by default for `FGK1` envelopes. |
+| `FORGIA_ENCRYPTION_KEY_ID` | `k1`   | Active key identifier written into new `FGK1` envelopes (`1–32` chars `[a-zA-Z0-9_-]`).                    |
+| `FORGIA_ENCRYPTION_KEYS` | Empty    | Optional JSON map `{ "<keyId>": "<secret>" }` of previous read-only keys during rotation.                 |
+| `FORGIA_DB_CREDENTIALS_KEY` | Fallback: `FORGIA_ENCRYPTION_KEY` | Dedicated key for Git, ticketing, and AI credentials in PostgreSQL.                     |
+| `FORGIA_REPOSITORY_HMAC_KEY` | Fallback: `FORGIA_DB_CREDENTIALS_KEY` | Dedicated HMAC key for `forgia_repository_key.identity_hash`; keep stable across credential rotations. |
+| `FORGIA_SMTP_KEY`        | Fallback: `FORGIA_ENCRYPTION_KEY` | Dedicated key for encrypted organization SMTP passwords.                                |
+| `FORGIA_KNOWLEDGE_KEY`   | Fallback: `FORGIA_ENCRYPTION_KEY` | Dedicated key for encrypted project and organization knowledge.                         |
+| `FORGIA_FILES_KEY`       | Fallback: `FORGIA_ENCRYPTION_KEY` | Dedicated key for encrypted logos and interview attachments on `forgia-files`.          |
+| `FORGIA_DIAGNOSTICS_KEY` | Fallback: `FORGIA_ENCRYPTION_KEY` | Dedicated key for encrypted technical diagnostic records.                               |
+| `FORGIA_SESSION_ENCRYPTION_KEY` | Fallback: `BETTER_AUTH_SECRET` | Optional dedicated key for encrypting Pi session transcripts (`FGENC3`) in `pi-sessions`. Back up together with `pi-sessions`. |
+| `FORGIA_SESSION_KEY_ID`  | `k1`     | Active key identifier written into new `FGENC3` session files.                                             |
+| `FORGIA_SESSION_PREVIOUS_KEYS` | Empty | Optional JSON map `{ "<keyId>": "<secret>" }` of previous read-only session keys during rotation.      |
 
-Use four distinct random values. Back up the database together with `BETTER_AUTH_SECRET`. Changing it can make existing credentials and authentication factors unusable. Changing the database password in `.env` does not change the password of an already initialized PostgreSQL volume.
+Use distinct random values. Back up the database together with `BETTER_AUTH_SECRET`, all configured `FORGIA_*_KEY*` variables, the `forgia-files` volume (encrypted logos and interview attachments), and `FORGIA_SESSION_ENCRYPTION_KEY` alongside `pi-sessions`. New writes use the versioned `FGK1` (HKDF-SHA256 + AES-256-GCM) and `FGENC3` formats; legacy `v1`/SMTP/`FGENC1`/`FGENC2` payloads remain readable and DB rows are gradually re-encrypted hourly under the active `keyId`. Keep `FORGIA_REPOSITORY_HMAC_KEY` stable unless you also plan to rebuild `forgia_repository_key.identity_hash`. Changing the database password in `.env` does not change the password of an already initialized PostgreSQL volume.
 
 A one-shot service initializes `FORGIA_PI_TOKEN` in a dedicated volume, mounted read-only by the runtime services. It rejects a value different from the one already initialized. Restore the original value if startup reports a mismatch; this is not an automatic rotation mechanism. Never delete existing data volumes to fix a configuration error.
 
@@ -33,6 +46,8 @@ A one-shot service initializes `FORGIA_PI_TOKEN` in a dedicated volume, mounted 
 | `FORGIA_PORT`                | `3000`                  | Host web port; container port remains 3000.                                |
 | `FORGIA_TRUST_PROXY`         | `false`                 | Trust forwarded client information only behind a trusted proxy.            |
 | `FORGIA_DIAGNOSTICS_ENABLED` | `true`                  | Enable encrypted technical diagnostics in DB and Monitor → Technical logs. |
+| `FORGIA_BRAND_EMBER`         | `#e64819`               | Fixed ember accent color (hex) used in the brand logo gradient.            |
+| `FORGIA_FILES_DIR`           | `/var/lib/forgia/files` | Container path for encrypted logos and interview attachments (`forgia-files` volume). |
 
 For a different localhost port, change both `FORGIA_PORT` and `FORGIA_URL`. Behind a reverse proxy on the same host, use `FORGIA_BIND_ADDRESS=127.0.0.1` where appropriate. Proxy containers on a shared network can instead reach the service internally; configure this with your own Compose override. Enabling proxy trust does not configure TLS or prevent direct access.
 
@@ -66,7 +81,7 @@ Start with one worker for a small installation and observe a representative inte
 docker compose stats ai-worker forgia pi-coordinator database
 ```
 
-Increase the count for more simultaneous turns only when the host has spare RAM and CPU. Increase `FORGIA_AI_WORKER_MEMORY_MB` if representative turns exceed the per-container memory limit. Average idle/active consumption and minimum host capacity have not been benchmarked; the test suite uses synthetic repositories and an AI fixture, not a production load benchmark.
+Increase the count for more simultaneous turns only when the host has spare RAM and CPU. Increase `FORGIA_AI_WORKER_MEMORY_MB` if representative turns exceed the per-container memory limit. In a local benchmark with `openai-codex` / `gpt-5.6-luna` (1 worker, 5-minute mixed load), `ai-worker` used ~51–58 MiB RAM idle and peaked at ~166 MiB / 66.7% CPU during active turns (typical turn duration ~14–35 s), while `pi-coordinator` used ~80–115 MiB RAM / up to 18.2% CPU.
 
 Workers run as a non-root user with a read-only root filesystem, dropped capabilities, a process limit, and memory/CPU caps. Provider credentials stay in process memory; conversation content and tool results can be persisted in Pi session transcripts. A new process is used for each turn and killed on timeout or disconnection. Processes within a worker share its container identity and temporary filesystem. This is not a separate container or VM boundary per turn. The AI has only controlled read/search tools: arbitrary shell execution and repository extensions are not enabled.
 
@@ -112,7 +127,7 @@ When an interview turn fails, inspect the coordinator log from the directory con
 docker compose logs --since=15m pi-coordinator
 ```
 
-Look for `interview-turn-failed` and search for the reference code shown in the interview, which is the turn's `jobId`. The record includes a fixed failure `code`, the provider and model. Provider failures can also include an HTTP `providerStatus` and a sanitized `detail` (up to 1,000 characters), including unrecognized provider messages. `diagnostics.trace` records up to 64 agent and turn events, assistant stop reasons and content types, and tool starts, ends, failures and durations. It includes the worker exit code or signal when available. For example, a `tool-end` with `failed: true` identifies a failed tool; `assistant-end` with `stopReason: stop` and empty output or a forced proposal turn missing `propose_ticket` indicates that the model stopped without delivering a usable reply. The trace contains no conversation text, generated text, tool arguments, repository content or credentials. Known credentials, token fields and URLs are redacted from provider details; request bodies, stacks and conversation payloads are not included. Malformed or oversized diagnostics fall back to a fixed code. Events beyond the limit, failures before the worker starts, and events lost when a process or container is killed may leave the trace incomplete.
+Look for `interview-turn-failed` and search for the reference code shown in the interview, which is the turn's `jobId`. The record includes a fixed failure `code`, the provider and model. Provider failures can also include an HTTP `providerStatus` and a sanitized `detail` (up to 1,000 characters), including unrecognized provider messages. `diagnostics.trace` records up to 128 agent and turn events, assistant stop reasons and content types, and tool starts, ends, failures and durations. It includes the worker exit code or signal when available. For example, a `tool-end` with `failed: true` identifies a failed tool; `assistant-end` with `stopReason: stop` and empty output or a forced proposal turn missing `propose_ticket` indicates that the model stopped without delivering a usable reply. The trace contains no conversation text, generated text, tool arguments, repository content or credentials. Known credentials, token fields and URLs are redacted from provider details; request bodies, stacks and conversation payloads are not included. Malformed or oversized diagnostics fall back to a fixed code. Events beyond the limit, failures before the worker starts, and events lost when a process or container is killed may leave the trace incomplete.
 
 The web application records `interview-runtime-failed` with the same `jobId`, allowing operators to correlate failures across services. Only fixed, translated guidance reaches the browser.
 

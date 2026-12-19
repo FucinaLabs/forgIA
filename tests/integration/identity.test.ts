@@ -43,6 +43,7 @@ import { verifyResourceLogos } from "../support/resource-logos";
 import { verifyRecoveryApi, verifyRecoveryBrowser } from "./api/recovery";
 import { verifyThemes } from "../support/themes";
 import { verifyOrganizationKnowledge } from "./api/organization-knowledge";
+import { verifyHardening } from "./api/hardening";
 
 const base = process.env.FORGIA_TEST_URL!;
 const databaseUrl = process.env.FORGIA_TEST_DATABASE_URL!;
@@ -1262,6 +1263,20 @@ test(
       await t.test(
         "Jira Cloud: OAuth, UI, refresh, scope and interview publication",
         () => verifyJira(db, admin, member, anonymous, stale),
+      );
+      await t.test(
+        "Hardening: key rotation pagination, orphan cleanup, delete dir, purge guard, assignments and impersonation",
+        () =>
+          verifyHardening({
+            db,
+            admin,
+            member,
+            adminId,
+            memberId,
+            databaseUrl,
+            authSecret: process.env.BETTER_AUTH_SECRET!,
+            bootstrapToken,
+          }),
       );
 
       await t.test(

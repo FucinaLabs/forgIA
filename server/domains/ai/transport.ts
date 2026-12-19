@@ -47,8 +47,10 @@ export async function aiRuntime(
     fail(503, "Il runtime Pi non è configurato.");
   }
   let status: number | undefined;
+  let runtimeToken = "";
   try {
-    const token = (await readFile(config.piTokenFile, "utf8")).trim();
+    runtimeToken = (await readFile(config.piTokenFile, "utf8")).trim();
+    const token = runtimeToken;
     if (token.length < 32) throw new Error("token-invalid");
     const response = await fetch(new URL("/auth", config.piCoordinatorUrl), {
       method: "POST",
@@ -105,6 +107,8 @@ export async function aiRuntime(
         ],
       },
       extraSecrets: [
+        runtimeToken,
+        typeof payload.answer === "string" ? payload.answer : "",
         typeof payload.apiKey === "string" ? payload.apiKey : "",
         typeof payload.baseUrl === "string" ? payload.baseUrl : "",
         ...(payload.credential &&

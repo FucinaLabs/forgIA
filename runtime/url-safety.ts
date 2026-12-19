@@ -43,13 +43,35 @@ function isBlockedIpv4(ip: string): boolean {
   );
 }
 
-function extractMappedIpv4(normalized: string): string | null {
-  const dotted = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(normalized);
-  if (dotted && isIP(dotted[1]!) === 4) return dotted[1]!;
-  const hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(normalized);
-  if (!hex) return null;
-  const hi = Number.parseInt(hex[1]!, 16);
-  const lo = Number.parseInt(hex[2]!, 16);
+function expandIpv6(raw: string): number[] | null {
+  const withoutZone = raw.split("%", 1)[0]!;
+  let normalized = withoutZone;
+  // Convert trailing dotted-quad IPv4 (e.g. ::ffff:127.0.0.1 or ::127.0.0.1) to two hex groups.
+  const lastColon = normalized.lastIndexOf(":");
+  if (lastColon !== -1 && normalized.includes(".")) {
+    const ipv4Part = normalized.slice(lastColon + 1);
+    if (isIP(ipv4Part) !== 4) return null;
+    const octets = ipv4Part.split(".").map(Number);
+    const hi = ((octets[0]! << 8) | octets[1]!).toString(16);
+    const lo = ((octets[2]! << 8) | octets[3]!).toString(16);
+    normalized = `${normalized.slice(0, lastColon)}:${hi}:${lo}`;
+  }
+  const halves = normalized.split("::");
+  if (halves.length > 2) return null;
+  const parsePart = (part: string) =>
+    part ? part.split(":").map((group) => Number.parseInt(group, 16)) : [];
+  const left = parsePart(halves[0]!);
+  const right = halves.length === 2 ? parsePart(halves[1]!) : [];
+  if (
+    [...left, ...right].some((n) => !Number.isInteger(n) || n < 0 || n > 0xffff)
+  )
+    return null;
+  const missing = 8 - left.length - right.length;
+  if (halves.length === 2 ? missing < 0 : missing !== 0) return null;
+  return [...left, ...new Array<number>(missing).fill(0), ...right];
+}
+
+function hextetsToIpv4(hi: number, lo: number): string {
   return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
 }
 
@@ -61,15 +83,47 @@ export function isBlockedIp(rawIp: string): boolean {
   const version = isIP(ip);
   if (version === 4) return isBlockedIpv4(ip);
   if (version !== 6) return true;
-  if (ip === "::" || ip === "::1") return true;
-  const mapped = extractMappedIpv4(ip);
-  if (mapped) return isBlockedIpv4(mapped);
-  const firstHextet = Number.parseInt(ip.split(":", 1)[0] || "0", 16);
-  // fc00::/7 (ULA), fe80::/10 (link-local), ff00::/8 (multicast), 2001:db8::/32 (docs)
-  if ((firstHextet & 0xfe00) === 0xfc00) return true;
-  if ((firstHextet & 0xffc0) === 0xfe80) return true;
-  if ((firstHextet & 0xff00) === 0xff00) return true;
-  if (ip.startsWith("2001:db8:") || ip.startsWith("2001:0db8:")) return true;
+  const groups = expandIpv6(ip);
+  if (!groups) return true;
+  const [g0, g1, g2, g3, g4, g5, g6, g7] = groups as [
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+  ];
+  const allZeroPrefix5 =
+    g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0;
+  // ::/128 (unspecified) and ::1/128 (loopback)
+  if (allZeroPrefix5 && g5 === 0 && g6 === 0 && (g7 === 0 || g7 === 1))
+    return true;
+  // ::ffff:0:0/96 (IPv4-mapped) and ::a.b.c.d (deprecated IPv4-compatible)
+  if (allZeroPrefix5 && (g5 === 0xffff || g5 === 0))
+    return isBlockedIpv4(hextetsToIpv4(g6, g7));
+  // ::ffff:0:0:0/96 (RFC 2765 IPv4-translated)
+  if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0xffff && g5 === 0)
+    return isBlockedIpv4(hextetsToIpv4(g6, g7));
+  // 64:ff9b::/96 (NAT64 well-known prefix) and 64:ff9b:1::/48 (local-use NAT64)
+  if (
+    g0 === 0x0064 &&
+    g1 === 0xff9b &&
+    ((g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) || g2 === 1)
+  )
+    return g2 === 1 ? true : isBlockedIpv4(hextetsToIpv4(g6, g7));
+  // 100::/64 (discard-only)
+  if (g0 === 0x0100 && g1 === 0 && g2 === 0 && g3 === 0) return true;
+  // 2001::/32 (Teredo), 2001:db8::/32 (documentation)
+  if (g0 === 0x2001 && (g1 === 0x0000 || g1 === 0x0db8)) return true;
+  // 2002::/16 (6to4 embeds IPv4 in groups 1..2)
+  if (g0 === 0x2002) return isBlockedIpv4(hextetsToIpv4(g1, g2));
+  // fc00::/7 (ULA), fe80::/10 (link-local), fec0::/10 (site-local), ff00::/8 (multicast)
+  if ((g0 & 0xfe00) === 0xfc00) return true;
+  if ((g0 & 0xffc0) === 0xfe80) return true;
+  if ((g0 & 0xffc0) === 0xfec0) return true;
+  if ((g0 & 0xff00) === 0xff00) return true;
   return false;
 }
 
@@ -83,7 +137,10 @@ export async function assertPublicUrl(rawUrl: string): Promise<URL> {
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:")
     throw new Error("url-invalid");
   if (parsed.username || parsed.password) throw new Error("url-invalid");
-  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  const host = parsed.hostname
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.+$/, "");
   if (
     !host ||
     BLOCKED_HOSTS.has(host) ||

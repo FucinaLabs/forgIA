@@ -117,3 +117,40 @@ test("OAuth login prompts, secret result, cancellation and rotated credentials",
     auth.stop();
   }
 });
+
+test("createBearerAuthorizer supports FORGIA_PI_TOKEN_PREVIOUS rotation and rejects short previous tokens", async (t) => {
+  const { mkdtemp, rm, writeFile } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { createBearerAuthorizer } = await import("../contract.ts");
+
+  const dir = await mkdtemp(join(tmpdir(), "forgia-bearer-auth-"));
+  const tokenFile = join(dir, "token");
+  const prevFile = process.env.FORGIA_PI_TOKEN_FILE;
+  const prevOld = process.env.FORGIA_PI_TOKEN_PREVIOUS;
+  t.after(async () => {
+    if (prevFile === undefined) delete process.env.FORGIA_PI_TOKEN_FILE;
+    else process.env.FORGIA_PI_TOKEN_FILE = prevFile;
+    if (prevOld === undefined) delete process.env.FORGIA_PI_TOKEN_PREVIOUS;
+    else process.env.FORGIA_PI_TOKEN_PREVIOUS = prevOld;
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const current = "c".repeat(40);
+  const previous = "p".repeat(40);
+  await writeFile(tokenFile, `${current}\n`, "utf8");
+  process.env.FORGIA_PI_TOKEN_FILE = tokenFile;
+  process.env.FORGIA_PI_TOKEN_PREVIOUS = previous;
+
+  const authorize = await createBearerAuthorizer();
+  assert.equal(authorize(`Bearer ${current}`), true);
+  assert.equal(authorize(`Bearer ${previous}`), true);
+  assert.equal(authorize(`Bearer ${"x".repeat(40)}`), false);
+  assert.equal(authorize(undefined), false);
+
+  process.env.FORGIA_PI_TOKEN_PREVIOUS = "too-short";
+  await assert.rejects(
+    () => createBearerAuthorizer(),
+    /runtime-previous-token-invalid/,
+  );
+});

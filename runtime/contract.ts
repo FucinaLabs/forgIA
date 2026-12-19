@@ -1,4 +1,31 @@
+import { createHash, timingSafeEqual } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { oauthCredentialSchema } from "../shared/schemas/ai.ts";
+
+export async function createBearerAuthorizer(): Promise<
+  (header: string | undefined) => boolean
+> {
+  const token = (
+    await readFile(
+      process.env.FORGIA_PI_TOKEN_FILE || "/run/secrets/pi-runtime-token",
+      "utf8",
+    )
+  ).trim();
+  if (token.length < 32) throw new Error("runtime-token-required");
+  const previousToken = process.env.FORGIA_PI_TOKEN_PREVIOUS?.trim() || "";
+  if (previousToken && previousToken.length < 32) {
+    throw new Error("runtime-previous-token-invalid");
+  }
+  const digest = (value: string) => createHash("sha256").update(value).digest();
+  const expected = [
+    digest(`Bearer ${token}`),
+    ...(previousToken ? [digest(`Bearer ${previousToken}`)] : []),
+  ];
+  return (header: string | undefined) => {
+    const actual = digest(header || "");
+    return expected.some((candidate) => timingSafeEqual(candidate, actual));
+  };
+}
 import { z } from "zod";
 import { DEFAULT_AI_EXCLUSIONS } from "../shared/schemas/ai-exclusions.ts";
 import {

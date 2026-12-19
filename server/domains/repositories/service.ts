@@ -106,6 +106,13 @@ async function assertNoRunningInterview(db: pg.PoolClient, projectId: string) {
     );
 }
 
+async function ensureNoRunningInterview(projectId: string) {
+  await transaction(async (db) => {
+    await lockProjects(db);
+    await assertNoRunningInterview(db, projectId);
+  });
+}
+
 async function acquire(
   actor: string,
   projectId: string,
@@ -288,6 +295,9 @@ export async function saveRepository(
         422,
         "Il collegamento richiede un branch con codice da acquisire. Controlla il repository e il branch di riferimento.",
       );
+    if (needsCopy && id) {
+      await ensureNoRunningInterview(projectId);
+    }
     const copy = needsCopy
       ? await withRepositoryLeaseHeartbeat(id, lock.lease, () =>
           remoteGit(
@@ -520,6 +530,7 @@ export async function synchronizeRepository(
       projectId,
       id,
     );
+    await ensureNoRunningInterview(projectId);
     const result = await withRepositoryLeaseHeartbeat(id, lock.lease, () =>
       remoteGit(
         connection.url,

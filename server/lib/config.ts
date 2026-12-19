@@ -13,6 +13,63 @@ function installationExclusions(): string[] {
   }
 }
 
+const KEY_ID_RE = /^[a-zA-Z0-9_-]{1,32}$/;
+
+function readOptionalSecret(name: string): string | undefined {
+  const value = process.env[name]?.trim();
+  if (!value) return undefined;
+  if (value.length < 32) {
+    throw new Error(`${name} deve contenere almeno 32 caratteri.`);
+  }
+  return value;
+}
+
+function readKeyId(name: string, fallback = "k1"): string {
+  const value = process.env[name]?.trim() || fallback;
+  if (!KEY_ID_RE.test(value)) {
+    throw new Error(
+      `${name} deve contenere 1–32 caratteri tra lettere, cifre, '_' e '-'.`,
+    );
+  }
+  return value;
+}
+
+function readPreviousKeys(
+  name: string,
+  activeKeyId?: string,
+): Record<string, string> {
+  const raw = process.env[name]?.trim();
+  if (!raw) return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error(`${name} deve essere un oggetto JSON valido.`);
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error(`${name} deve essere un oggetto JSON { keyId: secret }.`);
+  }
+  const out: Record<string, string> = {};
+  for (const [id, secret] of Object.entries(parsed)) {
+    if (
+      !KEY_ID_RE.test(id) ||
+      typeof secret !== "string" ||
+      secret.length < 32
+    ) {
+      throw new Error(
+        `${name} contiene una chiave non valida per "${id}" (minimo 32 caratteri).`,
+      );
+    }
+    if (activeKeyId && id === activeKeyId) {
+      throw new Error(
+        `${name} non può contenere la chiave attiva "${activeKeyId}".`,
+      );
+    }
+    out[id] = secret;
+  }
+  return out;
+}
+
 function readBoundedInt(
   name: string,
   fallback: number,
@@ -57,11 +114,36 @@ function readConfig() {
   ) {
     throw new Error("FORGIA_URL richiede HTTPS in produzione.");
   }
+  const encryptionMaster = readOptionalSecret("FORGIA_ENCRYPTION_KEY");
+  const dbCredentialsKey = readOptionalSecret("FORGIA_DB_CREDENTIALS_KEY");
+  const repositoryHmacKey = readOptionalSecret("FORGIA_REPOSITORY_HMAC_KEY");
+  const smtpKey = readOptionalSecret("FORGIA_SMTP_KEY");
+  const knowledgeKey = readOptionalSecret("FORGIA_KNOWLEDGE_KEY");
+  const filesKey = readOptionalSecret("FORGIA_FILES_KEY");
+  const diagnosticsKey = readOptionalSecret("FORGIA_DIAGNOSTICS_KEY");
+  const encryptionKeyId = readKeyId("FORGIA_ENCRYPTION_KEY_ID", "k1");
+  const previousKeys = readPreviousKeys(
+    "FORGIA_ENCRYPTION_KEYS",
+    encryptionKeyId,
+  );
   return {
     url: url.origin,
     secret,
     bootstrapToken,
     databaseUrl: process.env.DATABASE_URL!,
+    encryption: {
+      activeKeyId: encryptionKeyId,
+      masterKey: encryptionMaster ?? secret,
+      authSecret: secret,
+      dbCredentialsKey: dbCredentialsKey ?? encryptionMaster ?? secret,
+      repositoryHmacKey:
+        repositoryHmacKey ?? dbCredentialsKey ?? encryptionMaster ?? secret,
+      smtpKey: smtpKey ?? encryptionMaster ?? secret,
+      knowledgeKey: knowledgeKey ?? encryptionMaster ?? secret,
+      filesKey: filesKey ?? encryptionMaster ?? secret,
+      diagnosticsKey: diagnosticsKey ?? encryptionMaster ?? secret,
+      previousKeys,
+    },
     trustProxy: process.env.FORGIA_TRUST_PROXY === "true",
     diagnosticsEnabled: process.env.FORGIA_DIAGNOSTICS_ENABLED !== "false",
     piCoordinatorUrl: process.env.FORGIA_PI_COORDINATOR_URL,
@@ -78,7 +160,7 @@ function readConfig() {
     ),
     smtp: {
       host: process.env.SMTP_HOST,
-      port: Number(process.env.SMTP_PORT || 587),
+      port: readBoundedInt("SMTP_PORT", 587, 1, 65535),
       secure: process.env.SMTP_SECURE === "true",
       user: process.env.SMTP_USER,
       password: process.env.SMTP_PASSWORD,

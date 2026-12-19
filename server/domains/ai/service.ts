@@ -387,7 +387,7 @@ export async function acquireAi(actor: string, provider: string) {
     revision: number;
   } | null = null;
   // Lock only around OAuth token check/refresh so the same user can run parallel turns on distinct tickets.
-  for (let attempt = 0; attempt < 130; attempt++) {
+  for (let attempt = 0; attempt < 50; attempt++) {
     locked = await transaction(async (db) => {
       await lockProjects(db);
       await authorizeAi(db, actor);
@@ -409,13 +409,13 @@ export async function acquireAi(actor: string, provider: string) {
         ),
       );
       await db.query(
-        "UPDATE forgia_ai_connection SET lease_id=$3,lease_until=now()+interval '30 seconds' WHERE owner_id=$1 AND provider=$2",
+        "UPDATE forgia_ai_connection SET lease_id=$3,lease_until=now()+interval '60 seconds' WHERE owner_id=$1 AND provider=$2",
         [actor, provider, lease],
       );
       return { credential, revision: row.revision };
     }, database);
     if (locked) break;
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await new Promise((resolve) => setTimeout(resolve, 500));
   }
   if (!locked)
     fail(

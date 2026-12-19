@@ -10,7 +10,11 @@ import {
 import { randomUUID } from "node:crypto";
 import { getConfig } from "../../lib/config";
 import { captureExclusionPolicy } from "../repositories/exclusions";
-import { getDatabase, transaction } from "../../lib/database";
+import {
+  currentOrganizationId,
+  getDatabase,
+  transaction,
+} from "../../lib/database";
 import { fail } from "../../lib/security";
 import {
   lockProjects,
@@ -39,6 +43,7 @@ import {
   repositoryRefs,
 } from "./repositories";
 import { readTurnAttachmentRows, resolveTurnAttachments } from "./attachments";
+import { deleteEncryptedInterviewDir } from "./attachment-storage";
 import { listEnabledProjectKnowledge } from "../projects/knowledge";
 import { listEnabledOrganizationKnowledge } from "../organizations/knowledge";
 import type {
@@ -155,6 +160,7 @@ export async function manageInterview(
   id: string,
   input: Extract<InterviewCommand, { action: "model" | "delete" }>,
 ) {
+  let deletedCompanyId: string | undefined;
   await transaction(async (db) => {
     await lockProjects(db);
     const row = await readInterview(db, actor, projectId, id);
@@ -162,6 +168,7 @@ export async function manageInterview(
     if (["running", "publishing"].includes(row.state))
       fail(409, "Attendi il completamento dell’attività in corso.");
     if (input.action === "delete") {
+      deletedCompanyId = await currentOrganizationId(db);
       await db.query("DELETE FROM forgia_interview WHERE id=$1", [id]);
       await projectAudit(db, actor, "project.interview.deleted", projectId, {
         interviewId: id,
@@ -177,7 +184,12 @@ export async function manageInterview(
       );
     }
   });
-  if (input.action === "delete") await releaseRuntimeSession(id);
+  if (input.action === "delete") {
+    if (deletedCompanyId) {
+      await deleteEncryptedInterviewDir(deletedCompanyId, id);
+    }
+    await releaseRuntimeSession(id);
+  }
   return input.action === "delete"
     ? { deleted: true }
     : getInterview(actor, projectId, id);

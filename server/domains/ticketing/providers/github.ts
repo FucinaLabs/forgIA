@@ -155,6 +155,10 @@ export const githubProvider: TicketingProvider = {
   id: "github",
   supportsHierarchy: true,
   async write(context, input) {
+    if (input.id && !/^\d{1,15}$/.test(input.id))
+      throw new TicketWriteFailure(true);
+    if (!input.id && input.parentId && !/^\d{1,12}$/.test(input.parentId))
+      throw new TicketWriteFailure(true);
     const current = await verify(context);
     const result = await ticketingWrite(
       { ...context, url: apiBase(context.url) },
@@ -169,8 +173,6 @@ export const githubProvider: TicketingProvider = {
       },
     );
     if (!input.id && input.parentId && result?.id) {
-      if (!/^\d{1,12}$/.test(input.parentId))
-        throw new TicketWriteFailure(true);
       try {
         await ticketingWrite(
           { ...context, url: apiBase(context.url) },
@@ -358,9 +360,13 @@ export const githubProvider: TicketingProvider = {
       if (!Number.isSafeInteger(lastPage) || lastPage < 1 || lastPage > 10000)
         fail(502, "Paginazione commenti non valida.");
       const comments = [];
+      const deadline = Date.now() + 30000;
       for (
         let page = lastPage, scanned = 0;
-        page >= 1 && scanned < 20 && comments.length < 20;
+        page >= 1 &&
+        scanned < 20 &&
+        comments.length < 20 &&
+        Date.now() < deadline;
         page--, scanned++
       ) {
         const result = page === 1 ? first : await readPage(page);

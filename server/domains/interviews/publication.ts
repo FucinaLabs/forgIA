@@ -2,7 +2,11 @@ import { recordDiagnostic } from "../audit/diagnostics";
 import { failureCategory } from "../audit/failure";
 import { releaseRuntimeSession } from "./preview";
 import { randomUUID } from "node:crypto";
-import { getDatabase, transaction } from "../../lib/database";
+import {
+  currentOrganizationId,
+  getDatabase,
+  transaction,
+} from "../../lib/database";
 import { fail } from "../../lib/security";
 import { lockProjects, projectAudit } from "../projects/policy";
 import { ticketingProvider } from "../ticketing/registry";
@@ -11,7 +15,7 @@ import { TicketWriteFailure } from "../ticketing/http";
 import type pg from "pg";
 import type { InterviewCommand } from "../../../shared/schemas/saved-interviews";
 import type { Ticket } from "../../../shared/schemas/ticketing";
-import { deleteInterviewAttachments } from "./attachments";
+import { deleteEncryptedInterviewDir } from "./attachment-storage";
 import {
   authorize,
   ticketContext,
@@ -152,7 +156,7 @@ export async function publishInterview(
     return { row, context, provider };
   };
   const checkpoint = async (db: pg.PoolClient, tickets: Ticket[]) => {
-    await db.query(
+    const res = await db.query(
       `UPDATE forgia_interview SET published_ticket=$3,output=(output - 'pendingPublication') || jsonb_build_object('publishedTickets',$4::jsonb,'publicationVersion',1),expires_at=now()+interval '3 minutes',revision=revision+1,updated_at=now() WHERE id=$1 AND execution_id=$2 AND state='publishing'`,
       [
         id,
@@ -161,11 +165,12 @@ export async function publishInterview(
         JSON.stringify(tickets),
       ],
     );
+    if (res.rowCount !== 1) fail(409, "La pubblicazione non è più attiva.");
   };
   try {
     if (pending !== undefined) {
       currentStep = "reconcile-checkpoint";
-      created = await transaction(async (db) => {
+      const reconciliationStep = await transaction(async (db) => {
         const { row, context, provider } = await active(db);
         if (pending !== created.length)
           fail(409, "Checkpoint di pubblicazione non valido.");
@@ -173,36 +178,46 @@ export async function publishInterview(
         if (proposal.kind !== "proposal")
           fail(409, "La proposta non è pronta per la pubblicazione.");
         const items = [proposal, ...(proposal.additionalTickets ?? [])];
-        if (reconciliation && "ticketId" in reconciliation) {
-          const ticket = await provider.detail(
-            context,
-            reconciliation.ticketId,
+        return { row, context, provider, items };
+      }, database);
+      if (reconciliation && "ticketId" in reconciliation) {
+        // Perform remote provider lookup outside the global advisory lock.
+        const ticket = await reconciliationStep.provider.detail(
+          reconciliationStep.context,
+          reconciliation.ticketId,
+        );
+        if (
+          ticket.subject !== reconciliationStep.items[pending!]?.title ||
+          created.some((item) => item.id === ticket.id) ||
+          (pending === 0 &&
+            reconciliationStep.row.originalTicket &&
+            reconciliationStep.row.originalTicket.id !== ticket.id)
+        )
+          fail(
+            409,
+            "Il ticket indicato non corrisponde all’operazione da recuperare.",
           );
-          if (
-            ticket.subject !== items[pending!]?.title ||
-            created.some((item) => item.id === ticket.id) ||
-            (pending === 0 &&
-              row.originalTicket &&
-              row.originalTicket.id !== ticket.id)
-          )
-            fail(
-              409,
-              "Il ticket indicato non corrisponde all’operazione da recuperare.",
-            );
+        created = await transaction(async (db) => {
+          await active(db);
           await authorize(db, actor, projectId);
           const recovered = [...created, ticket];
           await checkpoint(db, recovered);
           return recovered;
-        }
-        await checkpoint(db, created);
-        return created;
-      }, database);
+        }, database);
+      } else {
+        created = await transaction(async (db) => {
+          await active(db);
+          await checkpoint(db, created);
+          return created;
+        }, database);
+      }
       pending = undefined;
     }
     while (true) {
       // A committed marker makes a crash after the send distinguishable from a safe retry.
+      let publishedCompanyId: string | undefined;
       const next = await transaction(async (db) => {
-        const { row, provider } = await active(db);
+        const { row, context, provider } = await active(db);
         const proposal = row.output!.reply;
         if (proposal.kind !== "proposal")
           fail(409, "La proposta non è pronta per la pubblicazione.");
@@ -210,11 +225,15 @@ export async function publishInterview(
           ? 1 + (proposal.additionalTickets?.length ?? 0)
           : 1;
         if (created.length >= count) {
+          publishedCompanyId = await currentOrganizationId(db);
           await db.query(
             "UPDATE forgia_interview SET state='published',execution_id=NULL,expires_at=NULL,revision=revision+1,updated_at=now() WHERE id=$1",
             [id],
           );
-          await deleteInterviewAttachments(db, id);
+          await db.query(
+            "DELETE FROM forgia_interview_attachment WHERE interview_id=$1",
+            [id],
+          );
           await projectAudit(
             db,
             actor,
@@ -222,64 +241,86 @@ export async function publishInterview(
             projectId,
             { interviewId: id },
           );
-          return false;
+          return null;
         }
         await db.query(
           "UPDATE forgia_interview SET output=output || jsonb_build_object('pendingPublication',$2::int,'publicationVersion',1),expires_at=now()+interval '3 minutes',updated_at=now() WHERE id=$1",
           [id, created.length],
         );
-        return true;
+        return { row, context, provider, proposal };
       }, database);
-      if (!next) break;
-      attempted = false;
-      created = await transaction(async (db) => {
-        const { row, context, provider } = await active(db);
-        const proposal = row.output!.reply;
-        if (proposal.kind !== "proposal")
-          fail(409, "La proposta non è pronta per la pubblicazione.");
-        let expectedVersion: number | undefined;
-        if (row.originalTicket && !created.length) {
-          const actual = await provider.detail(context, row.originalTicket.id);
-          expectedVersion = actual.lockVersion;
-          if (
-            actual.updatedAt !== row.originalTicket.updatedAt ||
-            actual.revisionTag !== row.originalTicket.revisionTag ||
-            actual.subject !== row.originalTicket.subject ||
-            (actual.description || "") !==
-              (row.originalTicket.description || "")
-          )
-            fail(
-              409,
-              "Il ticket è stato modificato nel sistema esterno. Avvia una nuova intervista sul contenuto aggiornato.",
-            );
-        } else await provider.verify(context);
+      if (!next) {
+        if (publishedCompanyId) {
+          await deleteEncryptedInterviewDir(publishedCompanyId, id);
+        }
+        break;
+      }
+      // Run remote detail/verify/write outside the global advisory lock so other
+      // organizations and projects are not blocked by external ticketing latency.
+      let expectedVersion: number | undefined;
+      if (next.row.originalTicket && !created.length) {
+        const actual = await next.provider.detail(
+          next.context,
+          next.row.originalTicket.id,
+        );
+        expectedVersion = actual.lockVersion;
+        if (
+          actual.updatedAt !== next.row.originalTicket.updatedAt ||
+          actual.revisionTag !== next.row.originalTicket.revisionTag ||
+          actual.subject !== next.row.originalTicket.subject ||
+          (actual.description || "") !==
+            (next.row.originalTicket.description || "")
+        )
+          fail(
+            409,
+            "Il ticket è stato modificato nel sistema esterno. Avvia una nuova intervista sul contenuto aggiornato.",
+          );
+      } else await next.provider.verify(next.context);
+      await transaction(async (db) => {
+        const refreshed = await active(db);
+        if (
+          refreshed.context.connectionRevision !==
+            next.context.connectionRevision ||
+          refreshed.context.revision !== next.context.revision
+        )
+          fail(
+            409,
+            "Il collegamento ticketing è cambiato. Avvia una nuova intervista.",
+          );
         await authorize(db, actor, projectId);
-        const items = [proposal, ...(proposal.additionalTickets ?? [])];
-        const index = created.length;
-        const item = items[index]!;
-        currentStep =
-          index === 0 ? "write-primary-ticket" : "write-child-ticket";
-        currentAttempt = index + 1;
-        attempted = true;
-        publicationProvider = provider.id;
-        const ticket = await provider.write(context, {
-          id: index === 0 ? row.originalTicket?.id : undefined,
-          expectedVersion,
-          title: item.title,
-          description:
-            !provider.supportsHierarchy && proposal.additionalTickets?.length
-              ? formatConsolidatedDescription(proposal)
-              : formatProposalDescription(item),
-          ...(provider.supportsHierarchy && items.length > 1
-            ? index === 0
-              ? { hierarchyRole: "parent" as const }
-              : {
-                  hierarchyRole: "child" as const,
-                  parentId: created[0]!.id,
-                  parentUrl: created[0]!.url,
-                }
-            : {}),
-        });
+        await db.query(
+          "UPDATE forgia_interview SET expires_at=now()+interval '3 minutes',updated_at=now() WHERE id=$1 AND execution_id=$2 AND state='publishing'",
+          [id, execution],
+        );
+      }, database);
+      const items = [next.proposal, ...(next.proposal.additionalTickets ?? [])];
+      const index = created.length;
+      const item = items[index]!;
+      currentStep = index === 0 ? "write-primary-ticket" : "write-child-ticket";
+      currentAttempt = index + 1;
+      attempted = true;
+      publicationProvider = next.provider.id;
+      const ticket = await next.provider.write(next.context, {
+        id: index === 0 ? next.row.originalTicket?.id : undefined,
+        expectedVersion,
+        title: item.title,
+        description:
+          !next.provider.supportsHierarchy &&
+          next.proposal.additionalTickets?.length
+            ? formatConsolidatedDescription(next.proposal)
+            : formatProposalDescription(item),
+        ...(next.provider.supportsHierarchy && items.length > 1
+          ? index === 0
+            ? { hierarchyRole: "parent" as const }
+            : {
+                hierarchyRole: "child" as const,
+                parentId: created[0]!.id,
+                parentUrl: created[0]!.url,
+              }
+          : {}),
+      });
+      created = await transaction(async (db) => {
+        await lockProjects(db);
         const completed = [...created, ticket];
         await checkpoint(db, completed);
         return completed;

@@ -9,6 +9,7 @@ export function useAdminMetrics(
   enabled: Ref<boolean>,
   window: Ref<MetricsWindow>,
   scope: Ref<MetricsScope>,
+  refreshMs: Ref<number> = ref(15000),
 ) {
   const request = useOrganizationFetch();
   const orgScope = useOrganizationScope();
@@ -31,7 +32,8 @@ export function useAdminMetrics(
         identity.value?.state === "authenticated" &&
         identity.value.user?.isAdmin === true,
       staleTime: 0,
-      refetchInterval: enabled.value ? 15000 : false,
+      refetchInterval:
+        enabled.value && refreshMs.value > 0 ? refreshMs.value : false,
     })),
   );
 

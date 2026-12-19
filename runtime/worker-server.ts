@@ -1,21 +1,17 @@
 import http from "node:http";
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createHash, timingSafeEqual } from "node:crypto";
-import { interviewInput, interviewOutput, readJson } from "./contract.ts";
+import {
+  createBearerAuthorizer,
+  interviewInput,
+  interviewOutput,
+  readJson,
+} from "./contract.ts";
 import { runtimeFailureSchema } from "../shared/schemas/ai-errors.ts";
 
-const token = (
-  await readFile(
-    process.env.FORGIA_PI_TOKEN_FILE || "/run/secrets/pi-runtime-token",
-    "utf8",
-  )
-).trim();
-if (token.length < 32) throw new Error("runtime-token-required");
-const digest = (value: string) => createHash("sha256").update(value).digest();
-const expected = digest(`Bearer ${token}`);
+const isAuthorized = await createBearerAuthorizer();
 const timeout = Number(process.env.FORGIA_PI_TIMEOUT_MS || 180000);
 const rawMaxToolCalls = process.env.FORGIA_AI_MAX_TOOL_CALLS?.trim();
 const maxToolCalls = Number(rawMaxToolCalls ? rawMaxToolCalls : 100);
@@ -78,7 +74,7 @@ async function handleRequest(
     });
     response.end(JSON.stringify(body));
   };
-  if (!timingSafeEqual(expected, digest(request.headers.authorization || "")))
+  if (!isAuthorized(request.headers.authorization))
     return send(401, { error: "unauthorized" });
   if (request.method === "GET" && request.url === "/health") {
     const memory = process.memoryUsage();
@@ -112,9 +108,17 @@ async function handleRequest(
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let turnTmpDir: string | undefined;
+  const killChildGroup = (target: typeof child) => {
+    if (!target?.pid) return;
+    try {
+      process.kill(-target.pid, "SIGKILL");
+    } catch {
+      target.kill("SIGKILL");
+    }
+  };
   const cancel = () => {
     stopped = true;
-    child?.kill("SIGKILL");
+    killChildGroup(child);
   };
   request.on("aborted", cancel);
   response.on("close", () => {
@@ -137,6 +141,7 @@ async function handleRequest(
       [new URL("worker.ts", import.meta.url).pathname],
       {
         stdio: ["pipe", "pipe", "ignore"],
+        detached: true,
         env: {
           PATH: process.env.PATH,
           NODE_ENV: "production",
@@ -158,6 +163,15 @@ async function handleRequest(
                 FORGIA_SESSION_ENCRYPTION_KEY:
                   process.env.FORGIA_SESSION_ENCRYPTION_KEY ||
                   process.env.BETTER_AUTH_SECRET,
+              }
+            : {}),
+          ...(process.env.FORGIA_SESSION_KEY_ID
+            ? { FORGIA_SESSION_KEY_ID: process.env.FORGIA_SESSION_KEY_ID }
+            : {}),
+          ...(process.env.FORGIA_SESSION_PREVIOUS_KEYS
+            ? {
+                FORGIA_SESSION_PREVIOUS_KEYS:
+                  process.env.FORGIA_SESSION_PREVIOUS_KEYS,
               }
             : {}),
           ...(process.env.FORGIA_SKILLS_DIR
@@ -197,7 +211,7 @@ async function handleRequest(
         nonStreamSize += Buffer.byteLength(rawLine, "utf8");
         if (nonStreamSize > 512 * 1024) {
           exceeded = true;
-          processChild.kill("SIGKILL");
+          killChildGroup(processChild);
           return;
         }
         if ("trace" in parsedLine) {

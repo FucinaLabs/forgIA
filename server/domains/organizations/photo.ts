@@ -1,11 +1,8 @@
 import type { H3Event } from "h3";
 import { accessibleOrganizationRecords } from "./service";
 import { getOrganizationDatabase, transaction } from "../../lib/database";
-import {
-  deleteEncryptedLogoFile,
-  readEncryptedLogoFile,
-  writeEncryptedLogoFile,
-} from "../../lib/file-storage";
+import { readEncryptedLogoFile, runWithLogoFile } from "../../lib/file-storage";
+import { recordDiagnostic } from "../audit/diagnostics";
 import { requireMember } from "../../lib/identity";
 import { audit, fail } from "../../lib/security";
 import { z } from "zod";
@@ -39,8 +36,25 @@ export async function readOrganizationPhoto(event: H3Event) {
     ).rows[0];
     if (!row) fail(404, "Immagine non disponibile.");
     if (row.hasPhoto && !row.content) {
-      return readEncryptedLogoFile(company.id, "organization").catch(() =>
-        fail(404, "Immagine non disponibile."),
+      return readEncryptedLogoFile(company.id, "organization").catch(
+        (error) => {
+          recordDiagnostic({
+            source: "server",
+            kind: "handled",
+            referenceId: company.id,
+            event: "organization-logo-decrypt-failed",
+            category: "unavailable",
+            summary: "Lettura o decifratura logo organizzazione non riuscita",
+            operation: {
+              area: "organization",
+              name: "organization.photo.read",
+              targetType: "organization",
+              targetId: company.id,
+            },
+            error,
+          });
+          fail(404, "Immagine non disponibile.");
+        },
       );
     }
     if (!row.content) fail(404, "Immagine non disponibile.");
@@ -53,18 +67,8 @@ export async function writeOrganizationPhoto(
   content: Buffer | null,
 ) {
   const { actor, database, company } = await companyPhotoDatabase(event);
-  let wroteFile = false;
-  if (content) {
-    await writeEncryptedLogoFile(
-      company.id,
-      "organization",
-      undefined,
-      content,
-    );
-    wroteFile = true;
-  }
-  try {
-    const result = await transaction(async (db) => {
+  return runWithLogoFile("organization", undefined, content, (writeLogo) =>
+    transaction(async (db) => {
       await db.query("SELECT pg_advisory_xact_lock(50481501)");
       if (
         !(
@@ -88,22 +92,14 @@ export async function writeOrganizationPhoto(
         "UPDATE forgia_organization_photo SET content=NULL,has_photo=$1,revision=revision+1 WHERE id=1",
         [Boolean(content)],
       );
+      await writeLogo(company.id);
       await audit(
         db,
         actor.id,
         content ? "company.photo.updated" : "company.photo.removed",
         company.id,
       );
-      return { ok: true };
-    }, database);
-    if (!content) {
-      await deleteEncryptedLogoFile(company.id, "organization");
-    }
-    return result;
-  } catch (error) {
-    if (wroteFile) {
-      await deleteEncryptedLogoFile(company.id, "organization");
-    }
-    throw error;
-  }
+      return company.id;
+    }, database),
+  );
 }

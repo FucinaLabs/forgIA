@@ -71,6 +71,7 @@ export function configureOrganizationMigrations(
     "045_organization_schemas.sql",
     "051_runtime_metrics.sql",
     "056_installation_constraints_and_indexes.sql",
+    "057_monitor_settings.sql",
   ]);
   if (
     migrations.some(

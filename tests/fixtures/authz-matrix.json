@@ -44,6 +44,12 @@
   "admin/metrics.get.ts": {
     "policy": "company-admin"
   },
+  "admin/monitor-settings.get.ts": {
+    "policy": "company-admin"
+  },
+  "admin/monitor-settings.patch.ts": {
+    "policy": "installation-admin"
+  },
   "admin/invitations/index.post.ts": {
     "policy": "delegated",
     "target": "../../../domains/invitations/create"

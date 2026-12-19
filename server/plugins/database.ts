@@ -8,6 +8,10 @@ import {
   verifyOrganizationSchemas,
 } from "../domains/organizations/schema";
 import { reencryptRotatedRecords } from "../domains/organizations/reencrypt";
+import {
+  cleanupAuditLogs,
+  getMonitorSettings,
+} from "../domains/audit/monitor-settings";
 import { migrate } from "../lib/migrations";
 import { cleanupExpiredInterviews } from "../domains/interviews/attachments";
 import { cleanupRepositoryCheckouts } from "../domains/repositories/cleanup";
@@ -93,6 +97,10 @@ export default defineNitroPlugin(async (nitro) => {
           await cleanupRepositoryCheckouts();
           await reencryptRotatedRecords();
           await evictIdleOrganizationPools();
+          const monitorSettings = await getMonitorSettings({
+            bypassCache: true,
+          });
+          await cleanupAuditLogs(monitorSettings.auditRetentionDays);
         },
         { missingContextReason: "Pulizia periodica schedulata in background." },
       )

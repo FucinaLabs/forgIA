@@ -2142,6 +2142,9 @@ test(
             );
             await page.getByRole("tab", { name: "Log tecnici" }).click();
             await page
+              .getByRole("button", { name: "Attiva Log tecnici" })
+              .click();
+            await page
               .getByRole("table", { name: "Log tecnici", exact: true })
               .waitFor();
             const technicalSearch = page.getByLabel("Cerca nei log tecnici", {

@@ -275,10 +275,21 @@ export async function encryptLegacyDiagnostics(database: pg.Pool) {
   }
 }
 
-export async function cleanupDiagnostics(database: pg.Pool) {
-  await database.query(`DELETE FROM public.forgia_diagnostic
-    WHERE created_at < now() - interval '30 days'
-       OR id < coalesce((SELECT id FROM public.forgia_diagnostic ORDER BY id DESC OFFSET 99999 LIMIT 1), 0)`);
+export async function cleanupDiagnostics(
+  database: pg.Pool,
+  retentionDays: number | null = 30,
+) {
+  if (retentionDays === null) {
+    await database.query(`DELETE FROM public.forgia_diagnostic
+      WHERE id < coalesce((SELECT id FROM public.forgia_diagnostic ORDER BY id DESC OFFSET 99999 LIMIT 1), 0)`);
+    return;
+  }
+  await database.query(
+    `DELETE FROM public.forgia_diagnostic
+    WHERE created_at < now() - make_interval(days => $1)
+       OR id < coalesce((SELECT id FROM public.forgia_diagnostic ORDER BY id DESC OFFSET 99999 LIMIT 1), 0)`,
+    [retentionDays],
+  );
 }
 
 export interface DiagnosticRecordInput {

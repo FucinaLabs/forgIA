@@ -9,6 +9,7 @@ import { actionLabels } from "#shared/audit/actions";
 import { auditCapabilityLabel } from "~/utils/audit";
 import { useDiagnostics } from "~/composables/useDiagnostics";
 import { useAdminMetrics } from "~/composables/useAdminMetrics";
+import { useMonitorSettings } from "~/composables/useMonitorSettings";
 import {
   readEnumParam,
   readIntParam,
@@ -17,6 +18,7 @@ import {
 } from "~/utils/url-filters";
 
 const { tx, formatDate } = useAppLocale();
+const notice = useAppNotification();
 const { identity } = useIdentity();
 const hydrationReady = useHydrationReady();
 const runtimeConfig = useRuntimeConfig();
@@ -201,10 +203,86 @@ watch(
 const { data, error, isPending, isFetching, isPlaceholderData, refetch } =
   useAuditLog(scope, page, filters, pageSize);
 
+const monitorSettings = useMonitorSettings();
+const canEditMonitorSettings = computed(
+  () => identity.value?.user?.isInstallationAdmin === true,
+);
+const auditEnabled = computed(
+  () => monitorSettings.settings.value?.auditEnabled ?? true,
+);
+const diagnosticsEnabledSetting = computed(
+  () => monitorSettings.settings.value?.diagnosticsEnabled ?? false,
+);
+const metricsEnabled = computed(
+  () => monitorSettings.settings.value?.metricsEnabled ?? false,
+);
+const settingsModalOpen = ref(false);
+const currentSectionEnabled = computed(() =>
+  section.value === "metrics"
+    ? metricsEnabled.value
+    : section.value === "technical"
+      ? diagnosticsEnabledSetting.value
+      : auditEnabled.value,
+);
+const currentSectionTitle = computed(() =>
+  section.value === "metrics"
+    ? tx("Metriche")
+    : section.value === "technical"
+      ? tx("Log tecnici")
+      : tx("Audit"),
+);
+const currentSectionIcon = computed(() =>
+  section.value === "metrics"
+    ? "i-lucide-activity"
+    : section.value === "technical"
+      ? "i-lucide-terminal"
+      : "i-lucide-scroll-text",
+);
+const currentSectionRetention = computed(() => {
+  const s = monitorSettings.settings.value;
+  if (!s) return null;
+  return section.value === "metrics"
+    ? s.metricsRetentionDays
+    : section.value === "technical"
+      ? s.diagnosticsRetentionDays
+      : s.auditRetentionDays;
+});
+
+async function saveCurrentSectionSettings(payload: {
+  enabled: boolean;
+  retentionDays: number | null;
+}) {
+  if (section.value === "metrics") {
+    await monitorSettings.save({
+      metricsEnabled: payload.enabled,
+      metricsRetentionDays: payload.retentionDays,
+    });
+  } else if (section.value === "technical") {
+    await monitorSettings.save({
+      diagnosticsEnabled: payload.enabled,
+      diagnosticsRetentionDays: payload.retentionDays,
+    });
+  } else {
+    await monitorSettings.save({
+      auditEnabled: payload.enabled,
+      auditRetentionDays: payload.retentionDays,
+    });
+  }
+  notice.show({
+    title: tx("Impostazioni Monitor salvate."),
+    color: "success",
+  });
+}
+
 const metricsRefreshMs = ref<number>(15000);
 
 const metrics = useAdminMetrics(
-  computed(() => hydrationReady.value && section.value === "metrics"),
+  computed(
+    () =>
+      hydrationReady.value &&
+      section.value === "metrics" &&
+      metricsEnabled.value,
+  ),
   metricsWindow,
   metricsScope,
   metricsRefreshMs,
@@ -380,6 +458,20 @@ function applyCorrelationFilter(id: string) {
   <section>
     <AppPageHeading :title="tx('Monitor')">
       <UButton
+        v-if="
+          hydrationReady &&
+          currentSectionEnabled &&
+          canEditMonitorSettings &&
+          monitorSettings.settings.value
+        "
+        color="neutral"
+        variant="outline"
+        icon="i-lucide-settings"
+        :label="tx('Configura')"
+        @click="settingsModalOpen = true"
+      />
+      <UButton
+        v-if="hydrationReady && currentSectionEnabled"
         :loading="
           hydrationReady &&
           (section === 'metrics'
@@ -510,7 +602,7 @@ function applyCorrelationFilter(id: string) {
             :aria-label="tx('Sezioni di Monitor')"
           />
         </div>
-        <AppToolbar>
+        <AppToolbar v-if="hydrationReady && currentSectionEnabled">
           <AppSelectMenu
             v-if="section === 'logs'"
             v-model="scope"
@@ -639,7 +731,7 @@ function applyCorrelationFilter(id: string) {
           />
         </AppToolbar>
         <AppDataTable
-          v-if="section === 'logs'"
+          v-if="hydrationReady && section === 'logs' && auditEnabled"
           :search="false"
           :paginate="false"
           :loading="isFetching"
@@ -674,7 +766,7 @@ function applyCorrelationFilter(id: string) {
           }}</template>
         </AppDataTable>
         <AppTableFooter
-          v-if="section === 'logs' && data"
+          v-if="hydrationReady && section === 'logs' && auditEnabled && data"
           :total="data.total"
           :page="page"
           :page-size="pageSize"
@@ -684,7 +776,9 @@ function applyCorrelationFilter(id: string) {
         />
         <template
           v-if="
+            hydrationReady &&
             diagnosticsEnabled &&
+            diagnosticsEnabledSetting &&
             section === 'technical' &&
             identity?.user?.isAdmin
           "
@@ -871,8 +965,25 @@ function applyCorrelationFilter(id: string) {
             @correlate="applyCorrelationFilter"
           />
         </template>
+        <MonitorTabSettingsBar
+          v-if="
+            hydrationReady &&
+            identity?.user?.isAdmin &&
+            monitorSettings.settings.value
+          "
+          v-model:open="settingsModalOpen"
+          :title="currentSectionTitle"
+          :icon="currentSectionIcon"
+          :enabled="currentSectionEnabled"
+          :retention-days="currentSectionRetention"
+          :can-edit="canEditMonitorSettings"
+          :saving="monitorSettings.isSaving.value"
+          @save="saveCurrentSectionSettings"
+        />
         <MonitorMetricsSection
-          v-if="section === 'metrics' && identity?.user?.isAdmin"
+          v-if="
+            section === 'metrics' && identity?.user?.isAdmin && metricsEnabled
+          "
           :data="metrics.data.value"
           :window="metricsWindow"
           :loading="metrics.isPending.value"

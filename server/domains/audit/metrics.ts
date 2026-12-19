@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { getConfig } from "../../lib/config";
 import { getRootDatabase } from "../../lib/database";
+import { getMonitorSettings } from "./monitor-settings";
 import {
   runtimeLiveMetricsSchema,
   type adminMetricsResponseSchema,
@@ -33,6 +34,8 @@ export async function recordRuntimeTurnMetric(
   input: RecordRuntimeTurnMetricInput,
 ): Promise<void> {
   try {
+    const settings = await getMonitorSettings();
+    if (!settings.metricsEnabled) return;
     const db = getRootDatabase();
     await db.query(
       `INSERT INTO public.forgia_runtime_turn_metric (
@@ -63,10 +66,14 @@ export async function recordRuntimeTurnMetric(
       ],
     );
     const now = Date.now();
-    if (now - lastPruneAt > PRUNE_INTERVAL_MS) {
+    if (
+      settings.metricsRetentionDays !== null &&
+      now - lastPruneAt > PRUNE_INTERVAL_MS
+    ) {
       lastPruneAt = now;
       await db.query(
-        "DELETE FROM public.forgia_runtime_turn_metric WHERE created_at < now() - interval '30 days'",
+        "DELETE FROM public.forgia_runtime_turn_metric WHERE created_at < now() - make_interval(days => $1)",
+        [settings.metricsRetentionDays],
       );
     }
   } catch {

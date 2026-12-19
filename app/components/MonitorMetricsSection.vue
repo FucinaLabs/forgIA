@@ -154,24 +154,7 @@ const runtimeCards = computed(() => {
         >
           <div class="flex items-center ds-gap-micro">
             <span class="ds-type-metadata ds-text-muted">{{ card.label }}</span>
-            <UTooltip :ui="{ content: 'h-auto py-1.5 px-2.5' }">
-              <button
-                type="button"
-                class="ds-text-muted inline-flex cursor-pointer items-center"
-                :aria-label="card.info"
-              >
-                <UIcon
-                  name="i-lucide-info"
-                  class="size-3.5"
-                  aria-hidden="true"
-                />
-              </button>
-              <template #content>
-                <p class="max-w-64 whitespace-normal leading-snug">
-                  {{ card.info }}
-                </p>
-              </template>
-            </UTooltip>
+            <AppInfoTooltip :text="card.info" />
           </div>
           <p class="ds-type-metric ds-font-mono">{{ card.value }}</p>
           <span class="ds-type-metadata ds-text-muted">{{ card.hint }}</span>
@@ -223,24 +206,7 @@ const runtimeCards = computed(() => {
                 <span class="ds-type-metadata ds-text-muted">
                   {{ card.label }}
                 </span>
-                <UTooltip :ui="{ content: 'h-auto py-1.5 px-2.5' }">
-                  <button
-                    type="button"
-                    class="ds-text-muted inline-flex cursor-pointer items-center"
-                    :aria-label="card.info"
-                  >
-                    <UIcon
-                      name="i-lucide-info"
-                      class="size-3.5"
-                      aria-hidden="true"
-                    />
-                  </button>
-                  <template #content>
-                    <p class="max-w-64 whitespace-normal leading-snug">
-                      {{ card.info }}
-                    </p>
-                  </template>
-                </UTooltip>
+                <AppInfoTooltip :text="card.info" />
               </dt>
               <dd class="ds-type-metric ds-font-mono">{{ card.value }}</dd>
               <dd class="ds-type-metadata ds-text-muted">{{ card.hint }}</dd>

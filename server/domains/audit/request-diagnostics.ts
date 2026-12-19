@@ -250,14 +250,15 @@ export function sanitizeDiagnosticText(
       text = text.split(variant).join("[redacted]");
     }
   }
-  const keyStart = text.search(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/i);
-  if (keyStart !== -1) {
+  let keyStart = text.search(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/i);
+  while (keyStart !== -1) {
     const keyEndMatch = text
       .slice(keyStart)
       .match(/-----END [A-Z0-9 ]*PRIVATE KEY-----/i);
     text = keyEndMatch
       ? `${text.slice(0, keyStart)}[private-key-redacted]${text.slice(keyStart + keyEndMatch.index! + keyEndMatch[0].length)}`
       : `${text.slice(0, keyStart)}[private-key-redacted]`;
+    keyStart = text.search(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/i);
   }
   text = text
     .replace(

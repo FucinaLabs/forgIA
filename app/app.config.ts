@@ -124,7 +124,7 @@ export default defineAppConfig({
       },
     },
     popover: { slots: { content: "ds-menu" } },
-    tooltip: { slots: { content: "ds-menu" } },
+    tooltip: { slots: { content: "ds-menu h-auto ds-py-micro ds-px-related" } },
     table: { slots: { root: "ds-table" } },
     alert: {
       slots: { root: "forgia-alert" },

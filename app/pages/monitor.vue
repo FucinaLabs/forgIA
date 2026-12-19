@@ -465,7 +465,7 @@ function applyCorrelationFilter(id: string) {
               : isFetching)
         "
       >
-        <div class="ds-border-b border-b pb-3 mb-3">
+        <div class="ds-divider-bottom ds-pb-compact ds-mb-compact">
           <UTabs
             v-model="section"
             :content="false"
@@ -545,10 +545,7 @@ function applyCorrelationFilter(id: string) {
               v-if="metricsPressureWarning || runtimeConfigRows.length"
               class="flex flex-wrap items-center ds-gap-related sm:ml-auto"
             >
-              <UTooltip
-                v-if="metricsPressureWarning"
-                :ui="{ content: 'h-auto py-1.5 px-2.5' }"
-              >
+              <UTooltip v-if="metricsPressureWarning">
                 <div class="inline-flex cursor-pointer items-center">
                   <AppStatusBadge
                     status="warning"
@@ -558,7 +555,7 @@ function applyCorrelationFilter(id: string) {
                   </AppStatusBadge>
                 </div>
                 <template #content>
-                  <p class="max-w-64 whitespace-normal leading-snug">
+                  <p class="ds-max-w-filter whitespace-normal leading-snug">
                     {{
                       tx(
                         "Rifiuti runtime-busy nella finestra: {value}. Valuta di aumentare FORGIA_AI_WORKERS o FORGIA_AI_QUEUE_LIMIT.",
@@ -580,7 +577,7 @@ function applyCorrelationFilter(id: string) {
                   :label="tx('Variabili ENV')"
                 />
                 <template #content>
-                  <div class="ds-p-related w-[min(92vw,34rem)]">
+                  <div class="ds-p-related ds-viewport-width overflow-x-auto">
                     <AppDataTable
                       :search="false"
                       :paginate="false"

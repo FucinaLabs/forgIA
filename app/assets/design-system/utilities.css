@@ -463,6 +463,9 @@
 @utility ds-text-warning {
   color: var(--forgia-warning);
 }
+@utility ds-text-danger {
+  color: var(--forgia-danger);
+}
 
 @utility ds-sidebar-width {
   width: var(--ds-sidebar-width);

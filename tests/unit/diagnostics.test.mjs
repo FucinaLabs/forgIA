@@ -511,4 +511,14 @@ test("sanitizeDiagnosticText strips URL fragments, modern tokens, escaped quotes
     ),
     "/api/callback/[redacted]",
   );
+  const multiKey = sanitizeDiagnosticText(
+    "first=-----BEGIN PRIVATE KEY-----\nSECRET_KEY_ONE\n-----END PRIVATE KEY----- " +
+      "mid=ok " +
+      "second=-----BEGIN EC PRIVATE KEY-----\nSECRET_KEY_TWO\n-----END EC PRIVATE KEY-----",
+    [],
+    400,
+  );
+  assert.equal(multiKey.includes("SECRET_KEY_ONE"), false);
+  assert.equal(multiKey.includes("SECRET_KEY_TWO"), false);
+  assert.equal(multiKey.includes("mid=ok"), true);
 });

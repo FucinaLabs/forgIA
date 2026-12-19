@@ -44,6 +44,8 @@ export const actionLabels: Record<string, string> = {
     "Amministratore di ForgIA assegnato durante la migrazione dei ruoli",
   "impersonation.started": "Impersonazione avviata",
   "impersonation.stopped": "Impersonazione terminata",
+  "impersonation.role.started": "Anteprima ruolo avviata",
+  "impersonation.role.stopped": "Anteprima ruolo terminata",
   "role.created": "Ruolo creato",
   "role.updated": "Ruolo aggiornato",
   "ticketing.system.created":

@@ -138,7 +138,7 @@ The web application records `interview-runtime-failed` with the same `jobId`, al
 | `FORGIA_AI_WORKER_PIDS`    | `64`     | Per-worker container process/thread limit. Keep enough headroom for Node and the fresh child process. |
 | `FORGIA_AI_WORKER_TMP_MB`  | `64`     | Per-worker temporary filesystem size in MiB, counted within its memory ceiling.                       |
 | `FORGIA_PI_TIMEOUT_MS`     | `180000` | Supervisor and coordinator deadline, integer 1000–600000 milliseconds.                                |
-| `FORGIA_AI_MAX_TOOL_CALLS` | `100`    | Max read/search tool calls (`read`, `grep`, `find`, `ls`) per turn, integer 0–500 (`0` disables cap). |
+| `FORGIA_AI_MAX_TOOL_CALLS` | `100`    | Max AI tool calls (`read`, `grep`, `find`, `ls`, `fetch_url`, `propose_ticket`) per turn, integer 0–500 (`0` disables cap). |
 
 The agent processing timer scales automatically with `FORGIA_PI_TIMEOUT_MS` (`timeout - 5000` ms) so cleanup completes before the supervisor ceiling. Lower deadlines can interrupt normal work. Container resource values are validated by Docker; invalid values prevent startup. Read-only filesystems, dropped capabilities, and internal network topology are fixed deployment protections, not tuning switches.
 
@@ -170,3 +170,12 @@ A custom CA path also requires a read-only mount of your bundle through a Compos
 ## Internal settings
 
 The distributed Compose stack fixes service names, internal ports, token paths, worker discovery, and the pool backend. These contracts are not included in the operator template because changing one side can break discovery, authentication, health checks, or the shipped skill.
+
+For standalone runtime tests or an explicitly custom launcher, the code also accepts these internal variables. They are not operator settings for the distributed Compose deployment and are not forwarded by the shipped `compose.yaml`:
+
+| Variable | Default | Scope |
+| --- | --- | --- |
+| `FORGIA_PI_CONCURRENCY` | `2` | Coordinator fallback for the concurrency limit when `FORGIA_AI_WORKERS` is not set. `FORGIA_AI_WORKERS` takes precedence in Compose. |
+| `FORGIA_WORKER_PORT` | `4320` | HTTP port of a standalone `worker-server`. |
+| `FORGIA_SKILLS_DIR` | `/app/skills` | Root directory from which the worker loads the shipped `intervista-ticket` skill. |
+| `FORGIA_PI_FIXTURE` | unset | Test-only synthetic provider/session mode. Set to `1` only in isolated tests; do not enable it in production. |

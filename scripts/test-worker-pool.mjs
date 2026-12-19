@@ -124,6 +124,63 @@ try {
     assert.equal(secretsMount?.RW, false);
     assert.equal(reposMount?.RW, false);
   }
+  // Regression (Luna #1 & runtime-secret): verify token permissions and setpriv UID 1001 sandbox isolation on impl-worker.
+  const implWorkerId = docker([...compose, "ps", "-q", "impl-worker"]);
+  assert.ok(implWorkerId, "expected running impl-worker container");
+  const secretStat = JSON.parse(
+    docker([
+      "exec",
+      implWorkerId,
+      "node",
+      "--input-type=module",
+      "-e",
+      "import{statSync}from'node:fs';const s=statSync('/run/secrets/pi-runtime-token');console.log(JSON.stringify({mode:s.mode&0o777,uid:s.uid,gid:s.gid}))",
+    ]),
+  );
+  assert.deepEqual(secretStat, { mode: 0o600, uid: 1000, gid: 1000 });
+  const sandboxProbe = JSON.parse(
+    docker([
+      "exec",
+      implWorkerId,
+      "setpriv",
+      "--reuid=1001",
+      "--regid=1000",
+      "--clear-groups",
+      "--inh-caps=-all",
+      "--ambient-caps=-all",
+      "--bounding-set=-all",
+      "--",
+      "node",
+      "--input-type=module",
+      "-e",
+      [
+        "import{readFileSync}from'node:fs';",
+        "let tokenErr='';try{readFileSync('/run/secrets/pi-runtime-token');}catch(e){tokenErr=e.code;}",
+        "let envErr='';try{readFileSync('/proc/1/environ');}catch(e){envErr=e.code;}",
+        "let canEscalate=true;try{process.setuid(1000);}catch{canEscalate=false;}",
+        "const status=readFileSync('/proc/self/status','utf8');",
+        "const caps=Object.fromEntries(['CapInh','CapPrm','CapEff','CapBnd','CapAmb','NoNewPrivs'].map(k=>[k,(status.match(new RegExp('^'+k+':\\\\s*(\\\\S+)','m'))||[])[1]]));",
+        "console.log(JSON.stringify({uid:process.getuid(),gid:process.getgid(),tokenErr,envErr,canEscalate,caps}));",
+      ].join(""),
+    ]),
+  );
+  assert.equal(sandboxProbe.uid, 1001);
+  assert.equal(sandboxProbe.gid, 1000);
+  assert.equal(sandboxProbe.tokenErr, "EACCES");
+  assert.equal(sandboxProbe.envErr, "EACCES");
+  assert.equal(sandboxProbe.canEscalate, false);
+  assert.equal(sandboxProbe.caps.NoNewPrivs, "1");
+  for (const cap of ["CapInh", "CapPrm", "CapEff", "CapAmb"]) {
+    assert.equal(
+      sandboxProbe.caps[cap],
+      "0000000000000000",
+      `expected ${cap} zeroed for sandbox UID 1001`,
+    );
+  }
+  assert.ok(
+    ["0000000000000000", "00000000000000e0"].includes(sandboxProbe.caps.CapBnd),
+    `unexpected CapBnd for sandbox UID 1001: ${sandboxProbe.caps.CapBnd}`,
+  );
   const input = {
     topic: "Aggiungere il pagamento a rate",
     mode: "new",

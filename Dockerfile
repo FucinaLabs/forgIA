@@ -23,7 +23,7 @@ ENV NODE_ENV=production \
     NITRO_HOST=0.0.0.0 \
     PORT=3000
 
-RUN mkdir -p /var/lib/forgia/repos /var/lib/forgia/files && chown node:node /var/lib/forgia/repos /var/lib/forgia/files
+RUN mkdir -p /var/lib/forgia/repos /var/lib/forgia/files /var/lib/forgia/impl-workspaces && chown node:node /var/lib/forgia/repos /var/lib/forgia/files /var/lib/forgia/impl-workspaces
 COPY --from=build --chown=node:node /app/.output ./.output
 
 USER node

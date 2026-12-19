@@ -158,6 +158,63 @@ function readConfig() {
       500,
       120000,
     ),
+    implementation: {
+      coordinatorUrl: process.env.FORGIA_IMPL_COORDINATOR_URL,
+      workspacesDir:
+        process.env.FORGIA_IMPL_WORKSPACES_DIR ||
+        "/var/lib/forgia/impl-workspaces",
+      workers: readBoundedInt("FORGIA_IMPL_WORKERS", 1, 1, 32),
+      maxConcurrentPerOrg: readBoundedInt(
+        "FORGIA_IMPL_MAX_CONCURRENT_PER_ORG",
+        2,
+        1,
+        32,
+      ),
+      maxConcurrentPerUser: readBoundedInt(
+        "FORGIA_IMPL_MAX_CONCURRENT_PER_USER",
+        1,
+        1,
+        16,
+      ),
+      defaultTimeoutMs: readBoundedInt(
+        "FORGIA_IMPL_DEFAULT_TIMEOUT_MS",
+        3600000,
+        60000,
+        28800000,
+      ),
+      stepTimeoutMs: readBoundedInt(
+        "FORGIA_IMPL_STEP_TIMEOUT_MS",
+        900000,
+        15000,
+        7200000,
+      ),
+      maxReviewCycles: readBoundedInt(
+        "FORGIA_IMPL_MAX_REVIEW_CYCLES",
+        3,
+        1,
+        20,
+      ),
+      workspaceRetentionDays: readBoundedInt(
+        "FORGIA_IMPL_WORKSPACE_RETENTION_DAYS",
+        0,
+        0,
+        3650,
+      ),
+      artifactPushedDays: readBoundedInt(
+        "FORGIA_IMPL_ARTIFACT_PUSHED_DAYS",
+        0,
+        0,
+        3650,
+      ),
+      artifactUnpushedDays: readBoundedInt(
+        "FORGIA_IMPL_ARTIFACT_UNPUSHED_DAYS",
+        0,
+        0,
+        3650,
+      ),
+      maxToolCalls: readBoundedInt("FORGIA_IMPL_MAX_TOOL_CALLS", 150, 0, 1000),
+      schedulerEnabled: process.env.FORGIA_IMPL_SCHEDULER_ENABLED !== "false",
+    },
     smtp: {
       host: process.env.SMTP_HOST,
       port: readBoundedInt("SMTP_PORT", 587, 1, 65535),

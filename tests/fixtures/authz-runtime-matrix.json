@@ -151,5 +151,20 @@
     "method": "GET",
     "path": "/api/admin/ai-exclusions",
     "expected": { "anonymous": 401, "stale": 403, "member": 403, "admin": 200 }
+  },
+  {
+    "method": "GET",
+    "path": "/api/projects/00000000-0000-4000-8000-000000000099/implementations",
+    "expected": { "anonymous": 401, "stale": 403, "member": 403, "admin": 404 }
+  },
+  {
+    "method": "GET",
+    "path": "/api/projects/00000000-0000-4000-8000-000000000099/implementations/settings",
+    "expected": { "anonymous": 401, "stale": 403, "member": 403, "admin": 404 }
+  },
+  {
+    "method": "GET",
+    "path": "/api/projects/00000000-0000-4000-8000-000000000099/implementations/00000000-0000-4000-8000-000000000098",
+    "expected": { "anonymous": 401, "stale": 403, "member": 403, "admin": 404 }
   }
 ]

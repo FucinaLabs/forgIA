@@ -72,6 +72,9 @@ async function findUndocumentedEnvVars(targetRoot) {
     "FORGIA_PI_CONCURRENCY",
     "FORGIA_SKILLS_DIR",
     "FORGIA_WORKER_PORT",
+    "FORGIA_IMPL_WORKER_HOST",
+    "FORGIA_IMPL_WORKER_PORT",
+    "FORGIA_IMPL_COORDINATOR_PORT",
     "FORGIA_JIRA_TEST_FIXTURE",
   ]);
 

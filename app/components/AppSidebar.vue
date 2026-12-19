@@ -128,6 +128,11 @@ const links = computed(() =>
             icon: "i-lucide-ticket",
           },
           {
+            to: `/projects/${project.value.id}#implementations`,
+            label: tx("Implementazioni"),
+            icon: "i-lucide-bot",
+          },
+          {
             to: `/projects/${project.value.id}#knowledge`,
             label: tx("Knowledge"),
             icon: "i-lucide-book-open",

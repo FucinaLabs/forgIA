@@ -4,6 +4,7 @@ services:
     restart: "no"
     read_only: true
     cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE]
     security_opt: [no-new-privileges:true]
     network_mode: none
     environment:
@@ -49,12 +50,25 @@ services:
       FORGIA_DIAGNOSTICS_KEY: ${FORGIA_DIAGNOSTICS_KEY:-}
       FORGIA_BOOTSTRAP_TOKEN: ${FORGIA_BOOTSTRAP_TOKEN:?Impostare il segreto nel file .env}
       FORGIA_PI_COORDINATOR_URL: http://pi-coordinator:4319
+      FORGIA_IMPL_COORDINATOR_URL: http://impl-coordinator:4321
       FORGIA_PI_TOKEN_FILE: /run/secrets/pi-runtime-token
       FORGIA_PI_TIMEOUT_MS: ${FORGIA_PI_TIMEOUT_MS:-180000}
       FORGIA_AI_QUEUE_TIMEOUT_MS: ${FORGIA_AI_QUEUE_TIMEOUT_MS:-20000}
       FORGIA_AI_EXCLUDE_PATHS: "${FORGIA_AI_EXCLUDE_PATHS:-[]}"
       FORGIA_REPOS_DIR: /var/lib/forgia/repos
       FORGIA_FILES_DIR: /var/lib/forgia/files
+      FORGIA_IMPL_WORKSPACES_DIR: /var/lib/forgia/impl-workspaces
+      FORGIA_IMPL_WORKERS: ${FORGIA_IMPL_WORKERS:-1}
+      FORGIA_IMPL_MAX_CONCURRENT_PER_ORG: ${FORGIA_IMPL_MAX_CONCURRENT_PER_ORG:-2}
+      FORGIA_IMPL_MAX_CONCURRENT_PER_USER: ${FORGIA_IMPL_MAX_CONCURRENT_PER_USER:-1}
+      FORGIA_IMPL_DEFAULT_TIMEOUT_MS: ${FORGIA_IMPL_DEFAULT_TIMEOUT_MS:-3600000}
+      FORGIA_IMPL_STEP_TIMEOUT_MS: ${FORGIA_IMPL_STEP_TIMEOUT_MS:-900000}
+      FORGIA_IMPL_MAX_REVIEW_CYCLES: ${FORGIA_IMPL_MAX_REVIEW_CYCLES:-3}
+      FORGIA_IMPL_MAX_TOOL_CALLS: ${FORGIA_IMPL_MAX_TOOL_CALLS:-150}
+      FORGIA_IMPL_WORKSPACE_RETENTION_DAYS: ${FORGIA_IMPL_WORKSPACE_RETENTION_DAYS:-0}
+      FORGIA_IMPL_ARTIFACT_PUSHED_DAYS: ${FORGIA_IMPL_ARTIFACT_PUSHED_DAYS:-0}
+      FORGIA_IMPL_ARTIFACT_UNPUSHED_DAYS: ${FORGIA_IMPL_ARTIFACT_UNPUSHED_DAYS:-0}
+      FORGIA_IMPL_SCHEDULER_ENABLED: ${FORGIA_IMPL_SCHEDULER_ENABLED:-true}
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_SECURE: ${SMTP_SECURE:-false}
@@ -65,6 +79,7 @@ services:
       - pi-token:/run/secrets:ro
       - pi-repos:/var/lib/forgia/repos
       - forgia-files:/var/lib/forgia/files
+      - impl-workspaces:/var/lib/forgia/impl-workspaces
     networks: [default, pi-control]
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
@@ -75,6 +90,8 @@ services:
       runtime-secret:
         condition: service_completed_successfully
       pi-coordinator:
+        condition: service_healthy
+      impl-coordinator:
         condition: service_healthy
       database:
         condition: service_healthy
@@ -185,6 +202,127 @@ services:
       timeout: 3s
       retries: 20
     stop_grace_period: 5s
+  impl-worker:
+    build:
+      context: .
+      dockerfile: runtime/Dockerfile
+      target: impl-worker-server
+    image: forgia-impl-worker:local
+    init: true
+    restart: unless-stopped
+    environment:
+      FORGIA_IMPL_STEP_TIMEOUT_MS: ${FORGIA_IMPL_STEP_TIMEOUT_MS:-900000}
+      FORGIA_IMPL_MAX_TOOL_CALLS: ${FORGIA_IMPL_MAX_TOOL_CALLS:-150}
+      FORGIA_IMPL_WORKSPACES_DIR: /workspaces
+      FORGIA_IMPL_SANDBOX_UID: "1001"
+      FORGIA_PI_TOKEN_PREVIOUS: ${FORGIA_PI_TOKEN_PREVIOUS:-}
+      PI_OFFLINE: "1"
+    user: "0:0"
+    command:
+      [
+        "setpriv",
+        "--reuid=1000",
+        "--regid=1000",
+        "--clear-groups",
+        "--inh-caps=+setuid,+setgid,+kill",
+        "--ambient-caps=+setuid,+setgid,+kill",
+        "--",
+        "node",
+        "impl-worker-server.ts",
+      ]
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID, KILL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: ${FORGIA_IMPL_WORKER_PIDS:-256}
+    mem_limit: ${FORGIA_IMPL_WORKER_MEMORY_MB:-2048}m
+    cpus: ${FORGIA_IMPL_WORKER_CPUS:-2}
+    deploy:
+      replicas: ${FORGIA_IMPL_WORKERS:-1}
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=${FORGIA_IMPL_WORKER_TMP_MB:-512}m,mode=1777
+    volumes:
+      - pi-token:/run/secrets:ro
+      - impl-workspaces:/workspaces
+    networks: [pi-control, pi-egress]
+    depends_on:
+      runtime-secret:
+        condition: service_completed_successfully
+    logging:
+      driver: none
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "setpriv",
+          "--reuid=1000",
+          "--regid=1000",
+          "--clear-groups",
+          "--inh-caps=-all",
+          "--ambient-caps=-all",
+          "--",
+          "node",
+          "--input-type=module",
+          "-e",
+          "import{readFileSync}from'node:fs';fetch('http://127.0.0.1:4322/health',{headers:{authorization:'Bearer '+readFileSync('/run/secrets/pi-runtime-token','utf8').trim()}}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    stop_grace_period: 10s
+  impl-coordinator:
+    build:
+      context: .
+      dockerfile: runtime/Dockerfile
+      target: impl-coordinator
+    image: forgia-impl-coordinator:local
+    init: true
+    restart: unless-stopped
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "5"
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: ${FORGIA_IMPL_COORDINATOR_PIDS:-64}
+    mem_limit: ${FORGIA_IMPL_COORDINATOR_MEMORY_MB:-512}m
+    cpus: ${FORGIA_IMPL_COORDINATOR_CPUS:-1}
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=${FORGIA_IMPL_COORDINATOR_TMP_MB:-64}m,mode=1777
+    environment:
+      FORGIA_IMPL_WORKERS: ${FORGIA_IMPL_WORKERS:-1}
+      FORGIA_IMPL_STEP_TIMEOUT_MS: ${FORGIA_IMPL_STEP_TIMEOUT_MS:-900000}
+      FORGIA_SESSIONS_DIR: /sessions
+      FORGIA_IMPL_WORKSPACES_DIR: /workspaces
+      FORGIA_SESSION_ENCRYPTION_KEY: ${FORGIA_SESSION_ENCRYPTION_KEY:-${BETTER_AUTH_SECRET}}
+      FORGIA_SESSION_KEY_ID: ${FORGIA_SESSION_KEY_ID:-k1}
+      FORGIA_SESSION_PREVIOUS_KEYS: "${FORGIA_SESSION_PREVIOUS_KEYS:-}"
+      FORGIA_PI_TOKEN_PREVIOUS: ${FORGIA_PI_TOKEN_PREVIOUS:-}
+    volumes:
+      - pi-token:/run/secrets:ro
+      - impl-sessions:/sessions
+      - impl-workspaces:/workspaces:ro
+    networks: [pi-control]
+    depends_on:
+      runtime-secret:
+        condition: service_completed_successfully
+      impl-worker:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "--input-type=module",
+          "-e",
+          "import{readFileSync}from'node:fs';fetch('http://127.0.0.1:4321/health',{headers:{authorization:'Bearer '+readFileSync('/run/secrets/pi-runtime-token','utf8').trim()}}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    stop_grace_period: 10s
   database:
     image: postgres:17-bookworm@sha256:1eff563f6c868b9b433566e9f3cf6e5c79fbd3b95bf70ec7277d376cdbfc50d7
     restart: unless-stopped
@@ -210,6 +348,8 @@ volumes:
   pi-token:
   pi-repos:
   pi-sessions:
+  impl-workspaces:
+  impl-sessions:
   forgia-files:
 
 networks:

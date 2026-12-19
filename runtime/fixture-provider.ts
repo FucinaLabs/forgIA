@@ -7,29 +7,7 @@ import {
   type Api,
 } from "@earendil-works/pi-ai";
 
-function createAssistantMessage(
-  model: Model<Api>,
-  content: AssistantMessage["content"],
-  stopReason: AssistantMessage["stopReason"],
-): AssistantMessage {
-  return {
-    role: "assistant",
-    content,
-    api: model.api,
-    provider: model.provider,
-    model: model.id,
-    stopReason,
-    timestamp: Date.now(),
-    usage: {
-      input: 1,
-      output: 1,
-      cacheRead: 0,
-      cacheWrite: 0,
-      totalTokens: 2,
-      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-    },
-  };
-}
+import { createFixtureAssistantMessage } from "./worker-helpers.ts";
 
 function assistantStream(
   model: Model<Api>,
@@ -37,7 +15,7 @@ function assistantStream(
   stopReason: "stop" | "toolUse" | "length" | "deferred",
 ) {
   const stream = createAssistantMessageEventStream();
-  const message = createAssistantMessage(model, content, stopReason);
+  const message = createFixtureAssistantMessage(model, content, stopReason);
   stream.push({ type: "start", partial: message });
   for (const [index, part] of content.entries()) {
     if (part.type === "text" && part.text) {
@@ -130,7 +108,7 @@ export function fixtureStream(model: Model<Api>, context: TranscriptContext) {
     serialized.includes("fixture-provider-error") ||
     serialized.includes("fixture-provider-unknown")
   ) {
-    const message = createAssistantMessage(model, [], "error");
+    const message = createFixtureAssistantMessage(model, [], "error");
     message.errorMessage = serialized.includes("fixture-provider-error")
       ? '429 {"error":{"type":"FreeUsageLimitError","message":"Free usage limit reached. credential: pool-fixture-secret"},"request":{"prompt":"private payload"}}'
       : "Synthetic provider condition not mapped yet; token=pool-fixture-secret";

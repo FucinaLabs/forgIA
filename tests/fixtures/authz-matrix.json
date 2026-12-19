@@ -282,6 +282,30 @@
   "projects/[id]/interviews/index.get.ts": {
     "policy": "member"
   },
+  "projects/[id]/implementations/[implementationId]/diff.get.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/implementations/[implementationId]/index.get.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/implementations/[implementationId]/index.post.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/implementations/[implementationId]/stream.get.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/implementations/index.get.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/implementations/index.post.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/implementations/settings.get.ts": {
+    "policy": "member"
+  },
+  "projects/[id]/implementations/settings.put.ts": {
+    "policy": "member"
+  },
   "projects/[id]/interviews/index.post.ts": {
     "policy": "member"
   },

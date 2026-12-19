@@ -1,0 +1,166 @@
+<script setup lang="ts">
+import type { TableColumn } from "@nuxt/ui";
+import type {
+  ImplementationDetail,
+  ImplementationSummary,
+} from "#shared/schemas/implementations";
+import { formatActionError } from "~/utils/errors";
+import { implementationStatusMeta } from "~/utils/implementations";
+
+const props = defineProps<{
+  project: { id: string; state: string; capabilities: string[] };
+}>();
+const { tx } = useAppLocale();
+const projectIdRef = computed(() => props.project.id);
+const listQuery = useImplementationsList(projectIdRef);
+
+const selectedId = ref("");
+const createOpen = ref(false);
+const settingsOpen = ref(false);
+
+const canManage = computed(
+  () =>
+    props.project.state === "active" &&
+    props.project.capabilities.includes("project.update"),
+);
+
+const statusMeta = (state: ImplementationSummary["state"]) =>
+  implementationStatusMeta(state, tx);
+
+const columns = computed<TableColumn<ImplementationSummary>[]>(() => [
+  { accessorKey: "ticketTitle", header: tx("Ticket") },
+  { accessorKey: "branchName", header: tx("Branch") },
+  { accessorKey: "state", header: tx("Stato") },
+  { accessorKey: "cycleCount", header: tx("Cicli") },
+  { accessorKey: "repositoryCount", header: tx("Repository") },
+  { accessorKey: "actions", header: "" },
+]);
+
+function onCreated(item: ImplementationDetail) {
+  selectedId.value = item.id;
+}
+
+defineExpose({
+  openCreate: () => {
+    createOpen.value = true;
+  },
+  openSettings: () => {
+    settingsOpen.value = true;
+  },
+});
+</script>
+
+<template>
+  <div class="flex flex-col ds-gap-section min-w-0">
+    <ImplementationsDetail
+      v-if="selectedId"
+      :project-id="project.id"
+      :implementation-id="selectedId"
+      @back="selectedId = ''"
+      @deleted="selectedId = ''"
+    />
+    <AppSection
+      v-else
+      :title="tx('Implementazioni multi-agente')"
+      :description="
+        tx(
+          'Avvia implementazioni isolate da ticket esistenti su uno o più repository con supervisione multi-agente e conferma umana prima del push.',
+        )
+      "
+    >
+      <div v-if="canManage" class="flex flex-wrap ds-gap-compact ds-mb-field">
+        <UButton icon="i-lucide-plus" @click="createOpen = true">
+          {{ tx("Nuova implementazione") }}
+        </UButton>
+        <UButton
+          color="neutral"
+          variant="outline"
+          icon="i-lucide-settings-2"
+          @click="settingsOpen = true"
+        >
+          {{ tx("Impostazioni") }}
+        </UButton>
+      </div>
+      <UAlert
+        v-if="listQuery.error.value"
+        color="error"
+        variant="soft"
+        :title="formatActionError(listQuery.error.value)"
+      />
+      <p
+        v-else-if="listQuery.isPending.value"
+        role="status"
+        class="ds-type-body ds-text-muted"
+      >
+        {{ tx("Caricamento implementazioni…") }}
+      </p>
+      <p
+        v-else-if="!listQuery.data.value?.items.length"
+        class="ds-type-body ds-text-muted"
+      >
+        {{ tx("Nessuna implementazione avviata su questo progetto.") }}
+      </p>
+      <AppDataTable
+        v-else
+        :data="listQuery.data.value.items"
+        :columns="columns"
+      >
+        <template #ticketTitle-cell="{ row }">
+          <button
+            type="button"
+            class="ds-inline-link"
+            @click="selectedId = row.original.id"
+          >
+            #{{ row.original.externalTicketId }} ·
+            {{ row.original.ticketTitle }}
+          </button>
+        </template>
+        <template #branchName-cell="{ row }">
+          <span class="ds-type-metadata">{{ row.original.branchName }}</span>
+        </template>
+        <template #state-cell="{ row }">
+          <AppStatusBadge
+            :status="statusMeta(row.original.state).status"
+            :icon="statusMeta(row.original.state).icon"
+          >
+            {{ statusMeta(row.original.state).label }}
+            <template
+              v-if="
+                row.original.state === 'queued' &&
+                row.original.activeJob?.queuePosition
+              "
+            >
+              (#{{ row.original.activeJob.queuePosition }})
+            </template>
+          </AppStatusBadge>
+        </template>
+        <template #cycleCount-cell="{ row }">
+          {{ row.original.cycleCount }}/{{ row.original.maxReviewCycles }}
+        </template>
+        <template #repositoryCount-cell="{ row }">
+          {{ row.original.pushedRepoCount }}/{{ row.original.repositoryCount }}
+        </template>
+        <template #actions-cell="{ row }">
+          <UButton
+            size="sm"
+            variant="ghost"
+            icon="i-lucide-arrow-right"
+            @click="selectedId = row.original.id"
+          >
+            {{ tx("Apri") }}
+          </UButton>
+        </template>
+      </AppDataTable>
+    </AppSection>
+
+    <ImplementationsCreateModal
+      v-model:open="createOpen"
+      :project-id="project.id"
+      @created="onCreated"
+    />
+    <ImplementationsSettingsModal
+      v-model:open="settingsOpen"
+      :project-id="project.id"
+    />
+  </div>
+</template>

@@ -3,7 +3,11 @@
   "rules": {
     "cycles": "error"
   },
-  "entry": ["scripts/*.{mjs,ts}", "tests/fixtures/git-fixture.mjs"],
+  "entry": [
+    "scripts/*.{mjs,ts}",
+    "tests/fixtures/git-fixture.mjs",
+    "tests/integration/api/implementations-subprocess.ts"
+  ],
   "project": [
     "app/**/*.{ts,vue,css}",
     "server/**/*.ts",

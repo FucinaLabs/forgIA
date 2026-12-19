@@ -8,6 +8,7 @@ const router = useRouter();
 const hash = useHydratedHash();
 const section = computed(() => {
   if (hash.value === "#ticket") return "tickets";
+  if (hash.value === "#implementations") return "implementations";
   if (hash.value === "#repository") return "repositories";
   if (hash.value === "#knowledge") return "knowledge";
   if (hash.value === "#participants") return "participants";
@@ -19,6 +20,7 @@ const title = computed(() => {
   if (section.value === "repositories") return tx("Repository");
   if (section.value === "knowledge") return tx("Knowledge");
   if (section.value === "tickets") return tx("Ticket");
+  if (section.value === "implementations") return tx("Implementazioni");
   if (section.value === "participants") return tx("Partecipanti");
   return tx("Panoramica");
 });
@@ -360,6 +362,10 @@ useHead({
           ref="ticketList"
           :project="data"
           :active="section === 'tickets'"
+        />
+        <ImplementationsList
+          v-if="section === 'implementations'"
+          :project="data"
         />
         <ProjectsRepositories
           v-if="section === 'repositories'"

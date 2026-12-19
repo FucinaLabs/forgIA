@@ -205,6 +205,13 @@ const sections = computed<PaletteItem[]>(() => {
         onSelect: () => router.push(projectLink(p.id, "#ticket")),
       },
       {
+        id: `proj-sec:${p.id}:implementations`,
+        group: p.name,
+        label: tx("Implementazioni"),
+        icon: "i-lucide-bot",
+        onSelect: () => router.push(projectLink(p.id, "#implementations")),
+      },
+      {
         id: `proj-sec:${p.id}:knowledge`,
         group: p.name,
         label: tx("Knowledge"),

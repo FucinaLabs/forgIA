@@ -1,0 +1,195 @@
+import { getOrganizationDatabase, getRootDatabase } from "../../lib/database";
+import { removeImplementationWorkspace } from "../repositories/git-workspace";
+import { deleteEncryptedImplementationArtifacts } from "./artifact-storage";
+import { releaseImplRuntimeSession } from "./transport";
+import { recordDiagnostic } from "../audit/diagnostics";
+
+const PROTECTED_ARTIFACT_STATES = [
+  "queued",
+  "running",
+  "paused",
+  "ready_for_review",
+  "pushing",
+  "uncertain",
+];
+
+// Workspaces are NEVER automatically deleted until explicit publication ('pushed')
+// or explicit deletion (handled by DB trigger forgia_implementation_cleanup_on_delete).
+const UNPUBLISHED_STATES = [
+  ...PROTECTED_ARTIFACT_STATES,
+  "failed",
+  "cancelled",
+];
+
+async function processCleanupTask(
+  orgId: string,
+  db: ReturnType<typeof getOrganizationDatabase>,
+  task: {
+    implementation_id: string;
+    project_id: string;
+    clean_workspace: boolean;
+    clean_session: boolean;
+    clean_artifacts: boolean;
+  },
+): Promise<void> {
+  // Re-check current state right before deleting anything so a concurrent resume/followup
+  // can never have its workspace, session, or artifacts wiped by a stale cleanup task.
+  const current = (
+    await db.query<{ state: string }>(
+      "SELECT state FROM forgia_implementation WHERE id = $1",
+      [task.implementation_id],
+    )
+  ).rows[0];
+  let cleanWorkspace = task.clean_workspace;
+  if (current) {
+    if (PROTECTED_ARTIFACT_STATES.includes(current.state)) {
+      await db.query(
+        "DELETE FROM forgia_implementation_cleanup WHERE implementation_id = $1",
+        [task.implementation_id],
+      );
+      return;
+    }
+    if (UNPUBLISHED_STATES.includes(current.state)) {
+      cleanWorkspace = false;
+    }
+  }
+
+  let workspaceOk = !cleanWorkspace;
+  let sessionOk = !task.clean_session;
+  let artifactsOk = !task.clean_artifacts;
+  let errorCode: string | null = null;
+  try {
+    if (cleanWorkspace) {
+      await removeImplementationWorkspace(
+        orgId,
+        task.project_id,
+        task.implementation_id,
+      );
+      workspaceOk = true;
+    }
+    if (task.clean_artifacts) {
+      await deleteEncryptedImplementationArtifacts(
+        orgId,
+        task.implementation_id,
+      );
+      artifactsOk = true;
+    }
+    if (task.clean_session) {
+      sessionOk = await releaseImplRuntimeSession(task.implementation_id);
+      if (!sessionOk) errorCode = "session-cleanup-pending";
+    }
+  } catch {
+    errorCode = "cleanup-error";
+  }
+
+  if (cleanWorkspace && workspaceOk) {
+    await db.query(
+      `UPDATE forgia_implementation
+       SET workspace_status = 'cleaned', workspace_expire_at = NULL
+       WHERE id = $1 AND NOT (state = ANY($2::text[]))`,
+      [task.implementation_id, UNPUBLISHED_STATES],
+    );
+  }
+  if (workspaceOk && sessionOk && artifactsOk) {
+    await db.query(
+      "DELETE FROM forgia_implementation_cleanup WHERE implementation_id = $1",
+      [task.implementation_id],
+    );
+    return;
+  }
+  await db.query(
+    `UPDATE forgia_implementation_cleanup
+     SET clean_workspace = $2,
+         clean_session = $3,
+         clean_artifacts = $4,
+         attempts = attempts + 1,
+         last_error = $5,
+         next_attempt_at = now() + interval '1 hour'
+     WHERE implementation_id = $1`,
+    [task.implementation_id, !workspaceOk, !sessionOk, !artifactsOk, errorCode],
+  );
+}
+
+async function cleanupOrganizationImplementations(org: {
+  id: string;
+  schema_name: string;
+}): Promise<void> {
+  const db = getOrganizationDatabase(org.id, org.schema_name);
+  // Mark expired workspaces ONLY for published implementations ('pushed').
+  // Unpublished implementations (including paused, failed, cancelled) keep workspace
+  // and checkpoints until explicit publication or deletion.
+  await db.query(
+    `UPDATE forgia_implementation
+     SET workspace_status = 'pending_cleanup'
+     WHERE workspace_status = 'active'
+       AND NOT (state = ANY($1::text[]))
+       AND workspace_expire_at IS NOT NULL
+       AND workspace_expire_at <= now()`,
+    [UNPUBLISHED_STATES],
+  );
+  await db.query(
+    `INSERT INTO forgia_implementation_cleanup
+       (implementation_id, project_id, clean_workspace, clean_session, clean_artifacts, requested_at, next_attempt_at)
+     SELECT id, project_id, true, false, false, now(), now()
+     FROM forgia_implementation
+     WHERE workspace_status = 'pending_cleanup'
+       AND NOT (state = ANY($1::text[]))
+     ON CONFLICT (implementation_id) DO UPDATE SET clean_workspace = true`,
+    [UNPUBLISHED_STATES],
+  );
+  // Optional artifact/session expiry only when explicitly configured (> 0 days).
+  // Never touches active/paused/resumable/review states, never cleans workspaces,
+  // and never deletes DB checkpoint/message/job rows.
+  await db.query(
+    `INSERT INTO forgia_implementation_cleanup
+       (implementation_id, project_id, clean_workspace, clean_session, clean_artifacts, requested_at, next_attempt_at)
+     SELECT id, project_id, false, true, true, now(), now()
+     FROM forgia_implementation
+     WHERE artifacts_expire_at IS NOT NULL
+       AND artifacts_expire_at <= now()
+       AND NOT (state = ANY($1::text[]))
+     ON CONFLICT (implementation_id) DO UPDATE SET
+       clean_session = true, clean_artifacts = true`,
+    [PROTECTED_ARTIFACT_STATES],
+  );
+  const tasks = (
+    await db.query<{
+      implementation_id: string;
+      project_id: string;
+      clean_workspace: boolean;
+      clean_session: boolean;
+      clean_artifacts: boolean;
+    }>(
+      `SELECT implementation_id, project_id, clean_workspace, clean_session, clean_artifacts
+       FROM forgia_implementation_cleanup
+       WHERE next_attempt_at <= now()
+       ORDER BY next_attempt_at ASC
+       LIMIT 50`,
+    )
+  ).rows;
+  for (const task of tasks) {
+    await processCleanupTask(org.id, db, task);
+  }
+}
+
+export async function cleanupImplementations(): Promise<void> {
+  const orgs = (
+    await getRootDatabase().query<{ id: string; schema_name: string }>(
+      "SELECT id, schema_name FROM public.forgia_organization ORDER BY id",
+    )
+  ).rows;
+  for (const org of orgs) {
+    try {
+      await cleanupOrganizationImplementations(org);
+    } catch (error) {
+      recordDiagnostic({
+        source: "server",
+        kind: "handled",
+        event: "impl-cleanup-failed",
+        operation: { area: "database", name: "cleanup.implementations" },
+        organizationId: org.id,
+        error,
+      });
+    }
+  }
+}

@@ -14,6 +14,22 @@ export const actionLabels: Record<string, string> = {
   "project.interview.created": "Intervista creata",
   "project.interview.turn": "Turno di intervista completato",
   "project.interview.published": "Proposta pubblicata nel ticketing",
+  "project.implementation.created": "Implementazione avviata",
+  "project.implementation.followup": "Follow-up aggiunto all’implementazione",
+  "project.implementation.resumed": "Implementazione ripresa dal checkpoint",
+  "project.implementation.cancelled": "Implementazione annullata",
+  "project.implementation.branch.updated":
+    "Nome branch dell’implementazione aggiornato",
+  "project.implementation.push.started":
+    "Push dei branch dell’implementazione confermato",
+  "project.implementation.push.completed":
+    "Push dei branch dell’implementazione completato",
+  "project.implementation.push.failed":
+    "Push dell’implementazione non riuscito",
+  "project.implementation.reconciled": "Esito incerto del push riconciliato",
+  "project.implementation.deleted": "Implementazione eliminata",
+  "project.implementation.settings.updated":
+    "Impostazioni implementazioni del progetto aggiornate",
   "project.interview.attachment.added": "Allegato aggiunto all’intervista",
   "project.interview.attachment.removed": "Allegato rimosso dall’intervista",
   "project.knowledge.created": "Documento knowledge creato",

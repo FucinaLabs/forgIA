@@ -142,6 +142,30 @@ The web application records `interview-runtime-failed` with the same `jobId`, al
 
 The agent processing timer scales automatically with `FORGIA_PI_TIMEOUT_MS` (`timeout - 5000` ms) so cleanup completes before the supervisor ceiling. Lower deadlines can interrupt normal work. Container resource values are validated by Docker; invalid values prevent startup. Read-only filesystems, dropped capabilities, and internal network topology are fixed deployment protections, not tuning switches.
 
+## Implementation worker pool
+
+The multi-agent implementation module runs on a dedicated pool (`impl-coordinator` and `impl-worker`) isolated from `ai-worker` so long-running builds/tests never starve interactive interviews:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `FORGIA_IMPL_WORKERS` | `1` | Replicas / concurrent implementation jobs (`1–32`). |
+| `FORGIA_IMPL_MAX_CONCURRENT_PER_ORG` | `2` | Per-organization concurrent job ceiling (`1–32`). |
+| `FORGIA_IMPL_MAX_CONCURRENT_PER_USER` | `1` | Per-user concurrent job ceiling (`1–16`). |
+| `FORGIA_IMPL_WORKER_MEMORY_MB` | `2048` | Per-worker RAM ceiling in MiB. |
+| `FORGIA_IMPL_WORKER_CPUS` | `2` | Per-worker CPU limit. |
+| `FORGIA_IMPL_WORKER_PIDS` | `256` | Per-worker process/thread limit. |
+| `FORGIA_IMPL_WORKER_TMP_MB` | `512` | Per-worker `/tmp` size in MiB. |
+| `FORGIA_IMPL_DEFAULT_TIMEOUT_MS` | `3600000` | Default total job timeout (1 min–8 h), overridable per project. |
+| `FORGIA_IMPL_STEP_TIMEOUT_MS` | `900000` | Timeout for a single agent step (`supervisor`/`planner`/`coder`/`reviewer`). |
+| `FORGIA_IMPL_MAX_REVIEW_CYCLES` | `3` | Default max review/correction cycles (`1–20`), overridable per project. |
+| `FORGIA_IMPL_MAX_TOOL_CALLS` | `150` | Max tool calls per agent step (`0–1000`, `0` disables cap). |
+| `FORGIA_IMPL_WORKSPACE_RETENTION_DAYS` | `0` | Workspace retention after publication (`0` = clean on push, `1–3650` days post-push). Unpublished workspaces are never auto-deleted. |
+| `FORGIA_IMPL_ARTIFACT_PUSHED_DAYS` | `0` | Encrypted diff/log/session retention after push (`0` = unlimited, `1–3650` days). |
+| `FORGIA_IMPL_ARTIFACT_UNPUSHED_DAYS` | `0` | Optional encrypted diff/log/session retention after cancel/failure (`0` = unlimited, `1–3650` days). Never deletes workspaces or DB checkpoints. |
+| `FORGIA_IMPL_SCHEDULER_ENABLED` | `true` | Enables the background persistent queue scheduler. |
+
+`impl-worker` mounts only `impl-workspaces` (no `impl-sessions` volume, no `FORGIA_SESSION_ENCRYPTION_KEY`, no `BETTER_AUTH_SECRET`, no PostgreSQL `default` network, no saved Git credentials, and no Docker socket) with open egress (`pi-egress`) for build/test dependencies and AI providers. Git metadata (`.git`) is stored via `--separate-git-dir` under `FORGIA_FILES_DIR/impl-git` on the `forgia-files` volume (never mounted inside `impl-worker`), so even renaming or creating a fake `.git/` inside the worktree cannot affect ForgIA Git operations. Only the `coder` role receives `bash`; `reviewer` is strictly read-only. Encrypted session records are stored exclusively by `impl-coordinator` on `pi-control`. `runtime-secret` initializes `/run/secrets/pi-runtime-token` owned by `1000:1000` with mode `0600`. `impl-worker-server` runs as UID `1000` (via `setpriv`) and spawns every `impl-worker.ts` child (and its `coder` `bash` subprocesses, kept in the same process group with `umask 0002`) as unprivileged UID `1001` (`sandbox`, GID `1000`) with zero capabilities, so `bash` cannot read `/run/secrets/pi-runtime-token` or `/proc/<server>/environ`. Parent UUID directories under `impl-workspaces` use mode `0711` to block listing. Residual limit: concurrent `coder` jobs inside the same `impl-worker` container still share UID `1001`, `/workspaces` (knowing another job's UUIDs), and `pi-egress` (container separation, not a VM or ephemeral container per job).
+
 ## SMTP
 
 | Variable        | Default | Purpose                                                     |

@@ -5,7 +5,7 @@ RUN npm ci --ignore-scripts --no-audit --no-fund
 WORKDIR /app/runtime
 COPY runtime/package.json ./
 COPY runtime/*.ts ./
-COPY shared/schemas/interviews.ts shared/schemas/ai.ts shared/schemas/ai-errors.ts shared/schemas/ai-exclusions.ts /app/shared/schemas/
+COPY shared/schemas/interviews.ts shared/schemas/implementations.ts shared/schemas/ai.ts shared/schemas/ai-errors.ts shared/schemas/ai-exclusions.ts /app/shared/schemas/
 RUN cd /app && npm prune --omit=dev --ignore-scripts --no-audit --no-fund
 
 FROM node:26.13.1-bookworm-slim AS worker
@@ -15,7 +15,7 @@ WORKDIR /app/runtime
 ENV NODE_ENV=production PI_CODING_AGENT_DIR=/tmp/pi PI_OFFLINE=1
 COPY --from=dependencies /app/node_modules /app/node_modules
 COPY runtime/package.json runtime/*.ts ./
-COPY shared/schemas/interviews.ts shared/schemas/ai.ts shared/schemas/ai-errors.ts shared/schemas/ai-exclusions.ts /app/shared/schemas/
+COPY shared/schemas/interviews.ts shared/schemas/implementations.ts shared/schemas/ai.ts shared/schemas/ai-errors.ts shared/schemas/ai-exclusions.ts /app/shared/schemas/
 COPY shared/ai-exclusions.ts /app/shared/
 COPY skills /app/skills
 USER node
@@ -27,9 +27,33 @@ WORKDIR /app/runtime
 ENV NODE_ENV=production
 USER node
 COPY --from=dependencies /app/node_modules /app/node_modules
-COPY runtime/package.json runtime/contract.ts runtime/coordinator.ts runtime/session-files.ts runtime/pool.ts runtime/auth.ts runtime/errors.ts runtime/url-safety.ts ./
-COPY shared/schemas/interviews.ts shared/schemas/ai.ts shared/schemas/ai-errors.ts shared/schemas/ai-exclusions.ts /app/shared/schemas/
+COPY runtime/package.json runtime/contract.ts runtime/http-helpers.ts runtime/pool-helpers.ts runtime/coordinator.ts runtime/session-files.ts runtime/pool.ts runtime/auth.ts runtime/errors.ts runtime/url-safety.ts ./
+COPY shared/schemas/interviews.ts shared/schemas/implementations.ts shared/schemas/ai.ts shared/schemas/ai-errors.ts shared/schemas/ai-exclusions.ts /app/shared/schemas/
 CMD ["node", "coordinator.ts"]
 
 FROM worker AS worker-server
 CMD ["node", "worker-server.ts"]
+
+FROM node:26.13.1-bookworm-slim AS impl-worker-server
+RUN apt-get update && apt-get install -y --no-install-recommends git ripgrep ca-certificates && rm -rf /var/lib/apt/lists/* \
+    && useradd --system --uid 1001 --gid 1000 --no-create-home --shell /usr/sbin/nologin sandbox \
+    && mkdir -p /workspaces && chown node:node /workspaces && chmod 2775 /workspaces
+WORKDIR /app/runtime
+ENV NODE_ENV=production PI_CODING_AGENT_DIR=/tmp/pi PI_OFFLINE=1
+COPY --from=dependencies /app/node_modules /app/node_modules
+COPY runtime/package.json runtime/*.ts ./
+COPY shared/schemas/interviews.ts shared/schemas/implementations.ts shared/schemas/ai.ts shared/schemas/ai-errors.ts shared/schemas/ai-exclusions.ts /app/shared/schemas/
+COPY shared/ai-exclusions.ts /app/shared/
+COPY skills /app/skills
+USER node
+CMD ["node", "impl-worker-server.ts"]
+
+FROM node:26.13.1-bookworm-slim AS impl-coordinator
+RUN mkdir -p /sessions /workspaces && chown node:node /sessions /workspaces
+WORKDIR /app/runtime
+ENV NODE_ENV=production
+USER node
+COPY --from=dependencies /app/node_modules /app/node_modules
+COPY runtime/package.json runtime/contract.ts runtime/http-helpers.ts runtime/pool-helpers.ts runtime/worker-helpers.ts runtime/impl-contract.ts runtime/impl-coordinator.ts runtime/impl-pool.ts runtime/session-files.ts runtime/errors.ts ./
+COPY shared/schemas/interviews.ts shared/schemas/implementations.ts shared/schemas/ai.ts shared/schemas/ai-errors.ts shared/schemas/ai-exclusions.ts /app/shared/schemas/
+CMD ["node", "impl-coordinator.ts"]

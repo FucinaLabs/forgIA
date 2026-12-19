@@ -14,6 +14,7 @@ import {
 } from "../domains/audit/monitor-settings";
 import { migrate } from "../lib/migrations";
 import { cleanupExpiredInterviews } from "../domains/interviews/attachments";
+import { cleanupImplementations } from "../domains/implementations/cleanup";
 import { cleanupRepositoryCheckouts } from "../domains/repositories/cleanup";
 import { cleanupRolePreviews } from "../domains/access/impersonation";
 import {
@@ -94,6 +95,7 @@ export default defineNitroPlugin(async (nitro) => {
             [Date.now() - 86400000],
           );
           await cleanupExpiredInterviews();
+          await cleanupImplementations();
           await cleanupRepositoryCheckouts();
           await reencryptRotatedRecords();
           await evictIdleOrganizationPools();

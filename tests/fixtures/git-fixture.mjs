@@ -32,8 +32,10 @@ for (const name of [
   "interview-api",
   "interview-browser",
   "jira-interview",
+  "push-drops",
 ])
   git(["clone", "--bare", work, `${root}/${name}.git`]);
+git(["config", "http.receivepack", "true"], `${root}/push-drops.git`);
 git(["init", "--bare", `${root}/empty.git`]);
 // A later revision is published explicitly by the isolated synchronization test.
 writeFileSync(work + "/README.md", "Updated fixture content\n");
@@ -800,6 +802,15 @@ https
       ) {
         res.writeHead(503);
         res.end("fixture-remote-secret");
+        return;
+      }
+      // Preflight ls-remote and receive-pack discovery succeed, then push fails mid-flight.
+      if (
+        url.pathname === "/push-drops.git/git-receive-pack" &&
+        req.method === "POST"
+      ) {
+        res.writeHead(503);
+        res.end("simulated-push-failure");
         return;
       }
       const child = spawn("git", ["http-backend"], {

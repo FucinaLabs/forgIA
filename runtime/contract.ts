@@ -1,6 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { oauthCredentialSchema } from "../shared/schemas/ai.ts";
 
 export async function createBearerAuthorizer(): Promise<
   (header: string | undefined) => boolean
@@ -33,23 +32,18 @@ import {
   interviewOutputSchema,
 } from "../shared/schemas/interviews.ts";
 
+import { implStepInputSchema } from "../shared/schemas/implementations.ts";
+
+const knowledgeEntries = implStepInputSchema.shape.projectKnowledge;
+const runtimeModelFields = {
+  provider: implStepInputSchema.shape.provider,
+  model: implStepInputSchema.shape.model,
+  baseUrl: implStepInputSchema.shape.baseUrl,
+  apiKey: implStepInputSchema.shape.apiKey,
+  credential: implStepInputSchema.shape.credential,
+};
+
 export const MAX_INPUT = 32 * 1024 * 1024;
-const knowledgeEntries = z
-  .array(
-    z.strictObject({
-      title: z.string().min(1).max(160),
-      category: z.enum([
-        "architecture",
-        "domain",
-        "decisions",
-        "conventions",
-        "other",
-      ]),
-      content: z.string().min(1).max(65536),
-    }),
-  )
-  .max(20)
-  .optional();
 
 export const interviewInput = interviewTurnSchema.extend({
   supportsHierarchy: z.boolean().optional(),
@@ -57,20 +51,7 @@ export const interviewInput = interviewTurnSchema.extend({
   sessionEpoch: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
   forceProposal: z.boolean().optional(),
   jobId: z.uuid().optional(),
-  provider: z.enum([
-    "openai",
-    "anthropic",
-    "google",
-    "openai-codex",
-    "github-copilot",
-    "opencode",
-    "openai-compatible",
-    "fixture",
-  ]),
-  model: z.string().min(1).max(200),
-  baseUrl: z.string().max(512).optional(),
-  apiKey: z.string().max(4096),
-  credential: oauthCredentialSchema.optional(),
+  ...runtimeModelFields,
   repositories: z
     .array(
       z.strictObject({
@@ -121,6 +102,11 @@ export const interviewOutput = interviewOutputSchema.omit({
   executionId: true,
 });
 
+export const runtimeTerminalStreamEvents = [
+  z.strictObject({ type: z.literal("done") }),
+  z.strictObject({ type: z.literal("error"), code: z.string().max(64) }),
+] as const;
+
 export const runtimeStreamEventSchema = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("stage"),
@@ -141,8 +127,7 @@ export const runtimeStreamEventSchema = z.discriminatedUnion("type", [
     tool: z.enum(["read", "grep", "find", "ls", "fetch_url", "propose_ticket"]),
     detail: z.string().max(240).optional(),
   }),
-  z.strictObject({ type: z.literal("done") }),
-  z.strictObject({ type: z.literal("error"), code: z.string().max(64) }),
+  ...runtimeTerminalStreamEvents,
 ]);
 export type RuntimeStreamEvent = z.infer<typeof runtimeStreamEventSchema>;
 

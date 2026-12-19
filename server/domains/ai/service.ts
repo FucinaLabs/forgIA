@@ -342,8 +342,12 @@ const apiKeyCredentialSchema = z.strictObject({
   apiKey: z.string().max(4096),
 });
 
-export async function acquireAi(actor: string, provider: string) {
-  const database = getDatabase();
+export async function acquireAi(
+  actor: string,
+  provider: string,
+  targetDatabase?: ReturnType<typeof getDatabase>,
+) {
+  const database = targetDatabase ?? getDatabase();
   if (
     provider !== "openai-codex" &&
     provider !== "anthropic" &&
@@ -459,7 +463,7 @@ export async function acquireAi(actor: string, provider: string) {
       revision: locked.revision,
     };
   } catch (error) {
-    await releaseAi(actor, provider, lease).catch(() => undefined);
+    await releaseAi(actor, provider, lease, database).catch(() => undefined);
     throw error;
   }
 }
@@ -484,9 +488,10 @@ export async function releaseAi(
   actor: string,
   provider: string,
   lease: string,
+  targetDatabase?: ReturnType<typeof getDatabase>,
 ) {
   if (!lease) return;
-  await getDatabase().query(
+  await (targetDatabase ?? getDatabase()).query(
     "UPDATE forgia_ai_connection SET lease_id=NULL,lease_until=NULL WHERE owner_id=$1 AND provider=$2 AND lease_id=$3",
     [actor, provider, lease],
   );

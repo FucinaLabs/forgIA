@@ -1,0 +1,783 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { access, mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { closeDatabases, getRootDatabase } from "../../../server/lib/database";
+import { encryptValue } from "../../../server/lib/encryption";
+import {
+  readEncryptedDiffArtifact,
+  writeEncryptedDiffArtifact,
+} from "../../../server/domains/implementations/artifact-storage";
+import { cleanupImplementations } from "../../../server/domains/implementations/cleanup";
+import { pushImplementation } from "../../../server/domains/implementations/push";
+import {
+  captureDiffSnapshots,
+  claimNextFairJob,
+  recoverExpiredLeases,
+  recoverStaleImplementations,
+} from "../../../server/domains/implementations/scheduler";
+import {
+  deleteImplementation,
+  resumeImplementation,
+} from "../../../server/domains/implementations/service";
+import {
+  getImplementationDetail,
+  type StoredImplementationRepoRow,
+} from "../../../server/domains/implementations/store";
+import { implementationWorkspacePath } from "../../../server/domains/repositories/git-workspace";
+
+const orgId = process.env.TEST_ORG_ID!;
+const adminId = process.env.TEST_ADMIN_ID!;
+const filesDir = process.env.FORGIA_FILES_DIR!;
+const db = getRootDatabase();
+const BASE_SHA = "a".repeat(40);
+const EMPTY_POLICY = JSON.stringify({
+  version: 1,
+  capturedAt: null,
+  repositories: [],
+});
+const TICKET = JSON.stringify({
+  id: "T-1",
+  title: "Regression ticket",
+  description: "Test",
+  status: "open",
+  url: null,
+  labels: [],
+  metadata: {},
+});
+
+async function insertImpl(
+  projectId: string,
+  opts: {
+    branchName?: string;
+    state?: string;
+    phase?: string;
+    workspaceStatus?: string;
+    workspaceExpireAt?: Date | null;
+    pendingPush?: Record<string, unknown> | null;
+    updatedAt?: string | null;
+  } = {},
+) {
+  const id = randomUUID();
+  await db.query(
+    `INSERT INTO forgia_implementation(
+       id, project_id, owner_id, connection_id, connection_revision, system_revision,
+       external_ticket_id, ticket_snapshot, branch_name, state, revision, current_phase,
+       cycle_count, max_review_cycles, timeout_ms,
+       workspace_retention_days, artifact_retention_pushed_days, artifact_retention_unpushed_days,
+       default_provider, default_model, role_models, ai_exclusion_policy,
+       workspace_status, workspace_expire_at, pending_push, updated_at
+     ) VALUES (
+       $1, $2, $3, NULL, 0, 0,
+       'T-1', $4::jsonb, $5, $6, 0, $7,
+       0, 3, 120000,
+       0, 0, 0,
+       'openai', 'gpt-test', '{}'::jsonb, $8::jsonb,
+       $9, $10, $11::jsonb, COALESCE($12::timestamptz, now())
+     )`,
+    [
+      id,
+      projectId,
+      adminId,
+      TICKET,
+      opts.branchName ?? `forgia/reg-${id.slice(0, 8)}`,
+      opts.state ?? "queued",
+      opts.phase ?? "supervisor",
+      EMPTY_POLICY,
+      opts.workspaceStatus ?? "active",
+      opts.workspaceExpireAt ?? null,
+      opts.pendingPush ? JSON.stringify(opts.pendingPush) : null,
+      opts.updatedAt ?? null,
+    ],
+  );
+  return id;
+}
+
+async function insertRepoRow(
+  implId: string,
+  repositoryId: string,
+  opts: { name?: string; baseCommit?: string; pushState?: string } = {},
+) {
+  const rowId = randomUUID();
+  await db.query(
+    `INSERT INTO forgia_implementation_repo(
+       id, implementation_id, repository_id, repository_name, repository_revision,
+       base_branch, base_commit, push_state
+     ) VALUES ($1, $2, $3, $4, 0, 'main', $5, $6)`,
+    [
+      rowId,
+      implId,
+      repositoryId,
+      opts.name ?? "reg-repo",
+      opts.baseCommit ?? BASE_SHA,
+      opts.pushState ?? "pending",
+    ],
+  );
+  return rowId;
+}
+
+async function insertJob(
+  projectId: string,
+  implId: string,
+  opts: {
+    kind?: string;
+    state?: string;
+    attempts?: number;
+    maxAttempts?: number;
+    cancelRequested?: boolean;
+    leaseToken?: string | null;
+    leaseExpiresAt?: Date | null;
+    timeoutMs?: number;
+    deadlineAt?: Date;
+    createdAt?: Date | null;
+  } = {},
+) {
+  const id = randomUUID();
+  await db.query(
+    `INSERT INTO public.forgia_implementation_job(
+       id, organization_id, project_id, implementation_id, owner_id,
+       kind, state, attempts, max_attempts, cancel_requested,
+       lease_token, lease_expires_at, timeout_ms, deadline_at, created_at
+     ) VALUES (
+       $1, $2, $3, $4, $5,
+       $6, $7, $8, $9, $10,
+       $11, $12, $13, $14, COALESCE($15::timestamptz, now())
+     )`,
+    [
+      id,
+      orgId,
+      projectId,
+      implId,
+      adminId,
+      opts.kind ?? "initial",
+      opts.state ?? "queued",
+      opts.attempts ?? 0,
+      opts.maxAttempts ?? 3,
+      opts.cancelRequested ?? false,
+      opts.leaseToken ?? null,
+      opts.leaseExpiresAt ?? null,
+      opts.timeoutMs ?? 120000,
+      opts.deadlineAt ?? new Date(Date.now() + 30 * 86400_000),
+      opts.createdAt ?? null,
+    ],
+  );
+  return id;
+}
+
+async function main() {
+  const clientId = randomUUID();
+  const projectId = randomUUID();
+  const repoId = randomUUID();
+  try {
+    await db.query("INSERT INTO forgia_client(id, name) VALUES($1, $2)", [
+      clientId,
+      "Impl Reg Client",
+    ]);
+    await db.query(
+      "INSERT INTO forgia_project(id, client_id, name, description) VALUES($1, $2, $3, '')",
+      [projectId, clientId, "Impl Reg Project"],
+    );
+    await db.query(
+      "INSERT INTO forgia_project_person(project_id, person_id, direct, is_project_admin) VALUES($1, $2, true, true)",
+      [projectId, adminId],
+    );
+    await db.query(
+      "INSERT INTO public.forgia_repository_key(id, organization_id, identity_hash) VALUES($1, $2, $3)",
+      [repoId, orgId, randomUUID()],
+    );
+    await db.query(
+      `INSERT INTO forgia_repository(id, project_id, name, url_encrypted, visibility, username, token_encrypted, reference_branch, revision)
+       VALUES ($1, $2, 'public-reg', $3, 'public', '', NULL, 'main', 0)`,
+      [
+        repoId,
+        projectId,
+        encryptValue(
+          "https://git-fixture:9443/public.git",
+          "git-url",
+          `${orgId}:${repoId}`,
+        ),
+      ],
+    );
+
+    // 1. Regression (Sol #4): queue wait does not consume timeout_ms; deadline starts on first claim (attempts=0) only.
+    const sol4Impl = await insertImpl(projectId, { state: "queued" });
+    const sol4Job = await insertJob(projectId, sol4Impl, {
+      state: "queued",
+      attempts: 0,
+      timeoutMs: 120_000,
+      deadlineAt: new Date(Date.now() + 30 * 86400_000),
+      createdAt: new Date("2020-01-01T00:00:00.000Z"),
+    });
+    const firstClaim = await claimNextFairJob();
+    assert.ok(
+      firstClaim && firstClaim.id === sol4Job,
+      "expected sol4Job to be claimed",
+    );
+    const firstDeltaMs =
+      new Date(firstClaim.deadline_at).getTime() - Date.now();
+    assert.ok(
+      firstDeltaMs > 60_000 && firstDeltaMs < 150_000,
+      `expected deadline_at ~120s from claim, got ${firstDeltaMs}ms`,
+    );
+    const retryDeadline = new Date(Date.now() + 90_000);
+    await db.query(
+      "UPDATE public.forgia_implementation_job SET state='queued', lease_token=NULL, lease_expires_at=NULL, deadline_at=$2 WHERE id=$1",
+      [sol4Job, retryDeadline],
+    );
+    const secondClaim = await claimNextFairJob();
+    assert.ok(
+      secondClaim && secondClaim.id === sol4Job && secondClaim.attempts === 2,
+    );
+    assert.ok(
+      Math.abs(
+        new Date(secondClaim.deadline_at).getTime() - retryDeadline.getTime(),
+      ) < 2000,
+      "retry claim (attempts > 0) must preserve original deadline_at",
+    );
+    await db.query(
+      "UPDATE public.forgia_implementation_job SET state='completed', lease_token=NULL, lease_expires_at=NULL WHERE id=$1",
+      [sol4Job],
+    );
+
+    // 2. Regression (Sol #6): getImplementationDetail returns newest N items in ascending order with cursor pagination.
+    const sol6Impl = await insertImpl(projectId, { state: "paused" });
+    const sol6Job = await insertJob(projectId, sol6Impl, {
+      state: "completed",
+    });
+    for (let seq = 1; seq <= 5; seq++) {
+      await db.query(
+        "INSERT INTO forgia_implementation_message(id, implementation_id, seq, role, cycle, kind, content, metadata) VALUES($1,$2,$3,'system',0,'status',$4,'{}'::jsonb)",
+        [randomUUID(), sol6Impl, seq, `msg-${seq}`],
+      );
+    }
+    for (let seq = 1; seq <= 4; seq++) {
+      await db.query(
+        "INSERT INTO forgia_implementation_checkpoint(id, implementation_id, job_id, seq, cycle, phase, status, summary, payload) VALUES($1,$2,$3,$4,0,'supervisor','completed',$5,'{}'::jsonb)",
+        [randomUUID(), sol6Impl, sol6Job, seq, `cp-${seq}`],
+      );
+    }
+    const page1 = await getImplementationDetail(
+      adminId,
+      projectId,
+      sol6Impl,
+      orgId,
+      { limit: 2 },
+    );
+    assert.equal(page1.messagesTotal, 5);
+    assert.equal(page1.messagesHasMore, true);
+    assert.deepEqual(
+      page1.messages.map((m) => m.seq),
+      [4, 5],
+    );
+    assert.equal(page1.checkpointsTotal, 4);
+    assert.equal(page1.checkpointsHasMore, true);
+    assert.deepEqual(
+      page1.checkpoints.map((c) => c.seq),
+      [3, 4],
+    );
+    const page2 = await getImplementationDetail(
+      adminId,
+      projectId,
+      sol6Impl,
+      orgId,
+      { limit: 2, beforeMessageSeq: 4 },
+    );
+    assert.equal(page2.messagesHasMore, true);
+    assert.deepEqual(
+      page2.messages.map((m) => m.seq),
+      [2, 3],
+    );
+    const page3 = await getImplementationDetail(
+      adminId,
+      projectId,
+      sol6Impl,
+      orgId,
+      { limit: 2, beforeMessageSeq: 2 },
+    );
+    assert.equal(page3.messagesHasMore, false);
+    assert.deepEqual(
+      page3.messages.map((m) => m.seq),
+      [1],
+    );
+
+    // 3. Regression (Luna #3 + Mai Code #1): recoverExpiredLeases syncs BOTH job and org implementation state.
+    const leaseExpired = new Date(Date.now() - 60_000);
+    const reqImpl = await insertImpl(projectId, { state: "running" });
+    const reqJob = await insertJob(projectId, reqImpl, {
+      state: "running",
+      attempts: 1,
+      maxAttempts: 3,
+      leaseToken: randomUUID(),
+      leaseExpiresAt: leaseExpired,
+    });
+    const failImpl = await insertImpl(projectId, { state: "running" });
+    const failJob = await insertJob(projectId, failImpl, {
+      state: "running",
+      attempts: 3,
+      maxAttempts: 3,
+      leaseToken: randomUUID(),
+      leaseExpiresAt: leaseExpired,
+    });
+    const cancImpl = await insertImpl(projectId, { state: "running" });
+    const cancJob = await insertJob(projectId, cancImpl, {
+      state: "running",
+      attempts: 1,
+      maxAttempts: 3,
+      cancelRequested: true,
+      leaseToken: randomUUID(),
+      leaseExpiresAt: leaseExpired,
+    });
+    await recoverExpiredLeases();
+    assert.equal(
+      (
+        await db.query<{ state: string }>(
+          "SELECT state FROM public.forgia_implementation_job WHERE id=$1",
+          [reqJob],
+        )
+      ).rows[0]?.state,
+      "queued",
+    );
+    assert.equal(
+      (
+        await db.query<{ state: string }>(
+          "SELECT state FROM forgia_implementation WHERE id=$1",
+          [reqImpl],
+        )
+      ).rows[0]?.state,
+      "queued",
+    );
+    assert.equal(
+      (
+        await db.query<{ state: string }>(
+          "SELECT state FROM public.forgia_implementation_job WHERE id=$1",
+          [failJob],
+        )
+      ).rows[0]?.state,
+      "failed",
+    );
+    assert.equal(
+      (
+        await db.query<{ state: string }>(
+          "SELECT state FROM forgia_implementation WHERE id=$1",
+          [failImpl],
+        )
+      ).rows[0]?.state,
+      "failed",
+    );
+    assert.equal(
+      (
+        await db.query<{ state: string }>(
+          "SELECT state FROM public.forgia_implementation_job WHERE id=$1",
+          [cancJob],
+        )
+      ).rows[0]?.state,
+      "cancelled",
+    );
+    assert.equal(
+      (
+        await db.query<{ state: string }>(
+          "SELECT state FROM forgia_implementation WHERE id=$1",
+          [cancImpl],
+        )
+      ).rows[0]?.state,
+      "cancelled",
+    );
+    await db.query(
+      "UPDATE public.forgia_implementation_job SET state='completed' WHERE id=$1",
+      [reqJob],
+    );
+
+    // 4. Regression (Mai Code #3): recoverStaleImplementations updates pushing repo push_state and orphaned queued rows.
+    const staleTime = new Date(Date.now() - 20 * 60_000).toISOString();
+    const staleUncImpl = await insertImpl(projectId, {
+      state: "pushing",
+      phase: "push",
+      pendingPush: {
+        repositoryId: repoId,
+        branchName: "forgia/stale",
+        commitSha: BASE_SHA,
+        startedAt: staleTime,
+      },
+      updatedAt: staleTime,
+    });
+    const staleUncRepo = await insertRepoRow(staleUncImpl, repoId, {
+      pushState: "pushing",
+    });
+    const staleNoPendImpl = await insertImpl(projectId, {
+      state: "pushing",
+      phase: "push",
+      updatedAt: staleTime,
+    });
+    const staleNoPendRepo = await insertRepoRow(staleNoPendImpl, repoId, {
+      pushState: "pushing",
+    });
+    const orphanQueuedImpl = await insertImpl(projectId, {
+      state: "queued",
+      updatedAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+    });
+    await recoverStaleImplementations(true);
+    assert.equal(
+      (
+        await db.query<{ state: string }>(
+          "SELECT state FROM forgia_implementation WHERE id=$1",
+          [staleUncImpl],
+        )
+      ).rows[0]?.state,
+      "uncertain",
+    );
+    assert.equal(
+      (
+        await db.query<{ push_state: string }>(
+          "SELECT push_state FROM forgia_implementation_repo WHERE id=$1",
+          [staleUncRepo],
+        )
+      ).rows[0]?.push_state,
+      "uncertain",
+    );
+    assert.equal(
+      (
+        await db.query<{ state: string }>(
+          "SELECT state FROM forgia_implementation WHERE id=$1",
+          [staleNoPendImpl],
+        )
+      ).rows[0]?.state,
+      "ready_for_review",
+    );
+    assert.equal(
+      (
+        await db.query<{ push_state: string }>(
+          "SELECT push_state FROM forgia_implementation_repo WHERE id=$1",
+          [staleNoPendRepo],
+        )
+      ).rows[0]?.push_state,
+      "failed",
+    );
+    assert.equal(
+      (
+        await db.query<{ state: string }>(
+          "SELECT state FROM forgia_implementation WHERE id=$1",
+          [orphanQueuedImpl],
+        )
+      ).rows[0]?.state,
+      "paused",
+    );
+
+    // 5. Regression (Luna Finding #2 + Bug #15): cancel state guards prevent overwriting cancelled rows.
+    const raceImpl = await insertImpl(projectId, { state: "cancelled" });
+    assert.equal(
+      (
+        await db.query(
+          "UPDATE forgia_implementation SET state='running' WHERE id=$1 AND state='queued'",
+          [raceImpl],
+        )
+      ).rowCount,
+      0,
+    );
+    assert.equal(
+      (
+        await db.query(
+          "UPDATE forgia_implementation SET state='paused' WHERE id=$1 AND state='running'",
+          [raceImpl],
+        )
+      ).rowCount,
+      0,
+    );
+    assert.equal(
+      (
+        await db.query<{ state: string }>(
+          "SELECT state FROM forgia_implementation WHERE id=$1",
+          [raceImpl],
+        )
+      ).rows[0]?.state,
+      "cancelled",
+    );
+
+    // 6. Regression (Luna Finding #3 + Luna #5): immediate resume while old running job exists returns 409 & rolls back cleanly.
+    const resumeRaceImpl = await insertImpl(projectId, { state: "cancelled" });
+    await insertRepoRow(resumeRaceImpl, repoId);
+    const activeOldJob = await insertJob(projectId, resumeRaceImpl, {
+      state: "running",
+      cancelRequested: true,
+      leaseToken: randomUUID(),
+      leaseExpiresAt: new Date(Date.now() + 60_000),
+    });
+    await assert.rejects(
+      () =>
+        resumeImplementation(adminId, projectId, resumeRaceImpl, {
+          action: "resume",
+          revision: 0,
+        }),
+      (err: unknown) =>
+        Boolean(
+          err &&
+          typeof err === "object" &&
+          "statusCode" in err &&
+          (err as { statusCode: number }).statusCode === 409,
+        ),
+    );
+    assert.equal(
+      (
+        await db.query<{ state: string }>(
+          "SELECT state FROM forgia_implementation WHERE id=$1",
+          [resumeRaceImpl],
+        )
+      ).rows[0]?.state,
+      "cancelled",
+    );
+    await db.query(
+      "UPDATE public.forgia_implementation_job SET state='cancelled', lease_token=NULL, lease_expires_at=NULL WHERE id=$1",
+      [activeOldJob],
+    );
+
+    // 7. Regression (Luna #2): pre-pending_push failure reverts implementation to ready_for_review (not stuck in pushing).
+    const pushFailImpl = await insertImpl(projectId, {
+      state: "ready_for_review",
+      phase: "awaiting_user",
+    });
+    const pushFailRepo = await insertRepoRow(pushFailImpl, repoId, {
+      pushState: "pending",
+    });
+    const pushFailResult = await pushImplementation(
+      adminId,
+      projectId,
+      pushFailImpl,
+      { action: "push", revision: 0, confirmed: true },
+    );
+    assert.equal(pushFailResult.state, "ready_for_review");
+    assert.equal(pushFailResult.lastErrorCode, "workspace-missing");
+    assert.equal(
+      (
+        await db.query<{ push_state: string }>(
+          "SELECT push_state FROM forgia_implementation_repo WHERE id=$1",
+          [pushFailRepo],
+        )
+      ).rows[0]?.push_state,
+      "failed",
+    );
+
+    // 8. Regression (Bug #7): captureDiffSnapshots deletes stale encrypted diff artifact when diff becomes empty.
+    const diffImpl = await insertImpl(projectId, { state: "running" });
+    const diffRepoRow = await insertRepoRow(diffImpl, repoId);
+    const diffWs = implementationWorkspacePath(
+      orgId,
+      projectId,
+      diffImpl,
+      repoId,
+    );
+    const diffGit = join(
+      filesDir,
+      "impl-git",
+      orgId,
+      projectId,
+      diffImpl,
+      repoId,
+    );
+    await mkdir(diffWs, { recursive: true });
+    await mkdir(diffGit, { recursive: true, mode: 0o700 });
+    const gitEnv = {
+      ...process.env,
+      GIT_AUTHOR_NAME: "Test",
+      GIT_AUTHOR_EMAIL: "test@example.invalid",
+      GIT_COMMITTER_NAME: "Test",
+      GIT_COMMITTER_EMAIL: "test@example.invalid",
+    };
+    assert.equal(
+      spawnSync(
+        "git",
+        ["--git-dir", diffGit, "--work-tree", diffWs, "init", "-b", "main"],
+        { env: gitEnv },
+      ).status,
+      0,
+    );
+    await writeFile(join(diffWs, "a.txt"), "base\n");
+    assert.equal(
+      spawnSync(
+        "git",
+        ["--git-dir", diffGit, "--work-tree", diffWs, "add", "a.txt"],
+        { env: gitEnv },
+      ).status,
+      0,
+    );
+    assert.equal(
+      spawnSync(
+        "git",
+        ["--git-dir", diffGit, "--work-tree", diffWs, "commit", "-m", "base"],
+        { env: gitEnv },
+      ).status,
+      0,
+    );
+    const realBase = spawnSync(
+      "git",
+      ["--git-dir", diffGit, "--work-tree", diffWs, "rev-parse", "HEAD"],
+      { encoding: "utf8" },
+    ).stdout.trim();
+    await db.query(
+      "UPDATE forgia_implementation_repo SET base_commit=$2 WHERE id=$1",
+      [diffRepoRow, realBase],
+    );
+    await writeFile(join(diffWs, "a.txt"), "changed\n");
+    const repoSnapshot = (
+      await db.query<StoredImplementationRepoRow>(
+        "SELECT * FROM forgia_implementation_repo WHERE id=$1",
+        [diffRepoRow],
+      )
+    ).rows[0]!;
+    const fakeJob = {
+      id: randomUUID(),
+      organization_id: orgId,
+      project_id: projectId,
+      implementation_id: diffImpl,
+      owner_id: adminId,
+      kind: "initial" as const,
+      lease_token: randomUUID(),
+      deadline_at: new Date(Date.now() + 60_000),
+      attempts: 1,
+      max_attempts: 3,
+      resume_from_seq: 0,
+      schema_name: "public",
+    };
+    await captureDiffSnapshots(db, fakeJob, [repoSnapshot]);
+    assert.equal(
+      (
+        await db.query<{ has_diff_artifact: boolean }>(
+          "SELECT has_diff_artifact FROM forgia_implementation_repo WHERE id=$1",
+          [diffRepoRow],
+        )
+      ).rows[0]?.has_diff_artifact,
+      true,
+    );
+    assert.match(
+      await readEncryptedDiffArtifact(orgId, diffImpl, diffRepoRow),
+      /changed/,
+    );
+    await writeFile(join(diffWs, "a.txt"), "base\n");
+    await captureDiffSnapshots(db, fakeJob, [repoSnapshot]);
+    assert.equal(
+      (
+        await db.query<{ has_diff_artifact: boolean }>(
+          "SELECT has_diff_artifact FROM forgia_implementation_repo WHERE id=$1",
+          [diffRepoRow],
+        )
+      ).rows[0]?.has_diff_artifact,
+      false,
+    );
+    await assert.rejects(() =>
+      readEncryptedDiffArtifact(orgId, diffImpl, diffRepoRow),
+    );
+
+    // 9. Regression (Mai Code #4 + retention 0): cleanup preserves unpublished workspaces and removes expired pushed ones.
+    const pausedKeepImpl = await insertImpl(projectId, {
+      state: "paused",
+      workspaceExpireAt: new Date(Date.now() - 86400_000),
+    });
+    const pausedKeepWs = implementationWorkspacePath(
+      orgId,
+      projectId,
+      pausedKeepImpl,
+      repoId,
+    );
+    const pausedArtRepo = randomUUID();
+    await mkdir(pausedKeepWs, { recursive: true });
+    await writeFile(join(pausedKeepWs, "keep.txt"), "keep");
+    await writeEncryptedDiffArtifact(
+      orgId,
+      pausedKeepImpl,
+      pausedArtRepo,
+      "keep-diff",
+    );
+    await db.query(
+      "INSERT INTO forgia_implementation_cleanup(implementation_id, project_id, clean_workspace, clean_session, clean_artifacts, requested_at, next_attempt_at) VALUES($1,$2,true,true,true,now(),now())",
+      [pausedKeepImpl, projectId],
+    );
+    const pushedCleanImpl = await insertImpl(projectId, {
+      state: "pushed",
+      phase: "done",
+      workspaceExpireAt: new Date(Date.now() - 86400_000),
+    });
+    const pushedCleanWs = implementationWorkspacePath(
+      orgId,
+      projectId,
+      pushedCleanImpl,
+      repoId,
+    );
+    const pushedCleanGit = join(
+      filesDir,
+      "impl-git",
+      orgId,
+      projectId,
+      pushedCleanImpl,
+      repoId,
+    );
+    await mkdir(pushedCleanWs, { recursive: true });
+    await mkdir(pushedCleanGit, { recursive: true, mode: 0o700 });
+    await cleanupImplementations();
+    await access(join(pausedKeepWs, "keep.txt"));
+    assert.equal(
+      await readEncryptedDiffArtifact(orgId, pausedKeepImpl, pausedArtRepo),
+      "keep-diff",
+    );
+    assert.equal(
+      (
+        await db.query(
+          "SELECT 1 FROM forgia_implementation_cleanup WHERE implementation_id=$1",
+          [pausedKeepImpl],
+        )
+      ).rowCount,
+      0,
+    );
+    assert.equal(
+      (
+        await db.query<{ workspace_status: string }>(
+          "SELECT workspace_status FROM forgia_implementation WHERE id=$1",
+          [pushedCleanImpl],
+        )
+      ).rows[0]?.workspace_status,
+      "cleaned",
+    );
+    await assert.rejects(() => access(pushedCleanWs));
+    await assert.rejects(() => access(pushedCleanGit));
+
+    // 10. Regression (Bug #12): deleteImplementation removes row and cleans up workspace/git/artifacts.
+    const delImpl = await insertImpl(projectId, { state: "paused" });
+    const delWs = implementationWorkspacePath(
+      orgId,
+      projectId,
+      delImpl,
+      repoId,
+    );
+    const delGit = join(
+      filesDir,
+      "impl-git",
+      orgId,
+      projectId,
+      delImpl,
+      repoId,
+    );
+    await mkdir(delWs, { recursive: true });
+    await mkdir(delGit, { recursive: true, mode: 0o700 });
+    await writeEncryptedDiffArtifact(orgId, delImpl, randomUUID(), "bye");
+    await deleteImplementation(adminId, projectId, delImpl, 0);
+    assert.equal(
+      (
+        await db.query("SELECT 1 FROM forgia_implementation WHERE id=$1", [
+          delImpl,
+        ])
+      ).rowCount,
+      0,
+    );
+    await cleanupImplementations();
+    await assert.rejects(() => access(delWs));
+    await assert.rejects(() => access(delGit));
+  } finally {
+    await db.query(
+      "DELETE FROM public.forgia_implementation_job WHERE organization_id=$1 AND project_id=$2",
+      [orgId, projectId],
+    );
+    await db.query("DELETE FROM forgia_project WHERE client_id=$1", [clientId]);
+    await db.query("DELETE FROM forgia_client WHERE id=$1", [clientId]);
+    await closeDatabases();
+  }
+}
+
+await main();

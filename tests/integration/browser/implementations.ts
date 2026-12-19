@@ -1,0 +1,141 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { expect, type Page } from "@playwright/test";
+import type pg from "pg";
+
+export async function verifyImplementationsBrowser(
+  page: Page,
+  base: string,
+  db: pg.Pool,
+) {
+  const api = page.context().request;
+  const headers = { origin: base };
+  const identity = (await (await api.get(`${base}/api/identity`)).json()) as {
+    user: { id: string };
+  };
+  const ownerId = identity.user.id;
+
+  const clientResp = await api.post(`${base}/api/clients`, {
+    headers,
+    data: { name: "Impl Browser Client", description: "" },
+  });
+  assert.equal(clientResp.status(), 201, await clientResp.text());
+  const client = (await clientResp.json()) as { id: string };
+  try {
+    const projectResp = await api.post(`${base}/api/projects`, {
+      headers,
+      data: {
+        clientId: client.id,
+        name: "Impl Browser Project",
+        description: "",
+      },
+    });
+    assert.equal(projectResp.status(), 201, await projectResp.text());
+    const project = (await projectResp.json()) as { id: string };
+
+    const implA = randomUUID();
+    const implB = randomUUID();
+    const policy = JSON.stringify({
+      version: 1,
+      capturedAt: null,
+      repositories: [],
+    });
+    const insertImpl = async (
+      id: string,
+      ticketId: string,
+      title: string,
+      state: string,
+    ) => {
+      await db.query(
+        `INSERT INTO forgia_implementation(
+           id, project_id, owner_id, connection_id, connection_revision, system_revision,
+           external_ticket_id, ticket_snapshot, branch_name, state, revision, current_phase,
+           cycle_count, max_review_cycles, timeout_ms,
+           workspace_retention_days, artifact_retention_pushed_days, artifact_retention_unpushed_days,
+           default_provider, default_model, role_models, ai_exclusion_policy, workspace_status
+         ) VALUES (
+           $1, $2, $3, NULL, 0, 0,
+           $4, $5::jsonb, $6, $7, 0, 'awaiting_user',
+           0, 3, 120000,
+           0, 0, 0,
+           'openai', 'gpt-test', '{}'::jsonb, $8::jsonb, 'active'
+         )`,
+        [
+          id,
+          project.id,
+          ownerId,
+          ticketId,
+          JSON.stringify({
+            id: ticketId,
+            title,
+            description: "",
+            status: "open",
+            url: null,
+            labels: [],
+            metadata: {},
+          }),
+          `forgia/ui-${id.slice(0, 8)}`,
+          state,
+          policy,
+        ],
+      );
+    };
+
+    await insertImpl(implA, "UI-1", "Paginazione lunga", "cancelled");
+    await insertImpl(implB, "UI-2", "Seconda implementazione", "paused");
+
+    // Seed 505 messages on implA so default limit=500 hides seq 1..5 behind "Carica messaggi precedenti".
+    await db.query(
+      `INSERT INTO forgia_implementation_message(id, implementation_id, seq, role, cycle, kind, content, metadata)
+       SELECT gen_random_uuid(), $1, gs, 'system', 0, 'status', 'ui-a-msg-' || gs, '{}'::jsonb
+       FROM generate_series(1, 505) AS gs`,
+      [implA],
+    );
+    await db.query(
+      `INSERT INTO forgia_implementation_message(id, implementation_id, seq, role, cycle, kind, content, metadata)
+       VALUES (gen_random_uuid(), $1, 1, 'system', 0, 'status', 'ui-b-msg-1', '{}'::jsonb),
+              (gen_random_uuid(), $1, 2, 'system', 0, 'status', 'ui-b-msg-2', '{}'::jsonb)`,
+      [implB],
+    );
+
+    await page.goto(`${base}/projects/${project.id}#implementations`);
+    await page
+      .getByRole("button", { name: /UI-1 · Paginazione lunga/ })
+      .click();
+
+    await expect(page.getByText("ui-a-msg-505", { exact: true })).toBeVisible();
+    await expect(page.getByText("ui-a-msg-1", { exact: true })).toHaveCount(0);
+
+    const loadOlder = page.getByRole("button", {
+      name: "Carica messaggi precedenti",
+    });
+    await expect(loadOlder).toBeVisible();
+    await loadOlder.click();
+
+    await expect(page.getByText("ui-a-msg-1", { exact: true })).toHaveCount(1);
+    await expect(page.getByText("ui-a-msg-505", { exact: true })).toHaveCount(
+      1,
+    );
+    await expect(loadOlder).toHaveCount(0);
+
+    // Switch to implB and confirm state resets (no stale messages or pagination button from implA).
+    await page
+      .getByRole("button", { name: "Torna alle implementazioni" })
+      .click();
+    await page
+      .getByRole("button", { name: /UI-2 · Seconda implementazione/ })
+      .click();
+
+    await expect(page.getByText("ui-b-msg-2", { exact: true })).toBeVisible();
+    await expect(page.getByText("ui-a-msg-505", { exact: true })).toHaveCount(
+      0,
+    );
+    await expect(page.getByText("ui-a-msg-1", { exact: true })).toHaveCount(0);
+    await expect(loadOlder).toHaveCount(0);
+  } finally {
+    await db.query("DELETE FROM forgia_project WHERE client_id=$1", [
+      client.id,
+    ]);
+    await db.query("DELETE FROM forgia_client WHERE id=$1", [client.id]);
+  }
+}

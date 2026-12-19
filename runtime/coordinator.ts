@@ -1,5 +1,6 @@
 import { createAuthService } from "./auth.ts";
 import http from "node:http";
+import { startRuntimeHttpServer, type JsonSender } from "./http-helpers.ts";
 import { createSessionMaintenance } from "./session-files.ts";
 import {
   createBearerAuthorizer,
@@ -255,15 +256,8 @@ await cleanAbandoned();
 async function handleRequest(
   request: http.IncomingMessage,
   response: http.ServerResponse,
+  send: JsonSender,
 ) {
-  const send = (status: number, body: unknown) => {
-    if (response.destroyed) return;
-    response.writeHead(status, {
-      "content-type": "application/json",
-      "cache-control": "no-store",
-    });
-    response.end(JSON.stringify(body));
-  };
   if (!isAuthorized(request.headers.authorization)) {
     send(401, { error: "unauthorized" });
     return;
@@ -489,24 +483,14 @@ async function handleRequest(
     if (active.delete(controller)) pumpQueue();
   }
 }
-const server = http.createServer((request, response) => {
-  handleRequest(request, response).catch(() => {
-    if (!response.headersSent && !response.destroyed) {
-      response.writeHead(500, {
-        "content-type": "application/json",
-        "cache-control": "no-store",
-      });
-      response.end(JSON.stringify({ error: "runtime-failed" }));
-    }
-  });
-});
-server.requestTimeout = timeout;
-server.headersTimeout = 10000;
-server.listen(4319, "0.0.0.0");
-process.on("SIGTERM", () => {
-  authService.stop();
-  for (const controller of reading) controller.abort();
-  for (const entry of [...queue]) entry.controller.abort();
-  for (const controller of active) controller.abort();
-  server.close(() => process.exit(0));
+startRuntimeHttpServer({
+  port: 4319,
+  requestTimeoutMs: timeout,
+  handleRequest,
+  onShutdown: () => {
+    authService.stop();
+    for (const controller of reading) controller.abort();
+    for (const entry of [...queue]) entry.controller.abort();
+    for (const controller of active) controller.abort();
+  },
 });

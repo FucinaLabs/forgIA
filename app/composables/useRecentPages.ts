@@ -50,6 +50,7 @@ export function useRecentPages() {
       const sectionLabels: Record<string, string> = {
         "#repository": tx("Repository"),
         "#ticket": tx("Ticket"),
+        "#implementations": tx("Implementazioni"),
         "#knowledge": tx("Knowledge"),
         "#ai-exclusions": tx("Esclusioni AI"),
         "#participants": tx("Partecipanti"),

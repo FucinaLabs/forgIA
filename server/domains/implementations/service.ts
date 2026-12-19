@@ -1,0 +1,1011 @@
+import { randomUUID } from "node:crypto";
+import type { PoolClient } from "pg";
+import {
+  currentOrganizationId,
+  getDatabase,
+  getRootDatabase,
+  transaction,
+} from "../../lib/database";
+import { decryptValue } from "../../lib/encryption";
+import { fail } from "../../lib/security";
+import { defaultAi, interviewAi } from "../ai/service";
+import { captureExclusionPolicy } from "../repositories/exclusions";
+import {
+  cloneImplementationWorkspace,
+  implementationWorkspacePath,
+  removeImplementationWorkspace,
+  switchWorkspaceBranch,
+  workspaceExists,
+} from "../repositories/git-workspace";
+import { ticketingProvider } from "../ticketing/registry";
+import { ticketContext } from "../interviews/store";
+import { lockProjects, projectAudit } from "../projects/policy";
+import {
+  defaultImplementationBranchName,
+  implementationRoleSchema,
+  type ImplementationCommand,
+  type ImplementationCreate,
+  type ImplementationProjectSettingsInput,
+  type ImplementationRole,
+} from "../../../shared/schemas/implementations";
+import { readEncryptedDiffArtifact } from "./artifact-storage";
+import { abortImplStep } from "./transport";
+import { emitImplementationEvent } from "./events";
+import {
+  appendImplementationCheckpoint,
+  appendImplementationMessage,
+  applyAiSelectionOverrides,
+  authorizeProjectImplementationRead,
+  authorizeProjectImplementationWrite,
+  getImplementationDetail,
+  lockOwnerImplementation,
+  readImplementationRow,
+  resolveEffectiveSettings,
+  type StoredImplementationRow,
+} from "./store";
+import {
+  activeStepIdForImplementation,
+  kickImplementationScheduler,
+} from "./scheduler";
+
+async function enqueueJob(params: {
+  jobId: string;
+  orgId: string;
+  projectId: string;
+  implementationId: string;
+  ownerId: string;
+  kind: "initial" | "followup" | "resume";
+  timeoutMs: number;
+  resumeFromSeq?: number;
+}) {
+  await getRootDatabase().query(
+    `INSERT INTO public.forgia_implementation_job
+       (id, organization_id, project_id, implementation_id, owner_id, kind, state, deadline_at, timeout_ms, resume_from_seq)
+     VALUES ($1, $2, $3, $4, $5, $6, 'queued', now() + interval '30 days', $7, $8)`,
+    [
+      params.jobId,
+      params.orgId,
+      params.projectId,
+      params.implementationId,
+      params.ownerId,
+      params.kind,
+      params.timeoutMs,
+      params.resumeFromSeq ?? 0,
+    ],
+  );
+}
+
+export async function createImplementation(
+  actor: string,
+  projectId: string,
+  input: ImplementationCreate,
+) {
+  const database = getDatabase();
+  const implementationId = randomUUID();
+  const tokenMap = new Map(
+    (input.gitTokens ?? []).map((entry) => [entry.repositoryId, entry]),
+  );
+
+  // Step 1: Validate access, ticketing connection, repositories, AI selections, and policy snapshot.
+  const prepared = await transaction(async (db) => {
+    const orgId = await currentOrganizationId(db);
+    await authorizeProjectImplementationWrite(db, actor, projectId);
+    const ticketCtx = await ticketContext(
+      db,
+      actor,
+      projectId,
+      input.connectionId,
+    );
+    const selectedAi = input.ai ?? (await defaultAi(db, actor));
+    await interviewAi(db, actor, {
+      provider: selectedAi.provider,
+      model: selectedAi.model,
+      revision: selectedAi.revision,
+    });
+    const validatedRoleModels: Partial<
+      Record<
+        ImplementationRole,
+        {
+          provider: typeof selectedAi.provider;
+          model: string;
+          revision: number;
+        }
+      >
+    > = {};
+    for (const role of implementationRoleSchema.options) {
+      const override = input.roleModels?.[role];
+      if (!override) continue;
+      await interviewAi(db, actor, override);
+      validatedRoleModels[role] = override;
+    }
+
+    const repos = (
+      await db.query<{
+        id: string;
+        name: string;
+        url_encrypted: Buffer;
+        visibility: "public" | "private";
+        username: string;
+        token_encrypted: Buffer | null;
+        reference_branch: string | null;
+        revision: number;
+      }>(
+        `SELECT id, name, url_encrypted, visibility, username, token_encrypted,
+                reference_branch, revision
+         FROM forgia_repository
+         WHERE project_id = $1 AND id = ANY($2::uuid[])
+         ORDER BY lower(name), id`,
+        [projectId, input.repositoryIds],
+      )
+    ).rows;
+    if (repos.length !== input.repositoryIds.length) {
+      fail(
+        404,
+        "Uno o più repository selezionati non appartengono al progetto.",
+      );
+    }
+    const repoTargets = repos.map((repo) => {
+      if (!repo.reference_branch) {
+        fail(
+          422,
+          `Imposta prima un branch di riferimento per il repository "${repo.name}".`,
+        );
+      }
+      const url = decryptValue(
+        repo.url_encrypted,
+        "git-url",
+        `${orgId}:${repo.id}`,
+      );
+      let username = "";
+      let token = "";
+      if (repo.token_encrypted) {
+        username = repo.username;
+        token = decryptValue(
+          repo.token_encrypted,
+          "git-token",
+          `${orgId}:${repo.id}`,
+        );
+      } else if (tokenMap.has(repo.id)) {
+        const ephemeral = tokenMap.get(repo.id)!;
+        username = ephemeral.username;
+        token = ephemeral.token;
+      } else if (repo.visibility === "private") {
+        fail(
+          422,
+          `Inserisci un token Git temporaneo per clonare il repository privato "${repo.name}".`,
+        );
+      }
+      return {
+        id: repo.id,
+        name: repo.name,
+        baseBranch: repo.reference_branch,
+        revision: repo.revision,
+        url,
+        username,
+        token,
+      };
+    });
+
+    const policy = await captureExclusionPolicy(db, projectId);
+    const settings = await resolveEffectiveSettings(db, projectId);
+    const timeoutMs = input.timeoutMs ?? settings.effective.timeoutMs;
+    const maxReviewCycles =
+      input.maxReviewCycles ?? settings.effective.maxReviewCycles;
+    const branchName =
+      input.branchName ??
+      defaultImplementationBranchName(input.ticketId, implementationId);
+
+    return {
+      orgId,
+      ticketCtx,
+      selectedAi: {
+        provider: selectedAi.provider,
+        model: selectedAi.model,
+      },
+      roleModels: validatedRoleModels,
+      repoTargets,
+      policy,
+      timeoutMs,
+      maxReviewCycles,
+      workspaceRetentionDays:
+        input.workspaceRetentionDays ??
+        settings.effective.workspaceRetentionDays,
+      artifactRetentionPushedDays:
+        input.artifactRetentionPushedDays ??
+        settings.effective.artifactRetentionPushedDays,
+      artifactRetentionUnpushedDays:
+        input.artifactRetentionUnpushedDays ??
+        settings.effective.artifactRetentionUnpushedDays,
+      branchName,
+    };
+  }, database);
+
+  // Step 2: Fetch authoritative ticket snapshot outside DB transaction.
+  const provider = ticketingProvider(prepared.ticketCtx.provider);
+  const ticket = await provider.detail(prepared.ticketCtx, input.ticketId, {
+    includeComments: true,
+  });
+
+  // Step 3: Clone isolated workspace for every selected repository (outside DB transaction).
+  const clonedRepos: {
+    id: string;
+    name: string;
+    revision: number;
+    baseBranch: string;
+    baseCommit: string;
+  }[] = [];
+  try {
+    for (const target of prepared.repoTargets) {
+      const cloned = await cloneImplementationWorkspace({
+        orgId: prepared.orgId,
+        projectId,
+        implementationId,
+        repositoryId: target.id,
+        url: target.url,
+        username: target.username,
+        token: target.token,
+        baseBranch: target.baseBranch,
+        branchName: prepared.branchName,
+      });
+      clonedRepos.push({
+        id: target.id,
+        name: target.name,
+        revision: target.revision,
+        baseBranch: target.baseBranch,
+        baseCommit: cloned.baseCommit,
+      });
+    }
+  } catch (error) {
+    await removeImplementationWorkspace(
+      prepared.orgId,
+      projectId,
+      implementationId,
+    ).catch(() => undefined);
+    throw error;
+  }
+
+  // Step 4: Persist implementation, repo rows, initial brief & checkpoint, audit, and enqueue durable job.
+  const jobId = randomUUID();
+  const ticketSnapshot = {
+    id: ticket.id,
+    title: ticket.subject.slice(0, 500),
+    description: (ticket.description ?? "").slice(0, 64_000),
+    status: ticket.status.slice(0, 120),
+    url: ticket.url || null,
+    comments: (ticket.comments ?? []).slice(-20).map((comment) => ({
+      author: comment.author.slice(0, 200),
+      body: comment.body.slice(0, 16_000),
+      ...(comment.createdAt ? { createdAt: comment.createdAt } : {}),
+    })),
+  };
+
+  try {
+    await transaction(async (db) => {
+      await lockProjects(db);
+      await authorizeProjectImplementationWrite(db, actor, projectId);
+      const filteredPolicy = {
+        capturedAt: prepared.policy.capturedAt,
+        repositories: prepared.policy.repositories.filter((repo) =>
+          input.repositoryIds.includes(repo.id),
+        ),
+      };
+      await db.query(
+        `INSERT INTO forgia_implementation (
+           id, project_id, owner_id, connection_id, connection_revision, system_revision,
+           external_ticket_id, ticket_snapshot, branch_name, state, current_phase,
+           cycle_count, max_review_cycles, timeout_ms,
+           workspace_retention_days, artifact_retention_pushed_days, artifact_retention_unpushed_days,
+           default_provider, default_model, role_models, ai_exclusion_policy,
+           use_project_knowledge, use_organization_knowledge
+         ) VALUES (
+           $1, $2, $3, $4, $5, $6,
+           $7, $8::jsonb, $9, 'queued', 'supervisor',
+           0, $10, $11,
+           $12, $13, $14,
+           $15, $16, $17::jsonb, $18::jsonb,
+           $19, $20
+         )`,
+        [
+          implementationId,
+          projectId,
+          actor,
+          input.connectionId,
+          prepared.ticketCtx.connectionRevision,
+          prepared.ticketCtx.revision,
+          ticket.id,
+          JSON.stringify(ticketSnapshot),
+          prepared.branchName,
+          prepared.maxReviewCycles,
+          prepared.timeoutMs,
+          prepared.workspaceRetentionDays,
+          prepared.artifactRetentionPushedDays,
+          prepared.artifactRetentionUnpushedDays,
+          prepared.selectedAi.provider,
+          prepared.selectedAi.model,
+          JSON.stringify(prepared.roleModels),
+          JSON.stringify(filteredPolicy),
+          input.useProjectKnowledge,
+          input.useOrganizationKnowledge,
+        ],
+      );
+      for (const repo of clonedRepos) {
+        await db.query(
+          `INSERT INTO forgia_implementation_repo
+             (id, implementation_id, repository_id, repository_name, repository_revision, base_branch, base_commit, head_commit)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $7)`,
+          [
+            randomUUID(),
+            implementationId,
+            repo.id,
+            repo.name,
+            repo.revision,
+            repo.baseBranch,
+            repo.baseCommit,
+          ],
+        );
+      }
+      await appendImplementationMessage(db, {
+        id: randomUUID(),
+        implementationId,
+        role: "user",
+        cycle: 0,
+        kind: "brief",
+        content:
+          input.instructions.trim() ||
+          `Implementa il ticket: ${ticket.subject}`.slice(0, 12_000),
+      });
+      await appendImplementationCheckpoint(db, {
+        id: randomUUID(),
+        implementationId,
+        jobId,
+        cycle: 0,
+        phase: "prepare",
+        status: "completed",
+        summary: `Workspace clonato per ${clonedRepos.length} repository sul branch ${prepared.branchName}.`,
+        payload: {
+          repositories: clonedRepos.map((r) => ({
+            id: r.id,
+            baseCommit: r.baseCommit,
+          })),
+        },
+      });
+      await projectAudit(
+        db,
+        actor,
+        "project.implementation.created",
+        projectId,
+        {
+          implementationId,
+        },
+      );
+    }, database);
+
+    await enqueueJob({
+      jobId,
+      orgId: prepared.orgId,
+      projectId,
+      implementationId,
+      ownerId: actor,
+      kind: "initial",
+      timeoutMs: prepared.timeoutMs,
+    });
+  } catch (error) {
+    await database
+      .query("DELETE FROM forgia_implementation WHERE id = $1", [
+        implementationId,
+      ])
+      .catch(() => undefined);
+    await removeImplementationWorkspace(
+      prepared.orgId,
+      projectId,
+      implementationId,
+    ).catch(() => undefined);
+    throw error;
+  }
+
+  kickImplementationScheduler();
+  return getImplementationDetail(
+    actor,
+    projectId,
+    implementationId,
+    prepared.orgId,
+  );
+}
+
+async function enqueueOwnerJob(params: {
+  actor: string;
+  projectId: string;
+  implementationId: string;
+  revision: number;
+  kind: "followup" | "resume";
+  phase?: "supervisor";
+  prepare: (
+    db: PoolClient,
+    row: StoredImplementationRow,
+  ) => Promise<{
+    resumeFromSeq: number;
+    messageId?: string;
+  }>;
+}) {
+  const database = getDatabase();
+  const jobId = randomUUID();
+  const result = await transaction(async (db) => {
+    const { orgId, row } = await lockOwnerImplementation(
+      db,
+      params.actor,
+      params.projectId,
+      params.implementationId,
+      params.revision,
+    );
+    const activeJob = (
+      await getRootDatabase().query<{ id: string }>(
+        `SELECT id FROM public.forgia_implementation_job
+         WHERE organization_id = $1 AND implementation_id = $2 AND state IN ('queued', 'running')
+         LIMIT 1`,
+        [orgId, params.implementationId],
+      )
+    ).rows[0];
+    if (activeJob) {
+      fail(
+        409,
+        "L’annullamento o l’esecuzione precedente è ancora in chiusura. Riprova tra pochi secondi.",
+      );
+    }
+    const snapshot = {
+      state: row.state,
+      current_phase: row.current_phase,
+      default_provider: row.default_provider,
+      default_model: row.default_model,
+      role_models: row.role_models,
+      cycle_count: row.cycle_count,
+      last_error_code: row.last_error_code,
+      workspace_expire_at: row.workspace_expire_at,
+      artifacts_expire_at: row.artifacts_expire_at,
+      expectedRevision: row.revision + 1,
+    };
+    const { resumeFromSeq, messageId } = await params.prepare(db, row);
+    await db.query(
+      "DELETE FROM forgia_implementation_cleanup WHERE implementation_id = $1",
+      [params.implementationId],
+    );
+    return {
+      orgId,
+      resumeFromSeq,
+      messageId,
+      snapshot,
+      timeoutMs: row.timeout_ms,
+    };
+  }, database);
+
+  try {
+    await enqueueJob({
+      jobId,
+      orgId: result.orgId,
+      projectId: params.projectId,
+      implementationId: params.implementationId,
+      ownerId: params.actor,
+      kind: params.kind,
+      timeoutMs: result.timeoutMs,
+      resumeFromSeq: result.resumeFromSeq,
+    });
+  } catch (error) {
+    // Compensate org-schema state so failed queue inserts never leave a wedged 'queued' row.
+    await transaction(async (db) => {
+      if (result.messageId) {
+        await db.query(
+          "DELETE FROM forgia_implementation_message WHERE id = $1 AND implementation_id = $2",
+          [result.messageId, params.implementationId],
+        );
+      }
+      await db.query(
+        `UPDATE forgia_implementation
+         SET state = $2,
+             current_phase = $3,
+             default_provider = $4,
+             default_model = $5,
+             role_models = $6::jsonb,
+             cycle_count = $7,
+             last_error_code = $8,
+             workspace_expire_at = $9,
+             artifacts_expire_at = $10,
+             revision = revision + 1,
+             updated_at = now()
+         WHERE id = $1 AND state = 'queued' AND revision = $11`,
+        [
+          params.implementationId,
+          result.snapshot.state,
+          result.snapshot.current_phase,
+          result.snapshot.default_provider,
+          result.snapshot.default_model,
+          JSON.stringify(result.snapshot.role_models ?? {}),
+          result.snapshot.cycle_count,
+          result.snapshot.last_error_code,
+          result.snapshot.workspace_expire_at,
+          result.snapshot.artifacts_expire_at,
+          result.snapshot.expectedRevision,
+        ],
+      );
+    }, database).catch(() => undefined);
+    const pgCode =
+      error && typeof error === "object" && "code" in error
+        ? String((error as { code?: unknown }).code)
+        : undefined;
+    if (pgCode === "23505") {
+      fail(
+        409,
+        "Un’altra esecuzione è ancora in corso o in chiusura. Riprova tra pochi secondi.",
+      );
+    }
+    throw error;
+  }
+  emitImplementationEvent(params.implementationId, {
+    type: "state",
+    state: "queued",
+    ...(params.phase ? { phase: params.phase } : {}),
+  });
+  kickImplementationScheduler();
+  return getImplementationDetail(
+    params.actor,
+    params.projectId,
+    params.implementationId,
+    result.orgId,
+  );
+}
+
+export async function followupImplementation(
+  actor: string,
+  projectId: string,
+  implementationId: string,
+  input: Extract<ImplementationCommand, { action: "followup" }>,
+) {
+  return enqueueOwnerJob({
+    actor,
+    projectId,
+    implementationId,
+    revision: input.revision,
+    kind: "followup",
+    phase: "supervisor",
+    prepare: async (db, row) => {
+      if (
+        row.state === "queued" ||
+        row.state === "running" ||
+        row.state === "pushing" ||
+        row.state === "pushed" ||
+        row.state === "uncertain"
+      ) {
+        fail(
+          409,
+          "Attendi il completamento o la riconciliazione prima di inviare un follow-up.",
+        );
+      }
+      if (row.workspace_status !== "active") {
+        fail(409, "Il workspace locale non è più disponibile.");
+      }
+      const { defaultProvider, defaultModel, roleModels } =
+        await applyAiSelectionOverrides(db, actor, row, input);
+      const messageId = randomUUID();
+      const seq = await appendImplementationMessage(db, {
+        id: messageId,
+        implementationId,
+        role: "user",
+        cycle: row.cycle_count,
+        kind: "followup",
+        content: input.message,
+      });
+      await db.query(
+        `UPDATE forgia_implementation
+         SET state = 'queued', current_phase = 'supervisor',
+             default_provider = $2, default_model = $3, role_models = $4::jsonb,
+             cycle_count = 0, last_error_code = NULL,
+             workspace_expire_at = NULL, artifacts_expire_at = NULL,
+             revision = revision + 1, updated_at = now()
+         WHERE id = $1`,
+        [
+          implementationId,
+          defaultProvider,
+          defaultModel,
+          JSON.stringify(roleModels),
+        ],
+      );
+      await projectAudit(
+        db,
+        actor,
+        "project.implementation.followup",
+        projectId,
+        { implementationId },
+      );
+      return { resumeFromSeq: seq, messageId };
+    },
+  });
+}
+
+export async function resumeImplementation(
+  actor: string,
+  projectId: string,
+  implementationId: string,
+  input: Extract<ImplementationCommand, { action: "resume" }>,
+) {
+  return enqueueOwnerJob({
+    actor,
+    projectId,
+    implementationId,
+    revision: input.revision,
+    kind: "resume",
+    prepare: async (db, row) => {
+      if (
+        row.state !== "paused" &&
+        row.state !== "failed" &&
+        row.state !== "cancelled"
+      ) {
+        fail(
+          409,
+          "Solo un’implementazione in pausa, fallita o annullata può essere ripresa.",
+        );
+      }
+      if (row.workspace_status !== "active") {
+        fail(409, "Il workspace locale non è più disponibile per la ripresa.");
+      }
+      const { defaultProvider, defaultModel, roleModels } =
+        await applyAiSelectionOverrides(db, actor, row, input);
+      const lastSeq = (
+        await db.query<{ seq: number }>(
+          "SELECT coalesce(max(seq), 0)::int AS seq FROM forgia_implementation_checkpoint WHERE implementation_id = $1",
+          [implementationId],
+        )
+      ).rows[0]!.seq;
+      await db.query(
+        `UPDATE forgia_implementation
+         SET state = 'queued',
+             default_provider = $2, default_model = $3, role_models = $4::jsonb,
+             last_error_code = NULL, workspace_expire_at = NULL, artifacts_expire_at = NULL,
+             revision = revision + 1, updated_at = now()
+         WHERE id = $1`,
+        [
+          implementationId,
+          defaultProvider,
+          defaultModel,
+          JSON.stringify(roleModels),
+        ],
+      );
+      const messageId = randomUUID();
+      await appendImplementationMessage(db, {
+        id: messageId,
+        implementationId,
+        role: "system",
+        cycle: row.cycle_count,
+        kind: "status",
+        content: `Ripresa richiesta dal checkpoint #${lastSeq}.`,
+      });
+      await projectAudit(
+        db,
+        actor,
+        "project.implementation.resumed",
+        projectId,
+        { implementationId },
+      );
+      return { resumeFromSeq: lastSeq, messageId };
+    },
+  });
+}
+
+export async function cancelImplementation(
+  actor: string,
+  projectId: string,
+  implementationId: string,
+  revision: number,
+) {
+  const database = getDatabase();
+  const res = await transaction(async (db) => {
+    const { orgId, row } = await lockOwnerImplementation(
+      db,
+      actor,
+      projectId,
+      implementationId,
+      revision,
+    );
+    if (
+      row.state === "pushed" ||
+      row.state === "pushing" ||
+      row.state === "uncertain"
+    ) {
+      fail(
+        409,
+        "Non è possibile annullare un’implementazione durante o dopo il push.",
+      );
+    }
+    await db.query(
+      `UPDATE forgia_implementation
+       SET state = 'cancelled', last_error_code = 'cancelled',
+           workspace_expire_at = NULL,
+           artifacts_expire_at = CASE
+             WHEN artifact_retention_unpushed_days > 0 THEN now() + make_interval(days => artifact_retention_unpushed_days)
+             ELSE NULL
+           END,
+           revision = revision + 1, updated_at = now()
+       WHERE id = $1`,
+      [implementationId],
+    );
+    await appendImplementationMessage(db, {
+      id: randomUUID(),
+      implementationId,
+      role: "system",
+      cycle: row.cycle_count,
+      kind: "status",
+      content:
+        "Implementazione annullata dall’utente. Workspace e checkpoint sono conservati.",
+    });
+    await projectAudit(
+      db,
+      actor,
+      "project.implementation.cancelled",
+      projectId,
+      { implementationId },
+    );
+    return { orgId };
+  }, database);
+
+  await getRootDatabase().query(
+    `UPDATE public.forgia_implementation_job
+     SET cancel_requested = true,
+         state = CASE WHEN state = 'queued' THEN 'cancelled' ELSE state END,
+         finished_at = CASE WHEN state = 'queued' THEN now() ELSE finished_at END,
+         updated_at = now()
+     WHERE organization_id = $1 AND implementation_id = $2 AND state IN ('queued', 'running')`,
+    [res.orgId, implementationId],
+  );
+  const stepId = activeStepIdForImplementation(implementationId);
+  if (stepId) await abortImplStep(stepId);
+  emitImplementationEvent(implementationId, {
+    type: "state",
+    state: "cancelled",
+  });
+  return getImplementationDetail(actor, projectId, implementationId, res.orgId);
+}
+
+export async function updateImplementationBranch(
+  actor: string,
+  projectId: string,
+  implementationId: string,
+  input: Extract<ImplementationCommand, { action: "updateBranch" }>,
+) {
+  const database = getDatabase();
+  const orgId = await transaction(async (db) => {
+    const { orgId: currentOrg, row } = await lockOwnerImplementation(
+      db,
+      actor,
+      projectId,
+      implementationId,
+      input.revision,
+    );
+    if (
+      row.state === "running" ||
+      row.state === "queued" ||
+      row.state === "pushing" ||
+      row.state === "pushed" ||
+      row.state === "uncertain"
+    ) {
+      fail(
+        409,
+        "Non è possibile rinominare il branch mentre è in corso o già pubblicato.",
+      );
+    }
+    const pushedCount = (
+      await db.query<{ cnt: number }>(
+        "SELECT count(*)::int AS cnt FROM forgia_implementation_repo WHERE implementation_id = $1 AND push_state = 'pushed'",
+        [implementationId],
+      )
+    ).rows[0]!.cnt;
+    if (pushedCount > 0) {
+      fail(
+        409,
+        "Uno o più repository sono già stati pubblicati con il branch attuale.",
+      );
+    }
+    const repoIds = (
+      await db.query<{ repository_id: string | null }>(
+        "SELECT repository_id FROM forgia_implementation_repo WHERE implementation_id = $1",
+        [implementationId],
+      )
+    ).rows;
+    const renamed: { wsDir: string; previousBranch: string }[] = [];
+    try {
+      for (const repo of repoIds) {
+        if (!repo.repository_id) continue;
+        const wsDir = implementationWorkspacePath(
+          currentOrg,
+          projectId,
+          implementationId,
+          repo.repository_id,
+        );
+        if (await workspaceExists(wsDir)) {
+          await switchWorkspaceBranch(wsDir, input.branchName);
+          renamed.push({ wsDir, previousBranch: row.branch_name });
+        }
+      }
+    } catch (error) {
+      for (const entry of renamed) {
+        await switchWorkspaceBranch(entry.wsDir, entry.previousBranch).catch(
+          () => undefined,
+        );
+      }
+      throw error;
+    }
+    await db.query(
+      "UPDATE forgia_implementation SET branch_name = $2, revision = revision + 1, updated_at = now() WHERE id = $1",
+      [implementationId, input.branchName],
+    );
+    await projectAudit(
+      db,
+      actor,
+      "project.implementation.branch.updated",
+      projectId,
+      { implementationId },
+    );
+    return currentOrg;
+  }, database);
+
+  return getImplementationDetail(actor, projectId, implementationId, orgId);
+}
+
+export async function deleteImplementation(
+  actor: string,
+  projectId: string,
+  implementationId: string,
+  revision: number,
+) {
+  const database = getDatabase();
+  const orgId = await transaction(async (db) => {
+    const { orgId: currentOrg, row } = await lockOwnerImplementation(
+      db,
+      actor,
+      projectId,
+      implementationId,
+      revision,
+    );
+    if (row.state === "running" || row.state === "pushing") {
+      fail(
+        409,
+        "Annulla o attendi il termine dell’operazione in corso prima di eliminare.",
+      );
+    }
+    // Internal delete only (VIN-001): never touches remote Git branches or tickets.
+    // DB trigger forgia_implementation_cleanup_on_delete queues workspace/session/artifact cleanup.
+    await db.query("DELETE FROM forgia_implementation WHERE id = $1", [
+      implementationId,
+    ]);
+    await projectAudit(db, actor, "project.implementation.deleted", projectId, {
+      implementationId,
+    });
+    return currentOrg;
+  }, database);
+
+  await getRootDatabase().query(
+    `UPDATE public.forgia_implementation_job
+     SET cancel_requested = true,
+         state = CASE WHEN state IN ('queued','running') THEN 'cancelled' ELSE state END,
+         finished_at = COALESCE(finished_at, now()),
+         updated_at = now()
+     WHERE organization_id = $1 AND implementation_id = $2`,
+    [orgId, implementationId],
+  );
+  const stepId = activeStepIdForImplementation(implementationId);
+  if (stepId) await abortImplStep(stepId);
+  return { ok: true as const };
+}
+
+export async function getImplementationDiff(
+  actor: string,
+  projectId: string,
+  implementationId: string,
+  repositoryId: string,
+) {
+  const info = await transaction(async (db) => {
+    await db.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
+    const orgId = await currentOrganizationId(db);
+    const row = await readImplementationRow(
+      db,
+      actor,
+      projectId,
+      implementationId,
+    );
+    const repo = (
+      await db.query<{
+        id: string;
+        repository_name: string;
+        has_diff_artifact: boolean;
+        diff_stats: unknown;
+      }>(
+        `SELECT id, repository_name, has_diff_artifact, diff_stats
+         FROM forgia_implementation_repo
+         WHERE implementation_id = $1 AND (repository_id = $2 OR id = $2)`,
+        [implementationId, repositoryId],
+      )
+    ).rows[0];
+    if (!repo) fail(404, "Repository dell’implementazione non trovato.");
+    return { orgId, branchName: row.branch_name, repo };
+  });
+  if (!info.repo.has_diff_artifact) {
+    return {
+      repositoryName: info.repo.repository_name,
+      branchName: info.branchName,
+      stats: info.repo.diff_stats,
+      diff: "",
+    };
+  }
+  const diff = await readEncryptedDiffArtifact(
+    info.orgId,
+    implementationId,
+    info.repo.id,
+  );
+  return {
+    repositoryName: info.repo.repository_name,
+    branchName: info.branchName,
+    stats: info.repo.diff_stats,
+    diff,
+  };
+}
+
+export async function getProjectImplementationSettings(
+  actor: string,
+  projectId: string,
+) {
+  return transaction(async (db) => {
+    await db.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
+    await authorizeProjectImplementationRead(db, actor, projectId);
+    return resolveEffectiveSettings(db, projectId);
+  });
+}
+
+export async function updateProjectImplementationSettings(
+  actor: string,
+  projectId: string,
+  input: ImplementationProjectSettingsInput,
+) {
+  return transaction(async (db) => {
+    await lockProjects(db);
+    await authorizeProjectImplementationWrite(db, actor, projectId);
+    const existing = (
+      await db.query<{ revision: number }>(
+        "SELECT revision FROM forgia_implementation_project_settings WHERE project_id = $1 FOR UPDATE",
+        [projectId],
+      )
+    ).rows[0];
+    if (
+      input.revision !== undefined &&
+      (existing?.revision ?? 0) !== input.revision
+    ) {
+      fail(409, "Le impostazioni sono cambiate. Ricarica prima di salvare.");
+    }
+    await db.query(
+      `INSERT INTO forgia_implementation_project_settings (
+         project_id, timeout_ms, max_review_cycles, workspace_retention_days,
+         artifact_retention_pushed_days, artifact_retention_unpushed_days,
+         revision, updated_at
+       ) VALUES ($1, $2, $3, $4, $5, $6, 1, now())
+       ON CONFLICT (project_id) DO UPDATE SET
+         timeout_ms = EXCLUDED.timeout_ms,
+         max_review_cycles = EXCLUDED.max_review_cycles,
+         workspace_retention_days = EXCLUDED.workspace_retention_days,
+         artifact_retention_pushed_days = EXCLUDED.artifact_retention_pushed_days,
+         artifact_retention_unpushed_days = EXCLUDED.artifact_retention_unpushed_days,
+         revision = forgia_implementation_project_settings.revision + 1,
+         updated_at = now()`,
+      [
+        projectId,
+        input.timeoutMs,
+        input.maxReviewCycles,
+        input.workspaceRetentionDays,
+        input.artifactRetentionPushedDays,
+        input.artifactRetentionUnpushedDays,
+      ],
+    );
+    await projectAudit(
+      db,
+      actor,
+      "project.implementation.settings.updated",
+      projectId,
+      {},
+    );
+    return resolveEffectiveSettings(db, projectId);
+  });
+}

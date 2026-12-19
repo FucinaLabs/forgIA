@@ -38,12 +38,14 @@ import { verifyPreferencesBrowser } from "./browser/preferences";
 import { verifyTranslations } from "../support/localization";
 import { verifyCompaniesBrowser } from "./browser/companies";
 import { verifyMonitorMetricsBrowser } from "./browser/monitor";
+import { verifyImplementationsBrowser } from "./browser/implementations";
 import { verifyCompanies } from "./api/companies";
 import { verifyResourceLogos } from "../support/resource-logos";
 import { verifyRecoveryApi, verifyRecoveryBrowser } from "./api/recovery";
 import { verifyThemes } from "../support/themes";
 import { verifyOrganizationKnowledge } from "./api/organization-knowledge";
 import { verifyHardening } from "./api/hardening";
+import { verifyImplementations } from "./api/implementations";
 
 const base = process.env.FORGIA_TEST_URL!;
 const databaseUrl = process.env.FORGIA_TEST_DATABASE_URL!;
@@ -1278,6 +1280,19 @@ test(
             bootstrapToken,
           }),
       );
+      await t.test(
+        "Implementations: queue timeout, pagination, lease/stale recovery, cancel races, push recovery, cleanup, diff artifacts and reconcile SHA",
+        () =>
+          verifyImplementations({
+            db,
+            admin,
+            member,
+            adminId,
+            databaseUrl,
+            authSecret: process.env.BETTER_AUTH_SECRET!,
+            bootstrapToken,
+          }),
+      );
 
       await t.test(
         "password alone cannot log in again; a recovery code is consumed atomically",
@@ -1967,6 +1982,7 @@ test(
             await verifyPreferencesBrowser(page, invited, base, diagnostics);
             await verifyCompaniesBrowser(page, invited, base);
             await verifyMonitorMetricsBrowser(page, base);
+            await verifyImplementationsBrowser(page, base, db);
             await page.goto(base + "/users");
             const readsBeforeReload = overviewReads;
             await page.reload();

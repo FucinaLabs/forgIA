@@ -23,6 +23,70 @@ import { recordDiagnostic } from "../audit/diagnostics";
 const helper =
   '!f() { if test "$1" = get; then protocol=; host=; path=; while IFS="=" read -r key value; do case "$key" in protocol) protocol="$value";; host) host="$value";; path) path="$value";; esac; done; if test "$protocol" = https && test "$host" = "$FORGIA_GIT_HOST" && test "$path" = "$FORGIA_GIT_PATH"; then printf "%s\\n" "username=$FORGIA_GIT_USER" "password=$FORGIA_GIT_TOKEN"; fi; fi; }; f';
 
+export function buildHardenedGitEnv(params: {
+  remote?: { url: string; username: string; token: string };
+  extraEnv?: NodeJS.ProcessEnv;
+}): NodeJS.ProcessEnv {
+  const config: Record<string, string> = {
+    "credential.helper": "",
+    "credential.useHttpPath": "true",
+    "protocol.allow": "never",
+    "protocol.https.allow": "always",
+    "http.followRedirects": "false",
+    "http.sslVerify": "true",
+    "http.lowSpeedLimit": "1",
+    "http.lowSpeedTime": "15",
+    "core.hooksPath": "/dev/null",
+    "core.symlinks": "false",
+  };
+  if (process.env.FORGIA_GIT_CA_FILE)
+    config["http.sslCAInfo"] = process.env.FORGIA_GIT_CA_FILE;
+  const settings = Object.entries(config);
+  // No inherited Git traces, helpers, proxies, config, or shell interpolation of input.
+  const env: NodeJS.ProcessEnv = {
+    PATH: process.env.PATH,
+    LANG: "C",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_SYSTEM: "/dev/null",
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_ASKPASS: "/bin/false",
+    ...params.extraEnv,
+  };
+  settings.forEach(([key, value], index) => {
+    env[`GIT_CONFIG_KEY_${index}`] = key;
+    env[`GIT_CONFIG_VALUE_${index}`] = value;
+  });
+  let count = settings.length;
+  if (params.remote && params.remote.token) {
+    const parsed = new URL(params.remote.url);
+    env.FORGIA_GIT_USER = params.remote.username;
+    env.FORGIA_GIT_HOST = parsed.host;
+    env.FORGIA_GIT_PATH = decodeURIComponent(parsed.pathname).replace(
+      /^\//,
+      "",
+    );
+    env.FORGIA_GIT_TOKEN = params.remote.token;
+    env[`GIT_CONFIG_KEY_${count}`] = "credential.helper";
+    env[`GIT_CONFIG_VALUE_${count}`] = helper;
+    count += 1;
+  }
+  env.GIT_CONFIG_COUNT = String(count);
+  return env;
+}
+
+export function killGitChildGroup(
+  pid: number | undefined,
+  fallback: () => void,
+) {
+  try {
+    if (process.platform !== "win32" && pid) process.kill(-pid, "SIGKILL");
+    else fallback();
+  } catch {
+    /* The process may have just exited. */
+  }
+}
+
 export interface GitDiagnosticContext {
   operation?: "probe" | "create" | "update" | "synchronize" | "check";
   projectId?: string;
@@ -165,45 +229,9 @@ export async function remoteGit(
     timeoutMs = 30000,
   ) {
     currentStep = step;
-    const config: Record<string, string> = {
-      "credential.helper": "",
-      "credential.useHttpPath": "true",
-      "protocol.allow": "never",
-      "protocol.https.allow": "always",
-      "http.followRedirects": "false",
-      "http.sslVerify": "true",
-      "http.lowSpeedLimit": "1",
-      "http.lowSpeedTime": "15",
-      "core.hooksPath": "/dev/null",
-      "core.symlinks": "false",
-    };
-    if (process.env.FORGIA_GIT_CA_FILE)
-      config["http.sslCAInfo"] = process.env.FORGIA_GIT_CA_FILE;
-    const settings = Object.entries(config);
-    // No inherited Git traces, helpers, proxies, config, or shell interpolation of input.
-    const env: NodeJS.ProcessEnv = {
-      PATH: process.env.PATH,
-      LANG: "C",
-      GIT_CONFIG_NOSYSTEM: "1",
-      GIT_CONFIG_GLOBAL: "/dev/null",
-      GIT_CONFIG_SYSTEM: "/dev/null",
-      GIT_TERMINAL_PROMPT: "0",
-      GIT_ASKPASS: "/bin/false",
-      GIT_CONFIG_COUNT: String(settings.length + 1),
-      FORGIA_GIT_USER: username,
-      FORGIA_GIT_HOST: new URL(url).host,
-      FORGIA_GIT_PATH: decodeURIComponent(new URL(url).pathname).replace(
-        /^\//,
-        "",
-      ),
-      FORGIA_GIT_TOKEN: token,
-    };
-    settings.forEach(([key, value], index) => {
-      env[`GIT_CONFIG_KEY_${index}`] = key;
-      env[`GIT_CONFIG_VALUE_${index}`] = value;
+    const env = buildHardenedGitEnv({
+      remote: { url, username, token },
     });
-    env[`GIT_CONFIG_KEY_${settings.length}`] = "credential.helper";
-    env[`GIT_CONFIG_VALUE_${settings.length}`] = helper;
     return new Promise<Buffer>((resolve, reject) => {
       const child = spawn("git", args, {
         cwd: directory,
@@ -218,13 +246,7 @@ export async function remoteGit(
       let diagnostic = "";
       const stop = () => {
         failed = true;
-        try {
-          if (process.platform !== "win32" && child.pid)
-            process.kill(-child.pid, "SIGKILL");
-          else child.kill("SIGKILL");
-        } catch {
-          /* The process may have just exited. */
-        }
+        killGitChildGroup(child.pid, () => child.kill("SIGKILL"));
       };
       const timer = setTimeout(() => {
         reason = "timeout";

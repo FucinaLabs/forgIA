@@ -1,0 +1,448 @@
+import assert from "node:assert/strict";
+import { execFile, execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import type pg from "pg";
+import type { APIRequestContext } from "@playwright/test";
+
+const execFileAsync = promisify(execFile);
+const DEFAULT_ORG_ID = "00000000-0000-4000-8000-000000000001";
+
+async function runImplementationsSubprocess(input: {
+  databaseUrl: string;
+  adminId: string;
+  authSecret: string;
+  bootstrapToken: string;
+}) {
+  const rootDir = await mkdtemp(join(tmpdir(), "forgia-impl-int-"));
+  const filesDir = join(rootDir, "files");
+  const workspacesDir = join(rootDir, "workspaces");
+
+  try {
+    const { stderr } = await execFileAsync(
+      process.execPath,
+      [
+        "--import",
+        "tsx",
+        join(
+          process.cwd(),
+          "tests/integration/api/implementations-subprocess.ts",
+        ),
+      ],
+      {
+        cwd: process.cwd(),
+        env: {
+          ...process.env,
+          DATABASE_URL: input.databaseUrl,
+          BETTER_AUTH_SECRET: input.authSecret,
+          FORGIA_BOOTSTRAP_TOKEN: input.bootstrapToken,
+          FORGIA_FILES_DIR: filesDir,
+          FORGIA_IMPL_WORKSPACES_DIR: workspacesDir,
+          TEST_ORG_ID: DEFAULT_ORG_ID,
+          TEST_ADMIN_ID: input.adminId,
+        },
+        timeout: 90_000,
+      },
+    );
+    assert.equal(stderr.includes("AssertionError"), false, stderr);
+  } finally {
+    await rm(rootDir, { recursive: true, force: true });
+  }
+}
+
+export async function verifyImplementations(input: {
+  db: pg.Pool;
+  admin: APIRequestContext;
+  member: APIRequestContext;
+  adminId: string;
+  databaseUrl: string;
+  authSecret: string;
+  bootstrapToken: string;
+}) {
+  const { db, admin, member, adminId } = input;
+
+  // API checks: settings retention=0, paginated detail endpoint, SSE stream endpoint (Mai Code #6).
+  const clientResp = await admin.post("/api/clients", {
+    data: { name: "Impl API Client", description: "" },
+  });
+  assert.equal(clientResp.status(), 201, await clientResp.text());
+  const client = (await clientResp.json()) as { id: string };
+  try {
+    const projectResp = await admin.post("/api/projects", {
+      data: {
+        clientId: client.id,
+        name: "Impl API Project",
+        description: "",
+      },
+    });
+    assert.equal(projectResp.status(), 201, await projectResp.text());
+    const project = (await projectResp.json()) as { id: string };
+
+    const putSettings = await admin.put(
+      `/api/projects/${project.id}/implementations/settings`,
+      {
+        data: {
+          revision: 0,
+          timeoutMs: 120_000,
+          maxReviewCycles: 4,
+          workspaceRetentionDays: 0,
+          artifactRetentionPushedDays: 0,
+          artifactRetentionUnpushedDays: 0,
+        },
+      },
+    );
+    assert.equal(putSettings.status(), 200, await putSettings.text());
+    const saved = (await putSettings.json()) as {
+      effective: {
+        workspaceRetentionDays: number;
+        artifactRetentionPushedDays: number;
+        artifactRetentionUnpushedDays: number;
+      };
+    };
+    assert.equal(saved.effective.workspaceRetentionDays, 0);
+    assert.equal(saved.effective.artifactRetentionPushedDays, 0);
+    assert.equal(saved.effective.artifactRetentionUnpushedDays, 0);
+
+    // Non-member receives 404 (anti-enumeration) on an unassigned project's settings.
+    const memberSettings = await member.get(
+      `/api/projects/${project.id}/implementations/settings`,
+    );
+    assert.equal(memberSettings.status(), 404);
+
+    const implId = randomUUID();
+    await db.query(
+      `INSERT INTO forgia_implementation(
+         id, project_id, owner_id, connection_id, connection_revision, system_revision,
+         external_ticket_id, ticket_snapshot, branch_name, state, revision, current_phase,
+         cycle_count, max_review_cycles, timeout_ms,
+         workspace_retention_days, artifact_retention_pushed_days, artifact_retention_unpushed_days,
+         default_provider, default_model, role_models, ai_exclusion_policy, workspace_status
+       ) VALUES (
+         $1, $2, $3, NULL, 0, 0,
+         'API-1', $4::jsonb, 'forgia/api-1', 'cancelled', 0, 'awaiting_user',
+         0, 3, 120000,
+         0, 0, 0,
+         'openai', 'gpt-test', '{}'::jsonb, $5::jsonb, 'active'
+       )`,
+      [
+        implId,
+        project.id,
+        adminId,
+        JSON.stringify({
+          id: "API-1",
+          title: "API regression",
+          description: "",
+          status: "open",
+          url: null,
+          labels: [],
+          metadata: {},
+        }),
+        JSON.stringify({ version: 1, capturedAt: null, repositories: [] }),
+      ],
+    );
+    for (let seq = 1; seq <= 3; seq++) {
+      await db.query(
+        "INSERT INTO forgia_implementation_message(id, implementation_id, seq, role, cycle, kind, content, metadata) VALUES($1,$2,$3,'system',0,'status',$4,'{}'::jsonb)",
+        [randomUUID(), implId, seq, `api-msg-${seq}`],
+      );
+    }
+    const detailResp = await admin.get(
+      `/api/projects/${project.id}/implementations/${implId}?limit=2`,
+    );
+    assert.equal(detailResp.status(), 200, await detailResp.text());
+    const detail = (await detailResp.json()) as {
+      messagesTotal: number;
+      messagesHasMore: boolean;
+      messages: { seq: number }[];
+    };
+    assert.equal(detail.messagesTotal, 3);
+    assert.equal(detail.messagesHasMore, true);
+    assert.deepEqual(
+      detail.messages.map((m) => m.seq),
+      [2, 3],
+    );
+
+    const sseResp = await admin.get(
+      `/api/projects/${project.id}/implementations/${implId}/stream`,
+    );
+    assert.equal(sseResp.status(), 200);
+    assert.match(sseResp.headers()["content-type"] ?? "", /text\/event-stream/);
+    const sseBody = await sseResp.text();
+    assert.match(sseBody, /"state":"cancelled"/);
+    assert.match(sseBody, /"type":"done"/);
+
+    // Regression (Mai Code #5): real HTTPS reconcile verifies remote commit SHA matches pending_push.commitSha.
+    const repoResp = await admin.post(
+      `/api/projects/${project.id}/repositories`,
+      {
+        data: {
+          name: "impl-reconcile-fixture",
+          url: "https://git-fixture:9443/public.git",
+          visibility: "public",
+          username: "oauth2",
+          token: "",
+          credentialMode: "temporary",
+          referenceBranch: "",
+        },
+      },
+    );
+    assert.equal(repoResp.status(), 200, await repoResp.text());
+    const repoCreated = (await repoResp.json()) as { id: string };
+    const realMainSha = execFileSync(
+      "docker",
+      [
+        "compose",
+        "--project-directory",
+        ".",
+        "-p",
+        "forgia-identity-test",
+        "-f",
+        "tests/compose/integration.yaml",
+        "exec",
+        "-T",
+        "git-fixture",
+        "git",
+        "--git-dir=/tmp/git-fixtures/public.git",
+        "rev-parse",
+        "main",
+      ],
+      { encoding: "utf8" },
+    ).trim();
+    assert.match(realMainSha, /^[a-f0-9]{40,64}$/);
+    const wrongSha =
+      realMainSha === "0".repeat(realMainSha.length)
+        ? "1".repeat(realMainSha.length)
+        : "0".repeat(realMainSha.length);
+    const recImplId = randomUUID();
+    const recRepoRowId = randomUUID();
+    await db.query(
+      `INSERT INTO forgia_implementation(
+         id, project_id, owner_id, connection_id, connection_revision, system_revision,
+         external_ticket_id, ticket_snapshot, branch_name, state, revision, current_phase,
+         cycle_count, max_review_cycles, timeout_ms,
+         workspace_retention_days, artifact_retention_pushed_days, artifact_retention_unpushed_days,
+         default_provider, default_model, role_models, ai_exclusion_policy,
+         workspace_status, pending_push
+       ) VALUES (
+         $1, $2, $3, NULL, 0, 0,
+         'REC-1', $4::jsonb, 'main', 'uncertain', 0, 'push',
+         0, 3, 120000,
+         0, 0, 0,
+         'openai', 'gpt-test', '{}'::jsonb, $5::jsonb,
+         'active', $6::jsonb
+       )`,
+      [
+        recImplId,
+        project.id,
+        adminId,
+        JSON.stringify({
+          id: "REC-1",
+          title: "Reconcile SHA check",
+          description: "",
+          status: "open",
+          url: null,
+          labels: [],
+          metadata: {},
+        }),
+        JSON.stringify({ version: 1, capturedAt: null, repositories: [] }),
+        JSON.stringify({
+          repositoryId: repoCreated.id,
+          branchName: "main",
+          commitSha: wrongSha,
+          startedAt: new Date().toISOString(),
+        }),
+      ],
+    );
+    await db.query(
+      `INSERT INTO forgia_implementation_repo(
+         id, implementation_id, repository_id, repository_name, repository_revision,
+         base_branch, base_commit, push_state
+       ) VALUES ($1, $2, $3, 'impl-reconcile-fixture', 0, 'main', $4, 'uncertain')`,
+      [recRepoRowId, recImplId, repoCreated.id, realMainSha],
+    );
+    const mismatchResp = await admin.post(
+      `/api/projects/${project.id}/implementations/${recImplId}`,
+      {
+        data: {
+          action: "reconcile",
+          revision: 0,
+          repositoryId: repoCreated.id,
+          outcome: "pushed",
+        },
+      },
+    );
+    assert.equal(mismatchResp.status(), 409, await mismatchResp.text());
+    assert.equal(
+      (
+        await db.query<{ push_state: string }>(
+          "SELECT push_state FROM forgia_implementation_repo WHERE id=$1",
+          [recRepoRowId],
+        )
+      ).rows[0]?.push_state,
+      "uncertain",
+    );
+    await db.query(
+      "UPDATE forgia_implementation SET pending_push = jsonb_set(pending_push, '{commitSha}', to_jsonb($2::text)) WHERE id=$1",
+      [recImplId, realMainSha],
+    );
+    const matchResp = await admin.post(
+      `/api/projects/${project.id}/implementations/${recImplId}`,
+      {
+        data: {
+          action: "reconcile",
+          revision: 0,
+          repositoryId: repoCreated.id,
+          outcome: "pushed",
+        },
+      },
+    );
+    assert.equal(matchResp.status(), 200, await matchResp.text());
+    const afterRepo = (
+      await db.query<{ push_state: string; pushed_commit: string }>(
+        "SELECT push_state, pushed_commit FROM forgia_implementation_repo WHERE id=$1",
+        [recRepoRowId],
+      )
+    ).rows[0];
+    assert.equal(afterRepo?.push_state, "pushed");
+    assert.equal(afterRepo?.pushed_commit, realMainSha);
+
+    // Regression (Luna #2 post-pending_push): push failure after pending_push marks uncertain (never stuck in pushing).
+    const dropRepoResp = await admin.post(
+      `/api/projects/${project.id}/repositories`,
+      {
+        data: {
+          name: "impl-push-drops-fixture",
+          url: "https://git-fixture:9443/push-drops.git",
+          visibility: "public",
+          username: "oauth2",
+          token: "",
+          credentialMode: "temporary",
+          referenceBranch: "",
+        },
+      },
+    );
+    assert.equal(dropRepoResp.status(), 200, await dropRepoResp.text());
+    const dropRepo = (await dropRepoResp.json()) as { id: string };
+    const dropImplId = randomUUID();
+    const dropRepoRowId = randomUUID();
+    const branchDrop = `forgia/push-drop-${dropImplId.slice(0, 8)}`;
+    const wsSetup = execFileSync(
+      "docker",
+      [
+        "compose",
+        "--project-directory",
+        ".",
+        "-p",
+        "forgia-identity-test",
+        "-f",
+        "tests/compose/integration.yaml",
+        "exec",
+        "-T",
+        "forgia",
+        "node",
+        "--input-type=module",
+        "-e",
+        [
+          "import { mkdirSync, writeFileSync } from 'node:fs';",
+          "import { execFileSync } from 'node:child_process';",
+          `const ws = '/var/lib/forgia/impl-workspaces/${DEFAULT_ORG_ID}/${project.id}/${dropImplId}/${dropRepo.id}';`,
+          `const gd = '/var/lib/forgia/files/impl-git/${DEFAULT_ORG_ID}/${project.id}/${dropImplId}/${dropRepo.id}';`,
+          "mkdirSync(ws, { recursive: true });",
+          "mkdirSync(gd, { recursive: true, mode: 0o700 });",
+          "const env = { ...process.env, GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.test', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.test' };",
+          "execFileSync('git', ['--git-dir', gd, '--work-tree', ws, 'init', '-b', 'main'], { env });",
+          "writeFileSync(ws + '/f.txt', 'v1\\n');",
+          "execFileSync('git', ['--git-dir', gd, '--work-tree', ws, 'add', 'f.txt'], { env });",
+          "execFileSync('git', ['--git-dir', gd, '--work-tree', ws, 'commit', '-m', 'init'], { env });",
+          "const base = execFileSync('git', ['--git-dir', gd, '--work-tree', ws, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();",
+          "writeFileSync(ws + '/f.txt', 'v2\\n');",
+          "console.log(base);",
+        ].join(" "),
+      ],
+      { encoding: "utf8" },
+    ).trim();
+    assert.match(wsSetup, /^[a-f0-9]{40,64}$/);
+    await db.query(
+      `INSERT INTO forgia_implementation(
+         id, project_id, owner_id, connection_id, connection_revision, system_revision,
+         external_ticket_id, ticket_snapshot, branch_name, state, revision, current_phase,
+         cycle_count, max_review_cycles, timeout_ms,
+         workspace_retention_days, artifact_retention_pushed_days, artifact_retention_unpushed_days,
+         default_provider, default_model, role_models, ai_exclusion_policy, workspace_status
+       ) VALUES (
+         $1, $2, $3, NULL, 0, 0,
+         'DROP-1', $4::jsonb, $5, 'ready_for_review', 0, 'awaiting_user',
+         1, 3, 120000,
+         0, 0, 0,
+         'openai', 'gpt-test', '{}'::jsonb, $6::jsonb, 'active'
+       )`,
+      [
+        dropImplId,
+        project.id,
+        adminId,
+        JSON.stringify({
+          id: "DROP-1",
+          title: "Push drop regression",
+          description: "",
+          status: "open",
+          url: null,
+          labels: [],
+          metadata: {},
+        }),
+        branchDrop,
+        JSON.stringify({ version: 1, capturedAt: null, repositories: [] }),
+      ],
+    );
+    await db.query(
+      `INSERT INTO forgia_implementation_repo(
+         id, implementation_id, repository_id, repository_name, repository_revision,
+         base_branch, base_commit, push_state
+       ) VALUES ($1, $2, $3, 'impl-push-drops-fixture', 0, 'main', $4, 'pending')`,
+      [dropRepoRowId, dropImplId, dropRepo.id, wsSetup],
+    );
+    const dropPushResp = await admin.post(
+      `/api/projects/${project.id}/implementations/${dropImplId}`,
+      {
+        data: {
+          action: "push",
+          revision: 0,
+          confirmed: true,
+        },
+      },
+    );
+    assert.equal(dropPushResp.status(), 200, await dropPushResp.text());
+    const dropPushBody = (await dropPushResp.json()) as {
+      state: string;
+      pendingPush: { commitSha: string; repositoryId: string } | null;
+    };
+    assert.equal(dropPushBody.state, "uncertain");
+    assert.ok(
+      dropPushBody.pendingPush &&
+        /^[a-f0-9]{40,64}$/.test(dropPushBody.pendingPush.commitSha),
+    );
+    assert.equal(dropPushBody.pendingPush.repositoryId, dropRepo.id);
+    const dropRepoAfter = (
+      await db.query<{ push_state: string; last_error_code: string }>(
+        "SELECT push_state, last_error_code FROM forgia_implementation_repo WHERE id=$1",
+        [dropRepoRowId],
+      )
+    ).rows[0];
+    assert.equal(dropRepoAfter?.push_state, "uncertain");
+    assert.equal(dropRepoAfter?.last_error_code, "git-push-uncertain");
+  } finally {
+    await db.query("DELETE FROM forgia_project WHERE client_id=$1", [
+      client.id,
+    ]);
+    await db.query("DELETE FROM forgia_client WHERE id=$1", [client.id]);
+  }
+
+  await runImplementationsSubprocess({
+    databaseUrl: input.databaseUrl,
+    adminId,
+    authSecret: input.authSecret,
+    bootstrapToken: input.bootstrapToken,
+  });
+}

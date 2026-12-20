@@ -1284,6 +1284,7 @@ test(
         "Implementations: queue timeout, pagination, lease/stale recovery, cancel races, push recovery, cleanup, diff artifacts and reconcile SHA",
         () =>
           verifyImplementations({
+            memberId,
             db,
             admin,
             member,

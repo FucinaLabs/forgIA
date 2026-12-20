@@ -127,7 +127,7 @@ export async function recoverStaleImplementations(
         return rows;
       }, orgDb);
       for (const row of stalePush) {
-        emitImplementationEvent(row.id, {
+        emitImplementationEvent(org.id, row.id, {
           type: "state",
           state: row.state,
           code: row.code,
@@ -174,7 +174,7 @@ export async function recoverStaleImplementations(
           return true;
         }, orgDb);
         if (paused) {
-          emitImplementationEvent(q.id, {
+          emitImplementationEvent(org.id, q.id, {
             type: "state",
             state: "paused",
             code: "worker-failed",
@@ -364,7 +364,7 @@ async function loadKnowledgeEntries(
 }
 
 async function relayStepStream(
-  implementationId: string,
+  job: JobLease,
   stepId: string,
   signal: AbortSignal,
 ): Promise<void> {
@@ -385,7 +385,10 @@ async function relayStepStream(
       ev.type === "thinking" ||
       ev.type === "tool"
     ) {
-      emitImplementationEvent(implementationId, { ...ev, type: ev.type });
+      emitImplementationEvent(job.organization_id, job.implementation_id, {
+        ...ev,
+        type: ev.type,
+      });
     }
   });
 }
@@ -442,7 +445,7 @@ async function applyStepOutcome(params: {
         )
       ).rows[0]!;
     });
-    emitImplementationEvent(job.implementation_id, {
+    emitImplementationEvent(job.organization_id, job.implementation_id, {
       type: "checkpoint",
       phase: "planner",
       cycle: currentRow.cycle_count,
@@ -506,7 +509,7 @@ async function applyStepOutcome(params: {
     );
     const previous = repos.splice(0, repos.length, ...candidate);
     await discardVersions(job, previous).catch(schedulerFailure);
-    emitImplementationEvent(job.implementation_id, {
+    emitImplementationEvent(job.organization_id, job.implementation_id, {
       type: "checkpoint",
       phase: "coder",
       cycle: currentRow.cycle_count,
@@ -564,7 +567,7 @@ async function applyStepOutcome(params: {
         )
       ).rows[0]!;
     });
-    emitImplementationEvent(job.implementation_id, {
+    emitImplementationEvent(job.organization_id, job.implementation_id, {
       type: "checkpoint",
       phase: "reviewer",
       cycle: nextCycle,
@@ -658,14 +661,16 @@ async function applyStepOutcome(params: {
     { finish },
   );
   if (decision.action !== "delegate" || capped) {
-    emitImplementationEvent(job.implementation_id, {
+    emitImplementationEvent(job.organization_id, job.implementation_id, {
       type: "state",
       state: currentRow.state,
       phase: "awaiting_user",
       code: finish?.code,
     });
     if (decision.action === "complete")
-      emitImplementationEvent(job.implementation_id, { type: "done" });
+      emitImplementationEvent(job.organization_id, job.implementation_id, {
+        type: "done",
+      });
     return {
       done: true,
       currentRow,
@@ -814,7 +819,7 @@ async function dispatchStep(
     });
     job.signal.throwIfAborted();
     activeStepsByLease.set(job.lease_token, stepId);
-    emitImplementationEvent(job.implementation_id, {
+    emitImplementationEvent(job.organization_id, job.implementation_id, {
       type: "stage",
       stage: "starting",
       role: stepInput.role,
@@ -828,11 +833,9 @@ async function dispatchStep(
     };
     job.signal.addEventListener("abort", abort, { once: true });
     const abortTimer = setTimeout(abort, stepInput.timeoutMs!);
-    const streamRelay = relayStepStream(
-      job.implementation_id,
-      stepId,
-      controller.signal,
-    ).catch(() => undefined);
+    const streamRelay = relayStepStream(job, stepId, controller.signal).catch(
+      () => undefined,
+    );
     let output;
     try {
       output = await executeImplStep(
@@ -928,7 +931,7 @@ export async function executeClaimedJob(claim: ClaimedJob): Promise<void> {
       }
     }
 
-    emitImplementationEvent(job.implementation_id, {
+    emitImplementationEvent(job.organization_id, job.implementation_id, {
       type: "state",
       state: "running",
       phase: initial.row.current_phase,
@@ -1006,7 +1009,7 @@ export async function executeClaimedJob(claim: ClaimedJob): Promise<void> {
         ),
       { finish: { state: "completed", code: "max-cycles-reached" } },
     );
-    emitImplementationEvent(job.implementation_id, {
+    emitImplementationEvent(job.organization_id, job.implementation_id, {
       type: "state",
       state: "ready_for_review",
       phase: "awaiting_user",
@@ -1090,7 +1093,10 @@ async function interruptAttempt(
     },
     { initial: !started, finish: { state: "failed", code } },
   );
-  emitImplementationEvent(job.implementation_id, { type: "error", code });
+  emitImplementationEvent(job.organization_id, job.implementation_id, {
+    type: "error",
+    code,
+  });
 }
 
 function schedulerFailure(error: unknown) {

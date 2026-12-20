@@ -90,7 +90,7 @@ async function recoverAttempt(job: ExpiredJob) {
     return { state: next, code: code ?? undefined };
   }, pool);
   if (result)
-    emitImplementationEvent(job.implementation_id, {
+    emitImplementationEvent(job.organization_id, job.implementation_id, {
       type: "state",
       ...result,
     });

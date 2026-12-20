@@ -95,6 +95,7 @@ export async function verifyImplementations(input: {
   db: pg.Pool;
   admin: APIRequestContext;
   member: APIRequestContext;
+  memberId: string;
   adminId: string;
   databaseUrl: string;
   authSecret: string;
@@ -211,6 +212,79 @@ export async function verifyImplementations(input: {
     const sseBody = await sseResp.text();
     assert.match(sseBody, /"state":"cancelled"/);
     assert.match(sseBody, /"type":"done"/);
+
+    const commandUrl = `/api/projects/${project.id}/implementations/${implId}`;
+    const streamUrl = commandUrl + "/stream";
+    await db.query(
+      "UPDATE forgia_implementation SET state='running' WHERE id=$1",
+      [implId],
+    );
+    await db.query(
+      "INSERT INTO forgia_project_person(project_id,person_id,direct,is_project_admin) VALUES($1,$2,true,true)",
+      [project.id, input.memberId],
+    );
+    const openStream = async (context = member) => {
+      const cookies = (await context.storageState()).cookies
+        .map((cookie) => cookie.name + "=" + cookie.value)
+        .join("; ");
+      const response = await fetch(
+        new URL(streamUrl, process.env.FORGIA_TEST_URL!),
+        {
+          headers: { cookie: cookies, "x-forgia-organization": DEFAULT_ORG_ID },
+          signal: AbortSignal.timeout(12000),
+        },
+      );
+      assert.equal(response.status, 200);
+      const reader = response.body!.getReader();
+      assert.match(
+        new TextDecoder().decode((await reader.read()).value),
+        /"state":"running"/,
+      );
+      return reader;
+    };
+    const stream = await openStream();
+    const authorized = await openStream(admin);
+    await db.query(
+      "UPDATE forgia_project_person SET is_project_admin=false WHERE project_id=$1 AND person_id=$2",
+      [project.id, input.memberId],
+    );
+    const cancelled = await admin.post(commandUrl, {
+      data: { action: "cancel", revision: 0 },
+    });
+    assert.equal(cancelled.status(), 200, await cancelled.text());
+    assert.match(
+      new TextDecoder().decode((await authorized.read()).value),
+      /"state":"cancelled"/,
+    );
+    const next = await stream.read();
+    assert.equal(
+      next.done,
+      true,
+      "a revoked member must not receive the next event",
+    );
+    assert.ok([403, 404].includes((await member.get(streamUrl)).status()));
+    await db.query(
+      "UPDATE forgia_implementation SET state='running' WHERE id=$1",
+      [implId],
+    );
+    await db.query(
+      "UPDATE forgia_project_person SET is_project_admin=true WHERE project_id=$1 AND person_id=$2",
+      [project.id, input.memberId],
+    );
+    const idle = await openStream();
+    await db.query(
+      "DELETE FROM forgia_project_person WHERE project_id=$1 AND person_id=$2",
+      [project.id, input.memberId],
+    );
+    assert.equal(
+      (await idle.read()).done,
+      true,
+      "revocation closes an idle stream before its keepalive",
+    );
+    await db.query(
+      "UPDATE forgia_implementation SET state='cancelled' WHERE id=$1",
+      [implId],
+    );
 
     // Regression (Mai Code #5): real HTTPS reconcile verifies remote commit SHA matches pending_push.commitSha.
     const repoResp = await admin.post(

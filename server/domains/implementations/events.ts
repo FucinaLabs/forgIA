@@ -23,26 +23,29 @@ type Listener = (event: ImplementationLiveEvent) => void;
 const listeners = new Map<string, Set<Listener>>();
 
 export function subscribeImplementationEvents(
+  organizationId: string,
   implementationId: string,
   listener: Listener,
 ): () => void {
-  let set = listeners.get(implementationId);
+  const key = organizationId + ":" + implementationId;
+  let set = listeners.get(key);
   if (!set) {
     set = new Set();
-    listeners.set(implementationId, set);
+    listeners.set(key, set);
   }
   set.add(listener);
   return () => {
     set?.delete(listener);
-    if (set && set.size === 0) listeners.delete(implementationId);
+    if (set && set.size === 0) listeners.delete(key);
   };
 }
 
 export function emitImplementationEvent(
+  organizationId: string,
   implementationId: string,
   event: ImplementationLiveEvent,
 ): void {
-  const set = listeners.get(implementationId);
+  const set = listeners.get(organizationId + ":" + implementationId);
   if (!set) return;
   for (const listener of set) {
     try {
@@ -75,81 +78,124 @@ function isTerminalImplementationEvent(ev: {
   );
 }
 
-/**
- * Subscribe to live events BEFORE reading the DB snapshot so any terminal event
- * emitted during the async snapshot read is buffered and delivered in order.
- */
-export async function streamImplementationEvents<
-  T extends { state: string; current_phase: string; cycle_count: number },
->(params: {
+interface StreamOptions {
+  organizationId: string;
   implementationId: string;
-  readSnapshot: () => Promise<T>;
+  readSnapshot: () => Promise<{
+    state: string;
+    current_phase: string;
+    cycle_count: number;
+  }>;
+  authorize: () => Promise<boolean>;
   onBeforeStream?: () => void;
   send: (payload: unknown) => void;
   end: () => void;
-  waitForClose?: (cleanup: () => void) => Promise<void>;
-}): Promise<void> {
-  const buffered: ImplementationLiveEvent[] = [];
-  const earlyUnsubscribe = subscribeImplementationEvents(
-    params.implementationId,
-    (ev) => {
-      if (buffered.length < 200) buffered.push(ev);
-    },
-  );
-
-  let row: T;
-  try {
-    row = await params.readSnapshot();
-  } catch (error) {
-    earlyUnsubscribe();
-    throw error;
-  }
-
-  params.onBeforeStream?.();
-  params.send({
-    type: "state",
-    state: row.state,
-    phase: row.current_phase,
-    cycle: row.cycle_count,
-  });
-
-  if (IMPLEMENTATION_TERMINAL_STATES.has(row.state)) {
-    earlyUnsubscribe();
-    params.send({ type: "done" });
-    params.end();
-    return;
-  }
-
-  for (const ev of buffered) {
-    params.send(ev);
-    if (isTerminalImplementationEvent(ev)) {
-      earlyUnsubscribe();
-      params.end();
-      return;
-    }
-  }
-  buffered.length = 0;
-
-  if (!params.waitForClose) {
-    earlyUnsubscribe();
-    params.end();
-    return;
-  }
-
-  earlyUnsubscribe();
-  await params.waitForClose(() => {
-    params.end();
-  });
-  return;
+  onClose?: (close: () => void) => () => void;
+  keepAlive?: () => void;
 }
 
-export function bindLiveImplementationStream(
-  implementationId: string,
-  send: (payload: unknown) => void,
-  onTerminal: () => void,
-): () => void {
-  return subscribeImplementationEvents(implementationId, (ev) => {
-    send(ev);
-    if (isTerminalImplementationEvent(ev)) onTerminal();
-  });
+// Subscribe before the first read. Keep one bounded queue and one in-flight
+// access check. Events arriving during a check need their own authorization.
+export async function streamImplementationEvents(params: StreamOptions) {
+  const closed = Promise.withResolvers<void>();
+  let active = false,
+    stopped = false,
+    overflow = false;
+  let bytes = 0;
+  let events: ImplementationLiveEvent[] = [];
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let unbind: (() => void) | undefined;
+  function stop() {
+    if (stopped) return;
+    stopped = true;
+    clearTimeout(timer);
+    unsubscribe();
+    unbind?.();
+    events = [];
+    closed.resolve();
+    params.end();
+  }
+  function schedule() {
+    if (stopped) return;
+    active = true;
+    timer = setTimeout(
+      () => {
+        void flush();
+      },
+      events.length ? 100 : 5000,
+    );
+  }
+  function receive(event: ImplementationLiveEvent) {
+    if (stopped || overflow) return;
+    bytes += Buffer.byteLength(JSON.stringify(event));
+    if (events.length >= 200 || bytes > 256 * 1024) {
+      overflow = true;
+      if (active) stop();
+      return;
+    }
+    events.push(event);
+    if (active && timer && events.length === 1) {
+      clearTimeout(timer);
+      schedule();
+    }
+  }
+  const unsubscribe = subscribeImplementationEvents(
+    params.organizationId,
+    params.implementationId,
+    receive,
+  );
+  function deliver(batch: ImplementationLiveEvent[]) {
+    for (const event of batch) {
+      if (stopped) return;
+      params.send(event);
+      if (isTerminalImplementationEvent(event)) {
+        stop();
+        return;
+      }
+    }
+  }
+  function take() {
+    const batch = events;
+    events = [];
+    bytes = 0;
+    return batch;
+  }
+  async function flush() {
+    timer = undefined;
+    const batch = take();
+    try {
+      if (!(await params.authorize()) || stopped || overflow) return stop();
+      if (batch.length) deliver(batch);
+      else params.keepAlive?.();
+      schedule();
+    } catch {
+      stop();
+    }
+  }
+  try {
+    const row = await params.readSnapshot();
+    const initial = take();
+    if (overflow) return stop();
+    const allowed = await params.authorize();
+    if (!allowed || overflow) return stop();
+    params.onBeforeStream?.();
+    params.send({
+      type: "state",
+      state: row.state,
+      phase: row.current_phase,
+      cycle: row.cycle_count,
+    });
+    if (IMPLEMENTATION_TERMINAL_STATES.has(row.state)) {
+      params.send({ type: "done" });
+      return stop();
+    }
+    deliver(initial);
+    if (stopped || !params.onClose) return stop();
+    unbind = params.onClose(stop);
+    schedule();
+    await closed.promise;
+  } finally {
+    unsubscribe();
+    clearTimeout(timer);
+  }
 }

@@ -445,11 +445,22 @@ test("regression (Sol #5 & #6): implementationDiffKey invalidates on updates and
 test("regression (SSE events): subscribeImplementationEvents isolates implementations and unsubscribes cleanly", () => {
   const seenA: unknown[] = [];
   const seenB: unknown[] = [];
-  const unsubA = subscribeImplementationEvents(UUID_1, (ev) => seenA.push(ev));
-  const unsubB = subscribeImplementationEvents(UUID_2, (ev) => seenB.push(ev));
-  emitImplementationEvent(UUID_1, { type: "state", state: "running" });
+  const unsubA = subscribeImplementationEvents(UUID_3, UUID_1, (ev) =>
+    seenA.push(ev),
+  );
+  const unsubB = subscribeImplementationEvents(UUID_3, UUID_2, (ev) =>
+    seenB.push(ev),
+  );
+  emitImplementationEvent(UUID_3, UUID_1, { type: "state", state: "running" });
+  emitImplementationEvent(UUID_2, UUID_1, {
+    type: "text",
+    delta: "other organization",
+  });
   unsubA();
-  emitImplementationEvent(UUID_1, { type: "state", state: "cancelled" });
+  emitImplementationEvent(UUID_3, UUID_1, {
+    type: "state",
+    state: "cancelled",
+  });
   unsubB();
   assert.equal(seenA.length, 1);
   assert.deepEqual(seenA[0], { type: "state", state: "running" });
@@ -466,6 +477,8 @@ test("regression (Mai Code #6): streamImplementationEvents buffers terminal even
     cycle_count: number;
   }) => void;
   const streamPromise = streamImplementationEvents({
+    organizationId: UUID_3,
+    authorize: async () => true,
     implementationId: implId,
     readSnapshot: () =>
       new Promise((resolve) => {
@@ -475,7 +488,7 @@ test("regression (Mai Code #6): streamImplementationEvents buffers terminal even
     end: () => {
       ended = true;
     },
-    waitForClose: async () => {
+    onClose: () => {
       throw new Error(
         "must not wait for live stream when terminal event occurred in gap",
       );
@@ -483,9 +496,15 @@ test("regression (Mai Code #6): streamImplementationEvents buffers terminal even
   });
 
   // Emit a terminal state while readSnapshot() is still in flight.
-  emitImplementationEvent(implId, { type: "stage", stage: "thinking" });
-  emitImplementationEvent(implId, { type: "state", state: "ready_for_review" });
-  emitImplementationEvent(implId, { type: "stage", stage: "after-terminal" });
+  emitImplementationEvent(UUID_3, implId, { type: "stage", stage: "thinking" });
+  emitImplementationEvent(UUID_3, implId, {
+    type: "state",
+    state: "ready_for_review",
+  });
+  emitImplementationEvent(UUID_3, implId, {
+    type: "stage",
+    stage: "after-terminal",
+  });
   resolveSnapshot({
     state: "running",
     current_phase: "coder",
@@ -505,6 +524,8 @@ test("regression (Mai Code #6): streamImplementationEvents buffers terminal even
   await assert.rejects(
     () =>
       streamImplementationEvents({
+        organizationId: UUID_3,
+        authorize: async () => true,
         implementationId: implId,
         readSnapshot: async () => {
           throw new Error("db-read-failed");
@@ -517,4 +538,60 @@ test("regression (Mai Code #6): streamImplementationEvents buffers terminal even
     /db-read-failed/,
   );
   assert.deepEqual(sentOnError, []);
+});
+
+test(
+  "a live event received during authorization needs a fresh grant",
+  { timeout: 3000 },
+  async () => {
+    const sent: unknown[] = [];
+    let checks = 0;
+    await streamImplementationEvents({
+      organizationId: UUID_1,
+      implementationId: UUID_2,
+      readSnapshot: async () => ({
+        state: "running",
+        current_phase: "coder",
+        cycle_count: 1,
+      }),
+      authorize: async () => {
+        if (++checks === 1) {
+          emitImplementationEvent(UUID_1, UUID_2, {
+            type: "text",
+            delta: "after check",
+          });
+          return true;
+        }
+        return false;
+      },
+      send: (value) => sent.push(value),
+      onClose: () => () => undefined,
+      end: () => undefined,
+    });
+    assert.equal(checks, 2);
+    assert.deepEqual(sent, [
+      { type: "state", state: "running", phase: "coder", cycle: 1 },
+    ]);
+  },
+);
+
+test("an overflowing stream fails closed while the initial snapshot is pending", async () => {
+  let ended = 0;
+  await streamImplementationEvents({
+    organizationId: UUID_1,
+    implementationId: UUID_2,
+    readSnapshot: async () => {
+      emitImplementationEvent(UUID_1, UUID_2, {
+        type: "text",
+        delta: "x".repeat(256 * 1024),
+      });
+      return { state: "running", current_phase: "coder", cycle_count: 1 };
+    },
+    authorize: async () => true,
+    send: () => assert.fail("overflow leaked a partial response"),
+    end: () => {
+      ended++;
+    },
+  });
+  assert.equal(ended, 1);
 });

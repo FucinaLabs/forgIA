@@ -487,7 +487,7 @@ async function enqueueOwnerJob(params: {
     });
     return { orgId };
   }, database);
-  emitImplementationEvent(params.implementationId, {
+  emitImplementationEvent(result.orgId, params.implementationId, {
     type: "state",
     state: "queued",
     ...(params.phase ? { phase: params.phase } : {}),
@@ -701,7 +701,7 @@ export async function cancelImplementation(
   }, database);
   const stepId = res.token ? activeStepIdForLease(res.token) : undefined;
   if (stepId) await abortImplStep(stepId);
-  emitImplementationEvent(implementationId, {
+  emitImplementationEvent(res.orgId, implementationId, {
     type: "state",
     state: "cancelled",
   });

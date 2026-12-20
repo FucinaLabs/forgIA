@@ -38,8 +38,6 @@ export async function cluster(work, measureQueries = false) {
     "-p",
     "127.0.0.1::5432",
     image,
-    "-c",
-    "max_locks_per_transaction=1024",
     ...(measureQueries
       ? ["-c", "shared_preload_libraries=pg_stat_statements"]
       : []),

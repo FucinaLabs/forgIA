@@ -23,7 +23,15 @@ SELECT id, migration_state, migration_ms, schema_version
 FROM public.forgia_organization ORDER BY migration_state, id;
 ```
 
-Correct the underlying problem and rerun the same migration image. Never edit a deployed migration or force the ready flag. Large indexes can block writes until commit. Keep a reserve for maintenance and recovery outside the web budgets. Each replica has a separate connection budget. The periodic `database-budget` diagnostic reports open and busy connections, queue depth, rejected requests and accumulated wait time in milliseconds.
+Correct the underlying problem and rerun the same migration image. A recorded migration missing from the release also blocks the upgrade. Never downgrade in place, edit a deployed migration or force the ready flag. Large indexes can block writes until commit. Keep a reserve for maintenance and recovery outside the web budgets. Each replica has a separate connection budget. The periodic `database-budget` diagnostic reports open and busy connections, queue depth, rejected requests and accumulated wait time in milliseconds.
+
+### Capacity rehearsal
+
+With the project Node version, `npm ci` and local Docker, run `npm run test:scale` on a test host with several GiB free. It creates a disposable PostgreSQL 17 cluster on loopback with two CPUs, 1 GiB RAM, default lock settings and query statistics enabled. Allow tens of minutes for the run.
+
+The benchmark provisions 100, 500 and 1,000 organizations incrementally. JSON output includes preparation time for each new batch, directory latency and query count, tenant query latency, sampled peak connections, database size and the time to apply a missing index. It injects a checksum mismatch into one schema and verifies recovery. The load uses two independent budgets of 12 tenant sessions in one process, 48 concurrent requests and a short synthetic SQL delay. This measures database behavior with minimal records. Validate your own hardware, history, file volumes and replica count separately.
+
+For large installations, rehearse a full dump and restore before upgrades. PostgreSQL may need additional shared lock capacity for operations spanning all schemas in one transaction. Size `max_locks_per_transaction` for the actual object count on both servers before the rehearsal. Changes to this setting require a database restart.
 
 ## Secrets
 

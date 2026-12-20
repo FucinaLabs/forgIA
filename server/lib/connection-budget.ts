@@ -65,8 +65,18 @@ export class ConnectionBudget {
       const req = this.queue[i]!;
       let slot = this.slots.find((s) => !s.busy && s.key === req.key);
       if (!slot && this.slots.length + this.retiring < this.max) {
-        slot = { key: req.key, pool: req.create(), busy: false, lastUse: 0 };
-        this.slots.push(slot);
+        try {
+          slot = { key: req.key, pool: req.create(), busy: false, lastUse: 0 };
+          this.slots.push(slot);
+        } catch (error) {
+          this.queue.splice(i, 1);
+          req.reject(
+            error instanceof Error
+              ? error
+              : new Error("Database initialization failed"),
+          );
+          continue;
+        }
       }
       if (!slot) {
         const idle = this.slots
@@ -100,7 +110,10 @@ export class ConnectionBudget {
       const request: Request = {
         key,
         create,
-        reject,
+        reject: (error) => {
+          clearTimeout(timer);
+          reject(error);
+        },
         start: (s) => {
           clearTimeout(timer);
           resolve(s);

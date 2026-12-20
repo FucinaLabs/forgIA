@@ -37,6 +37,11 @@ export async function applyScripts(
       )
     ).rows.map((r) => [r.name, r.checksum]),
   );
+  const expected = new Set(sorted.map(({ name }) => name));
+  for (const name of recorded.keys()) {
+    if (!expected.has(name))
+      throw new Error("Database contains migrations unknown to this release");
+  }
   for (const migration of sorted) {
     const checksum = createHash("sha256").update(migration.sql).digest("hex");
     if (recorded.has(migration.name)) {

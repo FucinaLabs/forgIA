@@ -94,11 +94,13 @@ export async function verifyAccessBrowser(
     name: "Confermare le modifiche ai ruoli?",
     exact: true,
   });
-  const savedRoles = admin.waitForResponse(
-    (response) =>
-      response.url().includes("/roles") &&
-      response.request().method() === "PUT",
-  );
+  const waitForSave = () =>
+    admin.waitForResponse(
+      (response) =>
+        response.url().includes("/roles") &&
+        response.request().method() === "PUT",
+    );
+  const savedRoles = waitForSave();
   await confirmation
     .getByRole("button", { name: "Conferma modifica", exact: true })
     .click();
@@ -140,9 +142,15 @@ export async function verifyAccessBrowser(
   await dialog
     .getByRole("button", { name: "Salva ruoli", exact: true })
     .click();
+  const revocation = waitForSave();
   await confirmation
     .getByRole("button", { name: "Conferma modifica", exact: true })
     .click();
+  const revoked = await revocation;
+  assert.equal(revoked.status(), 200, await revoked.text());
+  assert.ok(
+    !revoked.request().postDataJSON().projectAdminIds.includes(project.id),
+  );
   await dialog.waitFor({ state: "hidden" });
   const revokedResponse = await member
     .context()

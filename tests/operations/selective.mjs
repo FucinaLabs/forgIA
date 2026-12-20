@@ -139,9 +139,24 @@ try {
       );
     });
   });
-  await cluster(async ({ run, maintenance }) => {
+  await cluster(async ({ run, maintenance, migrate }) => {
     const dir = join(root, "dest");
     await setup(dir);
+    // An older migration image must never relabel newer data as compatible.
+    for (const scope of ["public", "organization_default"]) {
+      await run((db) =>
+        db.query(
+          `INSERT INTO ${scope}.forgia_migration(name,checksum) VALUES ('999_future.sql','future')`,
+        ),
+      );
+      assert.throws(migrate);
+      await run((db) =>
+        db.query(
+          `DELETE FROM ${scope}.forgia_migration WHERE name='999_future.sql'`,
+        ),
+      );
+      migrate();
+    }
     action("restore", maintenance, dir, first, key, bootstrap);
     await run(async (db) => {
       assert.equal(

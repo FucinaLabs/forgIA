@@ -38,3 +38,14 @@ test("physical slots remain bounded across tenants, waiters time out and failure
   assert.equal(live, 0);
   await budget.close();
 });
+
+test("tenant credential resolution errors do not poison the waiting queue", async () => {
+  const budget = new ConnectionBudget(1, 100, 1);
+  const scope = budget.scope("a", () => {
+    throw new Error("Missing credentials");
+  });
+  await assert.rejects(scope.connect(), /Missing credentials/);
+  assert.equal(budget.stats().waiting, 0);
+  await assert.rejects(scope.connect(), /Missing credentials/);
+  await budget.close();
+});

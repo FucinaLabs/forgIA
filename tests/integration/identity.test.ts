@@ -138,8 +138,15 @@ test(
             migrate(db, installation),
           ]);
           await assert.rejects(
-            migrate(db, [{ name: installation[0]!.name, sql: "SELECT 1" }]),
+            migrate(db, [
+              { name: installation[0]!.name, sql: "SELECT 1" },
+              ...installation.slice(1),
+            ]),
             /modificata/,
+          );
+          await assert.rejects(
+            migrate(db, installation.slice(0, -1)),
+            /unknown to this release/,
           );
           const counts = (
             await db.query(

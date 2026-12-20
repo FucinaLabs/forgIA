@@ -11,7 +11,6 @@ import { decryptValue } from "../../lib/encryption";
 import { acquireAi } from "../ai/service";
 import {
   implementationWorkspacePath,
-  readWorkspaceDiff,
   workspaceExists,
 } from "../repositories/git-workspace";
 import { recordDiagnostic } from "../audit/diagnostics";
@@ -20,10 +19,7 @@ import {
   consumeSseStream,
   type ImplementationRole,
 } from "../../../shared/schemas/implementations";
-import {
-  deleteEncryptedDiffArtifact,
-  writeEncryptedDiffArtifact,
-} from "./artifact-storage";
+import { captureDiffSnapshots } from "./review";
 import { emitImplementationEvent } from "./events";
 import {
   executeImplStep,
@@ -506,59 +502,6 @@ async function loadKnowledgeEntries(
   };
 }
 
-export async function captureDiffSnapshots(
-  orgDb: ReturnType<typeof getOrganizationDatabase>,
-  job: ClaimedJob,
-  repos: StoredImplementationRepoRow[],
-): Promise<string> {
-  const summaries: string[] = [];
-  for (const repo of repos) {
-    if (!repo.repository_id) continue;
-    const wsDir = implementationWorkspacePath(
-      job.organization_id,
-      job.project_id,
-      job.implementation_id,
-      repo.repository_id,
-    );
-    if (!(await workspaceExists(wsDir))) continue;
-    try {
-      const { stats, diffText, headCommit } = await readWorkspaceDiff(
-        wsDir,
-        repo.base_commit,
-      );
-      if (diffText.trim()) {
-        await writeEncryptedDiffArtifact(
-          job.organization_id,
-          job.implementation_id,
-          repo.id,
-          diffText,
-        );
-      } else {
-        await deleteEncryptedDiffArtifact(
-          job.organization_id,
-          job.implementation_id,
-          repo.id,
-        ).catch(() => undefined);
-      }
-      await orgDb.query(
-        `UPDATE forgia_implementation_repo
-         SET diff_stats = $2::jsonb, head_commit = $3, has_diff_artifact = $4
-         WHERE id = $1`,
-        [repo.id, JSON.stringify(stats), headCommit, !!diffText.trim()],
-      );
-      summaries.push(
-        `Repository ${repo.repository_name}: ${stats.filesChanged} file, +${stats.insertions} -${stats.deletions}` +
-          (diffText.trim() ? `\n${diffText.slice(0, 12_000)}` : ""),
-      );
-    } catch {
-      summaries.push(
-        `Repository ${repo.repository_name}: diff non disponibile.`,
-      );
-    }
-  }
-  return summaries.join("\n\n").slice(0, 64_000);
-}
-
 async function relayStepStream(
   implementationId: string,
   stepId: string,
@@ -709,7 +652,12 @@ async function applyStepOutcome(params: {
   }
 
   if (output.role === "coder") {
-    diffSummary = await captureDiffSnapshots(orgDb, job, repos);
+    diffSummary = await captureDiffSnapshots(
+      orgDb,
+      job,
+      repos,
+      currentRow.ai_exclusion_policy,
+    );
     await transaction(async (db) => {
       await appendImplementationMessage(db, {
         id: randomUUID(),
@@ -735,7 +683,7 @@ async function applyStepOutcome(params: {
       currentRow = (
         await db.query<StoredImplementationRow>(
           `UPDATE forgia_implementation
-           SET latest_summary = $2, usage = $3::jsonb, revision = revision + 1, updated_at = now()
+           SET latest_summary = $2, latest_review = NULL, usage = $3::jsonb, revision = revision + 1, updated_at = now()
            WHERE id = $1 RETURNING *`,
           [
             job.implementation_id,
@@ -842,7 +790,6 @@ async function applyStepOutcome(params: {
   });
 
   if (decision.action === "complete") {
-    diffSummary = await captureDiffSnapshots(orgDb, job, repos);
     if (await isCancelRequested(job)) {
       await finishJob(job, "cancelled", "cancelled");
       return stopSupervisor();
@@ -912,7 +859,6 @@ async function applyStepOutcome(params: {
     decision.targetRole === "coder" &&
     currentRow.cycle_count >= currentRow.max_review_cycles
   ) {
-    diffSummary = await captureDiffSnapshots(orgDb, job, repos);
     await transaction(async (db) => {
       await appendImplementationMessage(db, {
         id: randomUUID(),
@@ -1111,7 +1057,7 @@ async function executeClaimedJob(job: ClaimedJob): Promise<void> {
       if (!row || row.state !== "queued") return null;
       const repos = (
         await db.query<StoredImplementationRepoRow>(
-          "SELECT * FROM forgia_implementation_repo WHERE implementation_id = $1 ORDER BY lower(repository_name), id",
+          "SELECT * FROM forgia_implementation_repo WHERE implementation_id = $1 AND push_state <> 'pushed' ORDER BY lower(repository_name), id",
           [job.implementation_id],
         )
       ).rows;
@@ -1164,7 +1110,12 @@ async function executeClaimedJob(job: ClaimedJob): Promise<void> {
     });
 
     let currentRow = initial.row;
-    let diffSummary = await captureDiffSnapshots(orgDb, job, initial.repos);
+    let diffSummary = await captureDiffSnapshots(
+      orgDb,
+      job,
+      initial.repos,
+      currentRow.ai_exclusion_policy,
+    );
     let nextRole: ImplementationRole = "supervisor";
     let nextTask =
       "Analizza lo stato corrente (ticket, follow-up, piano, diff e ultima revisione) e decidi il prossimo passo gerarchico.";
@@ -1272,7 +1223,6 @@ async function executeClaimedJob(job: ClaimedJob): Promise<void> {
     }
 
     // Safety cap reached on supervisor steps.
-    diffSummary = await captureDiffSnapshots(orgDb, job, initial.repos);
     await orgDb.query(
       `UPDATE forgia_implementation
        SET state = 'ready_for_review', current_phase = 'awaiting_user',

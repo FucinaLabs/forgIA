@@ -5,13 +5,11 @@ import { decryptValue } from "../../lib/encryption";
 import { fail } from "../../lib/security";
 import { lockProjects, projectAudit } from "../projects/policy";
 import {
-  commitWorkspaceChanges,
   implementationWorkspacePath,
   pushWorkspaceBranch,
-  switchWorkspaceBranch,
   verifyRemoteBranch,
-  workspaceExists,
 } from "../repositories/git-workspace";
+import { prepareReviewedPublication } from "./review";
 import {
   appendImplementationMessage,
   getImplementationDetail,
@@ -117,11 +115,7 @@ export async function pushImplementation(
       implementationId,
       input.revision,
     );
-    if (
-      row.state !== "ready_for_review" &&
-      row.state !== "uncertain" &&
-      row.state !== "failed"
-    ) {
+    if (row.state !== "ready_for_review") {
       fail(409, "L’implementazione non è pronta per il push.");
     }
     if (row.pending_push) {
@@ -182,45 +176,50 @@ export async function pushImplementation(
   let lastPushError: string | null = null;
 
   // Step 2: Push each target repo with its own durable pre-write checkpoint (ADR-0003).
-  for (const target of initial.targets) {
-    if (!target.repository_id) {
-      lastPushError = "git-push-failed";
-      await transaction(async (db) => {
-        await db.query(
-          "UPDATE forgia_implementation_repo SET push_state = 'failed', last_error_code = 'git-push-failed' WHERE id = $1",
-          [target.id],
-        );
-      }, database);
-      continue;
-    }
+  // Validate every pending repository before the first irreversible remote effect.
+  const prepared = await prepareReviewedPublication(
+    initial.orgId,
+    projectId,
+    implementationId,
+    initial.targets,
+    initial.branchName,
+    commitMessage,
+  );
+  if (prepared.errorCode) {
+    lastPushError = prepared.errorCode;
+    await transaction(async (db) => {
+      await db.query(
+        `UPDATE forgia_implementation_repo
+         SET push_state = 'failed', last_error_code = $2,
+             diff_stats = CASE WHEN $2 = 'review-invalid' THEN NULL ELSE diff_stats END,
+             has_diff_artifact = CASE WHEN $2 = 'review-invalid' THEN false ELSE has_diff_artifact END
+         WHERE id = $1`,
+        [prepared.repo.id, prepared.errorCode],
+      );
+      await projectAudit(
+        db,
+        actor,
+        "project.implementation.push.failed",
+        projectId,
+        {
+          implementationId,
+          repositoryId: prepared.repo.repository_id ?? undefined,
+        },
+      );
+    }, database);
+  }
 
+  for (const target of initial.targets) {
+    if (!prepared.commits || !target.repository_id) break;
+    const commitSha = prepared.commits.get(target.id)!;
     const wsDir = implementationWorkspacePath(
       initial.orgId,
       projectId,
       implementationId,
       target.repository_id,
     );
-    if (!(await workspaceExists(wsDir))) {
-      lastPushError = "workspace-missing";
-      await transaction(async (db) => {
-        await db.query(
-          "UPDATE forgia_implementation_repo SET push_state = 'failed', last_error_code = 'workspace-missing' WHERE id = $1",
-          [target.id],
-        );
-      }, database);
-      continue;
-    }
-
     let pendingWritten = false;
-    let commitSha = "";
     try {
-      await switchWorkspaceBranch(wsDir, initial.branchName);
-      ({ commitSha } = await commitWorkspaceChanges(
-        wsDir,
-        initial.branchName,
-        commitMessage,
-      ));
-
       const creds = await transaction(async (db) => {
         await lockProjects(db);
         const current = await readImplementationRow(

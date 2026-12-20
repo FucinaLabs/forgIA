@@ -13,6 +13,8 @@ export function implementationDiffKey(
   return [
     repo.repositoryId ?? "",
     repo.headCommit ?? "",
+    stats?.reviewTree ?? "",
+    stats?.diffDigest ?? "",
     stats?.filesChanged ?? 0,
     stats?.insertions ?? 0,
     stats?.deletions ?? 0,

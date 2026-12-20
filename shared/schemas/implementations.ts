@@ -337,6 +337,14 @@ const implementationDiffFileStatSchema = z.strictObject({
 });
 
 const implementationDiffStatsSchema = z.strictObject({
+  reviewTree: z
+    .string()
+    .regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/)
+    .optional(),
+  diffDigest: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
   filesChanged: z.number().int().min(0),
   insertions: z.number().int().min(0),
   deletions: z.number().int().min(0),
@@ -436,6 +444,8 @@ export function implementationErrorMessage(code: unknown): string {
       return implementationErrorMessages.gitCloneFailed;
     case "git-push-failed":
       return implementationErrorMessages.gitPushFailed;
+    case "review-invalid":
+      return "Il diff è incompleto o il workspace è cambiato. Invia un follow-up per generare una nuova revisione.";
     case "git-branch-exists":
       return implementationErrorMessages.gitBranchExists;
     case "git-push-uncertain":

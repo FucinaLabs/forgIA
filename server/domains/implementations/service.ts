@@ -10,6 +10,7 @@ import { decryptValue } from "../../lib/encryption";
 import { fail } from "../../lib/security";
 import { defaultAi, interviewAi } from "../ai/service";
 import { captureExclusionPolicy } from "../repositories/exclusions";
+import { diffDigest } from "../repositories/git-diff";
 import {
   cloneImplementationWorkspace,
   implementationWorkspacePath,
@@ -596,7 +597,7 @@ export async function followupImplementation(
         `UPDATE forgia_implementation
          SET state = 'queued', current_phase = 'supervisor',
              default_provider = $2, default_model = $3, role_models = $4::jsonb,
-             cycle_count = 0, last_error_code = NULL,
+             cycle_count = 0, latest_review = NULL, last_error_code = NULL,
              workspace_expire_at = NULL, artifacts_expire_at = NULL,
              revision = revision + 1, updated_at = now()
          WHERE id = $1`,
@@ -913,7 +914,7 @@ export async function getImplementationDiff(
         id: string;
         repository_name: string;
         has_diff_artifact: boolean;
-        diff_stats: unknown;
+        diff_stats: { diffDigest?: string } | null;
       }>(
         `SELECT id, repository_name, has_diff_artifact, diff_stats
          FROM forgia_implementation_repo
@@ -937,6 +938,12 @@ export async function getImplementationDiff(
     implementationId,
     info.repo.id,
   );
+  if (
+    info.repo.diff_stats?.diffDigest &&
+    info.repo.diff_stats.diffDigest !== diffDigest(diff)
+  ) {
+    fail(409, "Il diff è cambiato. Ricarica l’implementazione.");
+  }
   return {
     repositoryName: info.repo.repository_name,
     branchName: info.branchName,

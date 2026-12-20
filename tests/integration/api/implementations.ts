@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { encryptBytes } from "../../../server/lib/encryption";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -336,12 +337,52 @@ export async function verifyImplementations(input: {
         "execFileSync('git', ['--git-dir', gd, '--work-tree', ws, 'commit', '-m', 'init'], { env });",
         "const base = execFileSync('git', ['--git-dir', gd, '--work-tree', ws, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();",
         "writeFileSync(ws + '/f.txt', 'v2\\n');",
-        "console.log(base);",
+        "const git=(...args)=>execFileSync('git',['--git-dir',gd,'--work-tree',ws,...args],{env,encoding:'utf8'});",
+        "git('add','f.txt'); const tree=git('write-tree').trim();",
+        "const diff=git('diff','--full-index',base,tree);",
+        "console.log(JSON.stringify({base,tree,diff}));",
       ].join(" "),
     ])
       .toString("utf8")
       .trim();
-    assert.match(wsSetup, /^[a-f0-9]{40,64}$/);
+    const snapshot = JSON.parse(wsSetup) as {
+      base: string;
+      tree: string;
+      diff: string;
+    };
+    assert.match(snapshot.base, /^[a-f0-9]{40,64}$/);
+    assert.match(snapshot.diff, /\+v2/);
+    const stats = {
+      filesChanged: 1,
+      insertions: 1,
+      deletions: 1,
+      files: [
+        { path: "f.txt", insertions: 1, deletions: 1, status: "modified" },
+      ],
+      truncated: false,
+      reviewTree: snapshot.tree,
+      diffDigest: createHash("sha256").update(snapshot.diff).digest("hex"),
+    };
+    const artifactName = `diff-${dropRepoRowId}`;
+    const artifact = encryptBytes(
+      Buffer.from(snapshot.diff),
+      "implementation-artifact",
+      `${DEFAULT_ORG_ID}:${dropImplId}:${artifactName}`,
+    );
+    const artifactDir = `/var/lib/forgia/files/implementations/${DEFAULT_ORG_ID}/${dropImplId}`;
+    const writeFixture = (path: string, bytes: Buffer | string) =>
+      integrationExec(
+        "forgia",
+        [
+          "node",
+          "-e",
+          "const fs=require('node:fs'); fs.writeFileSync(process.argv[1],fs.readFileSync(0),{mode:0o600})",
+          path,
+        ],
+        bytes,
+      );
+    integrationExec("forgia", ["mkdir", "-p", artifactDir]);
+    writeFixture(`${artifactDir}/${artifactName}.enc`, artifact);
     await db.query(
       `INSERT INTO forgia_implementation(
          id, project_id, owner_id, connection_id, connection_revision, system_revision,
@@ -376,16 +417,46 @@ export async function verifyImplementations(input: {
     await db.query(
       `INSERT INTO forgia_implementation_repo(
          id, implementation_id, repository_id, repository_name, repository_revision,
-         base_branch, base_commit, push_state
-       ) VALUES ($1, $2, $3, 'impl-push-drops-fixture', 0, 'main', $4, 'pending')`,
-      [dropRepoRowId, dropImplId, dropRepo.id, wsSetup],
+         base_branch, base_commit, push_state, diff_stats, has_diff_artifact
+       ) VALUES ($1, $2, $3, 'impl-push-drops-fixture', 0, 'main', $4, 'pending',$5,true)`,
+      [dropRepoRowId, dropImplId, dropRepo.id, snapshot.base, stats],
+    );
+    const implementationUrl = `/api/projects/${project.id}/implementations/${dropImplId}`;
+    const workFile = `/var/lib/forgia/impl-workspaces/${DEFAULT_ORG_ID}/${project.id}/${dropImplId}/${dropRepo.id}/f.txt`;
+    const preview = await admin.get(
+      implementationUrl + "/diff?repositoryId=" + dropRepo.id,
+    );
+    assert.equal((await preview.json()).diff, snapshot.diff);
+    writeFixture(workFile, "after review\n");
+    const changed = await admin.post(implementationUrl, {
+      data: { action: "push", revision: 0, confirmed: true },
+    });
+    assert.equal(changed.status(), 200, await changed.text());
+    const blocked = await changed.json();
+    assert.equal(blocked.state, "ready_for_review");
+    assert.equal(blocked.lastErrorCode, "review-invalid");
+    assert.equal(blocked.pendingPush, null);
+    assert.equal(blocked.repositories[0].diffStats, null);
+    writeFixture(workFile, "v2\n");
+    // A new review restores eligibility. Replaying the previous revision must still fail.
+    await db.query(
+      "UPDATE forgia_implementation_repo SET diff_stats=$2,has_diff_artifact=true WHERE id=$1",
+      [dropRepoRowId, stats],
+    );
+    assert.equal(
+      (
+        await admin.post(implementationUrl, {
+          data: { action: "push", revision: 0, confirmed: true },
+        })
+      ).status(),
+      409,
     );
     const dropPushResp = await admin.post(
       `/api/projects/${project.id}/implementations/${dropImplId}`,
       {
         data: {
           action: "push",
-          revision: 0,
+          revision: blocked.revision,
           confirmed: true,
         },
       },

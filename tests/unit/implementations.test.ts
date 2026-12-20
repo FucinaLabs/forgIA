@@ -386,6 +386,16 @@ test("regression (Sol #5 & #6): implementationDiffKey invalidates on updates and
   assert.notEqual(
     key1,
     implementationDiffKey(
+      {
+        ...baseRepo,
+        diffStats: { ...baseRepo.diffStats!, reviewTree: "d".repeat(40) },
+      },
+      "2026-01-01T00:00:00.000Z",
+    ),
+  );
+  assert.notEqual(
+    key1,
+    implementationDiffKey(
       { ...baseRepo, headCommit: "c".repeat(40) },
       "2026-01-01T00:00:00.000Z",
     ),

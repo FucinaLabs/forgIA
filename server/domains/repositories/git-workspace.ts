@@ -1,5 +1,15 @@
 import { spawn } from "node:child_process";
-import { access, chmod, lstat, mkdir, readdir, rm } from "node:fs/promises";
+import { isUtf8 } from "node:buffer";
+import {
+  access,
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  rm,
+} from "node:fs/promises";
+import { diffDigest, reviewedPaths, reviewStats } from "./git-diff";
 import { dirname, join, relative, sep } from "node:path";
 import { getConfig } from "../../lib/config";
 import {
@@ -130,6 +140,7 @@ async function runGitCommand(
     maxBytes?: number;
     allowNonZero?: boolean;
     useRawArgs?: boolean;
+    indexFile?: string;
   } = {},
 ): Promise<{ stdout: Buffer; stderr: string; code: number | null }> {
   const timeoutMs = options.timeoutMs ?? 60_000;
@@ -144,7 +155,10 @@ async function runGitCommand(
   return new Promise((resolve, reject) => {
     const child = spawn("git", effectiveArgs, {
       cwd,
-      env: buildGitEnv(options.remote),
+      env: {
+        ...buildGitEnv(options.remote),
+        ...(options.indexFile ? { GIT_INDEX_FILE: options.indexFile } : {}),
+      },
       stdio: ["ignore", "pipe", "pipe"],
       detached: process.platform !== "win32",
     });
@@ -363,157 +377,102 @@ export function parsePorcelainZPaths(output: Buffer): {
 async function assertNoAddedSymlinks(workspaceDir: string): Promise<void> {
   const status = await runGitCommand(
     workspaceDir,
-    ["status", "--porcelain", "-z", "-uall"],
+    ["status", "--porcelain", "-z", "-uall", "--no-renames"],
     { timeoutMs: 30_000, maxBytes: 4 * 1024 * 1024 },
   );
-  const { all } = parsePorcelainZPaths(status.stdout);
-  for (const rel of all.slice(0, 5000)) {
+  const { all, untracked } = parsePorcelainZPaths(status.stdout);
+  const additions = new Set(untracked);
+  for (const rel of all) {
     const info = await lstat(join(workspaceDir, rel)).catch(() => null);
     if (info?.isSymbolicLink()) {
-      await rm(join(workspaceDir, rel), { force: true }).catch(() => undefined);
+      if (!additions.has(rel)) throw new Error("review-unsupported-mode");
+      await rm(join(workspaceDir, rel), { force: true });
     }
   }
 }
 
-function mapDiffStatus(
-  code: string,
-): "added" | "modified" | "deleted" | "renamed" | "other" {
-  switch (code) {
-    case "A":
-      return "added";
-    case "M":
-      return "modified";
-    case "D":
-      return "deleted";
-    case "R":
-      return "renamed";
-    default:
-      return "other";
+async function workspaceTree(workspaceDir: string, baseCommit: string) {
+  const gitDir = resolveProtectedGitDir(workspaceDir);
+  if (!gitDir || !OBJECT_ID.test(baseCommit))
+    throw new Error("review-base-invalid");
+  const scratch = await mkdtemp(join(gitDir, "review-"));
+  const options = { indexFile: join(scratch, "index"), timeoutMs: 30_000 };
+  try {
+    // A fresh index avoids inheriting staged files or stale stat information.
+    await runGitCommand(workspaceDir, ["read-tree", baseCommit], options);
+    await runGitCommand(workspaceDir, ["add", "-A", "--", "."], options);
+    const tree = (
+      await runGitCommand(workspaceDir, ["write-tree"], options)
+    ).stdout
+      .toString("ascii")
+      .trim();
+    if (!OBJECT_ID.test(tree)) throw new Error("review-tree-invalid");
+    return tree;
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
   }
-}
-
-function parseDiffNameStatus(output: Buffer) {
-  const statuses = new Map<
-    string,
-    "added" | "modified" | "deleted" | "renamed" | "other"
-  >();
-  for (const line of output.toString("utf8").split("\n")) {
-    if (!line.trim()) continue;
-    const parts = line.split("\t");
-    const filePath = parts[parts.length - 1] || "";
-    if (filePath) statuses.set(filePath, mapDiffStatus(parts[0]?.[0] || ""));
-  }
-  return statuses;
-}
-
-function parseDiffNumstat(
-  output: Buffer,
-  statuses: ReturnType<typeof parseDiffNameStatus>,
-) {
-  const files: ImplementationDiffStats["files"] = [];
-  let insertions = 0;
-  let deletions = 0;
-  for (const line of output.toString("utf8").split("\n")) {
-    if (!line.trim()) continue;
-    const [rawIns, rawDel, ...rest] = line.split("\t");
-    const filePath = rest.join("\t");
-    if (!filePath) continue;
-    const safeIns = Math.max(0, Number.parseInt(rawIns || "0", 10) || 0);
-    const safeDel = Math.max(0, Number.parseInt(rawDel || "0", 10) || 0);
-    insertions += safeIns;
-    deletions += safeDel;
-    if (files.length < 500) {
-      files.push({
-        path: filePath.slice(0, 1024),
-        insertions: safeIns,
-        deletions: safeDel,
-        status: statuses.get(filePath) ?? "modified",
-      });
-    }
-  }
-  return { files, insertions, deletions };
 }
 
 export async function readWorkspaceDiff(
   workspaceDir: string,
   baseCommit: string,
+  rules: readonly string[] = [],
 ): Promise<{
   stats: ImplementationDiffStats;
   diffText: string;
   headCommit: string;
 }> {
-  if (!OBJECT_ID.test(baseCommit)) {
-    throw new Error("base-commit-invalid");
-  }
+  if (!OBJECT_ID.test(baseCommit)) throw new Error("base-commit-invalid");
   await assertNoAddedSymlinks(workspaceDir);
-  // Stage all workspace changes temporarily into the index ONLY if inspecting untracked files via intent-to-add
-  const statusOut = await runGitCommand(
-    workspaceDir,
-    ["status", "--porcelain", "-z", "-uall"],
-    { timeoutMs: 30_000, maxBytes: 4 * 1024 * 1024 },
-  );
-  const { untracked } = parsePorcelainZPaths(statusOut.stdout);
-  if (untracked.length > 0) {
-    await runGitCommand(
+  const tree = await workspaceTree(workspaceDir, baseCommit);
+  const diff = (flags: string[], maxBytes = 2 * 1024 * 1024) =>
+    runGitCommand(
       workspaceDir,
-      ["add", "-N", "--", ...untracked.slice(0, 500)],
-      { timeoutMs: 30_000, allowNonZero: true },
+      [
+        "-c",
+        "core.quotePath=false",
+        "diff",
+        "--no-color",
+        "--no-textconv",
+        "--no-ext-diff",
+        "--no-renames",
+        ...flags,
+        baseCommit,
+        tree,
+        "--",
+      ],
+      { timeoutMs: 30_000, maxBytes },
     );
-  }
-  const numstatOut = await runGitCommand(
-    workspaceDir,
-    ["diff", "--numstat", baseCommit],
-    { timeoutMs: 30_000, maxBytes: 2 * 1024 * 1024 },
-  );
-  const nameStatusOut = await runGitCommand(
-    workspaceDir,
-    ["diff", "--name-status", baseCommit],
-    { timeoutMs: 30_000, maxBytes: 2 * 1024 * 1024 },
-  );
-  const statuses = parseDiffNameStatus(nameStatusOut.stdout);
-  const { files, insertions, deletions } = parseDiffNumstat(
-    numstatOut.stdout,
-    statuses,
+  const paths = reviewedPaths((await diff(["--raw", "-z"])).stdout, rules);
+  const { binary, ...counts } = reviewStats(
+    (await diff(["--numstat", "-z"])).stdout,
+    paths,
   );
   let truncated = false;
   let diffText = "";
   try {
-    const diffOut = await runGitCommand(
-      workspaceDir,
-      ["diff", "--no-color", baseCommit],
-      {
-        timeoutMs: 30_000,
-        maxBytes: implementationLimits.maxDiffBytesPerRepo,
-      },
+    const { stdout } = await diff(
+      ["--full-index"],
+      implementationLimits.maxDiffBytesPerRepo,
     );
-    diffText = diffOut.stdout.toString("utf8");
+    if (!isUtf8(stdout) || stdout.includes(0))
+      throw new Error("review-patch-invalid");
+    diffText = stdout.toString("utf8");
   } catch (error) {
-    if (error instanceof GitFailure && error.reason === "limit") {
-      truncated = true;
-      const statOnly = await runGitCommand(
-        workspaceDir,
-        ["diff", "--stat", baseCommit],
-        { timeoutMs: 30_000, allowNonZero: true },
-      );
-      diffText = `${statOnly.stdout.toString("utf8")}\n\n[Diff troncato oltre il limite di 2 MiB]`;
-    } else {
-      throw error;
-    }
+    if (!(error instanceof GitFailure && error.reason === "limit")) throw error;
+    truncated = true;
+    diffText = "[Diff troncato oltre il limite di 2 MiB]";
   }
-  const headOut = await runGitCommand(workspaceDir, ["rev-parse", "HEAD"], {
-    timeoutMs: 15_000,
-  });
-  const headCommit = headOut.stdout.toString("ascii").trim();
+  if (paths.size && !diffText) throw new Error("review-output-incomplete");
   return {
     stats: {
-      filesChanged: Math.max(files.length, statuses.size),
-      insertions,
-      deletions,
+      ...counts,
       truncated,
-      files,
+      diffDigest: diffDigest(diffText),
+      ...(!binary && !truncated ? { reviewTree: tree } : {}),
     },
     diffText,
-    headCommit,
+    headCommit: baseCommit,
   };
 }
 
@@ -521,33 +480,36 @@ export async function commitWorkspaceChanges(
   workspaceDir: string,
   branchName: string,
   message: string,
+  review: {
+    baseCommit: string;
+    stats: ImplementationDiffStats;
+    diffText: string;
+  },
 ): Promise<{ commitSha: string; committed: boolean }> {
   if (!isValidGitBranchName(branchName)) throw new Error("branch-invalid");
-  await assertNoAddedSymlinks(workspaceDir);
-  await runGitCommand(workspaceDir, ["add", "-A"], { timeoutMs: 30_000 });
-  const staged = await runGitCommand(
-    workspaceDir,
-    ["diff", "--cached", "--quiet"],
-    { timeoutMs: 15_000, allowNonZero: true },
-  );
-  if (staged.code !== 0) {
-    await runGitCommand(
-      workspaceDir,
-      ["commit", "--no-verify", "-m", message.slice(0, 240)],
-      { timeoutMs: 30_000 },
-    );
-    const head = await runGitCommand(workspaceDir, ["rev-parse", "HEAD"], {
-      timeoutMs: 15_000,
-    });
-    return {
-      commitSha: head.stdout.toString("ascii").trim(),
-      committed: true,
-    };
+  const { baseCommit, stats, diffText } = review;
+  const tree = stats.reviewTree;
+  if (
+    !tree ||
+    stats.truncated ||
+    !OBJECT_ID.test(tree) ||
+    stats.diffDigest !== diffDigest(diffText) ||
+    !!stats.filesChanged !== !!diffText ||
+    (await workspaceTree(workspaceDir, baseCommit)) !== tree
+  ) {
+    throw new Error("review-invalid");
   }
-  const head = await runGitCommand(workspaceDir, ["rev-parse", "HEAD"], {
-    timeoutMs: 15_000,
-  });
-  return { commitSha: head.stdout.toString("ascii").trim(), committed: false };
+  if (!stats.filesChanged) return { commitSha: baseCommit, committed: false };
+  // The message is supplied at approval time. Never read the worktree for the
+  // commit: its parent and all bytes and modes come from the reviewed objects.
+  const result = await runGitCommand(
+    workspaceDir,
+    ["commit-tree", tree, "-p", baseCommit, "-m", message.slice(0, 240)],
+    { timeoutMs: 30_000 },
+  );
+  const commitSha = result.stdout.toString("ascii").trim();
+  if (!OBJECT_ID.test(commitSha)) throw new Error("review-commit-invalid");
+  return { commitSha, committed: true };
 }
 
 export async function verifyRemoteBranch(params: {

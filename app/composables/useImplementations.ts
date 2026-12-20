@@ -3,6 +3,7 @@ import type {
   ImplementationCommand,
   ImplementationCreate,
   ImplementationDetail,
+  ImplementationDiffStats,
   ImplementationEffectiveSettings,
   ImplementationProjectSettingsInput,
   ImplementationSummary,
@@ -185,7 +186,7 @@ export function useImplementationActions(projectId: Ref<string>) {
     request<{
       repositoryName: string;
       branchName: string;
-      stats: unknown;
+      stats: ImplementationDiffStats | null;
       diff: string;
     }>(
       `/api/projects/${projectId.value}/implementations/${implementationId}/diff`,

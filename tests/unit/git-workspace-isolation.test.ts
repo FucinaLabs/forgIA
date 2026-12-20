@@ -118,6 +118,7 @@ test("regression (Sol #2 & Bug #13): protected separate git-dir ignores fake .gi
     workDir,
     "forgia/test-branch",
     "commit changes",
+    { baseCommit, ...diff },
   );
   await assert.rejects(
     () => lstat(symlinkPath),

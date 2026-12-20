@@ -37,6 +37,7 @@ const followupText = ref("");
 const branchDraft = ref("");
 const branchModalOpen = ref(false);
 const pushModalOpen = ref(false);
+const pushRevision = ref<number | null>(null);
 const commitMessage = ref("");
 const pushTokens = ref<Record<string, { username: string; token: string }>>({});
 const reconcileTarget = ref<ImplementationRepoRecord | null>(null);
@@ -140,9 +141,20 @@ async function loadOlderMessages() {
 }
 
 watch(
+  () => data.value?.revision,
+  (revision) => {
+    if (pushModalOpen.value && revision !== pushRevision.value) {
+      pushModalOpen.value = false;
+      pushTokens.value = {};
+    }
+  },
+);
+
+watch(
   () => props.implementationId,
   () => {
     streamAbort?.abort();
+    pushModalOpen.value = false;
     pushTokens.value = {};
     reconcileToken.value = { username: "", token: "" };
     activeDiffRepoId.value = "";
@@ -186,12 +198,20 @@ async function loadDiff(repo: ImplementationRepoRecord) {
   const key = repoDiffKey(repo);
   activeDiffRepoId.value = targetId;
   loadedDiffKey.value = key;
+  diffText.value = "";
   diffLoading.value = true;
   diffError.value = "";
   try {
     const res = await fetchDiff(props.implementationId, targetId);
     if (activeDiffRepoId.value !== targetId || loadedDiffKey.value !== key)
       return;
+    if (
+      res.stats?.diffDigest !== repo.diffStats?.diffDigest ||
+      res.stats?.reviewTree !== repo.diffStats?.reviewTree
+    ) {
+      diffError.value = tx("Il diff è cambiato. Ricarica l’implementazione.");
+      return;
+    }
     diffText.value = res.diff;
   } catch (error) {
     if (activeDiffRepoId.value !== targetId || loadedDiffKey.value !== key)
@@ -228,11 +248,25 @@ const canCancel = computed(
     data.value &&
     ["queued", "running", "paused"].includes(data.value.state),
 );
+const reviewIncomplete = computed(() =>
+  data.value?.repositories.some(
+    (repo) =>
+      repo.pushState !== "pushed" &&
+      (!repo.repositoryId ||
+        !repo.diffStats?.reviewTree ||
+        !repo.diffStats.diffDigest ||
+        repo.diffStats.truncated ||
+        (repo.diffStats.filesChanged > 0 && !repo.hasDiffArtifact)),
+  ),
+);
 const canPush = computed(
   () =>
     canMutate.value &&
     data.value &&
-    ["ready_for_review", "failed"].includes(data.value.state) &&
+    data.value.state === "ready_for_review" &&
+    !diffLoading.value &&
+    !diffError.value &&
+    !reviewIncomplete.value &&
     !data.value.pendingPush &&
     data.value.workspaceStatus === "active" &&
     data.value.repositories.some((repo) => repo.pushState !== "pushed"),
@@ -317,8 +351,19 @@ async function submitBranchRename() {
   else actionError.value = commandError.value;
 }
 
+function openPush() {
+  if (!canPush.value || !data.value) return;
+  pushRevision.value = data.value.revision;
+  pushModalOpen.value = true;
+}
+
 async function confirmPush() {
-  if (!data.value) return;
+  if (
+    !data.value ||
+    !canPush.value ||
+    pushRevision.value !== data.value.revision
+  )
+    return;
   actionError.value = "";
   const gitTokens = reposNeedingPushToken.value
     .map((repo) => {
@@ -335,7 +380,7 @@ async function confirmPush() {
     .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
   const ok = await command(data.value.id, {
     action: "push",
-    revision: data.value.revision,
+    revision: pushRevision.value,
     confirmed: true,
     ...(commitMessage.value.trim()
       ? { commitMessage: commitMessage.value.trim() }
@@ -445,7 +490,7 @@ function downloadPatchUrl(repo: ImplementationRepoRecord) {
           size="sm"
           color="primary"
           icon="i-lucide-upload"
-          @click="pushModalOpen = true"
+          @click="openPush"
         >
           {{ tx("Approva e push") }}
         </UButton>
@@ -489,7 +534,21 @@ function downloadPatchUrl(repo: ImplementationRepoRecord) {
         v-if="data.lastErrorCode"
         color="warning"
         variant="soft"
-        :title="implementationErrorMessage(data.lastErrorCode)"
+        :title="tx(implementationErrorMessage(data.lastErrorCode))"
+      />
+      <UAlert
+        v-if="
+          data.state === 'ready_for_review' &&
+          reviewIncomplete &&
+          data.lastErrorCode !== 'review-invalid'
+        "
+        color="warning"
+        variant="soft"
+        :title="
+          tx(
+            'Pubblicazione bloccata. Verifica file binari, esclusioni e dimensione del diff, poi invia un follow-up.',
+          )
+        "
       />
 
       <AppSection

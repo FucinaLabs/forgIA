@@ -11,8 +11,8 @@ import {
 } from "../../../server/domains/implementations/artifact-storage";
 import { cleanupImplementations } from "../../../server/domains/implementations/cleanup";
 import { pushImplementation } from "../../../server/domains/implementations/push";
+import { captureDiffSnapshots } from "../../../server/domains/implementations/review";
 import {
-  captureDiffSnapshots,
   claimNextFairJob,
   recoverExpiredLeases,
   recoverStaleImplementations,
@@ -623,21 +623,31 @@ async function main() {
         [diffRepoRow],
       )
     ).rows[0]!;
-    const fakeJob = {
-      id: randomUUID(),
+    const leaseToken = randomUUID();
+    const policy = {
+      version: 1 as const,
+      capturedAt: null,
+      repositories: [{ id: repoId, rules: ["private.env"] }],
+    };
+    const diffJob = {
+      id: await insertJob(projectId, diffImpl, {
+        state: "running",
+        leaseToken,
+        leaseExpiresAt: new Date(Date.now() + 60_000),
+      }),
       organization_id: orgId,
       project_id: projectId,
       implementation_id: diffImpl,
       owner_id: adminId,
       kind: "initial" as const,
-      lease_token: randomUUID(),
+      lease_token: leaseToken,
       deadline_at: new Date(Date.now() + 60_000),
       attempts: 1,
       max_attempts: 3,
       resume_from_seq: 0,
       schema_name: "public",
     };
-    await captureDiffSnapshots(db, fakeJob, [repoSnapshot]);
+    await captureDiffSnapshots(db, diffJob, [repoSnapshot], policy);
     assert.equal(
       (
         await db.query<{ has_diff_artifact: boolean }>(
@@ -652,7 +662,7 @@ async function main() {
       /changed/,
     );
     await writeFile(join(diffWs, "a.txt"), "base\n");
-    await captureDiffSnapshots(db, fakeJob, [repoSnapshot]);
+    await captureDiffSnapshots(db, diffJob, [repoSnapshot], policy);
     assert.equal(
       (
         await db.query<{ has_diff_artifact: boolean }>(
@@ -664,6 +674,31 @@ async function main() {
     );
     await assert.rejects(() =>
       readEncryptedDiffArtifact(orgId, diffImpl, diffRepoRow),
+    );
+
+    await writeFile(join(diffWs, "private.env"), "fixture-private");
+    const summary = await captureDiffSnapshots(
+      db,
+      diffJob,
+      [repoSnapshot],
+      policy,
+    );
+    assert.doesNotMatch(summary, /fixture-private/);
+    const invalid = await db.query(
+      "SELECT diff_stats,has_diff_artifact FROM forgia_implementation_repo WHERE id=$1",
+      [diffRepoRow],
+    );
+    assert.deepEqual(invalid.rows[0], {
+      diff_stats: null,
+      has_diff_artifact: false,
+    });
+    await db.query(
+      "UPDATE public.forgia_implementation_job SET state='completed' WHERE id=$1",
+      [diffJob.id],
+    );
+    await assert.rejects(
+      captureDiffSnapshots(db, diffJob, [repoSnapshot], policy),
+      /lease-lost/,
     );
 
     // 9. Regression (Mai Code #4 + retention 0): cleanup preserves unpublished workspaces and removes expired pushed ones.

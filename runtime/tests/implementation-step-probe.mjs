@@ -68,6 +68,8 @@ for (const [self, other] of [
  assert.equal(realpathSync(own),own);
  assert.equal(readFileSync(own+"/readable","utf8"),"fixture");
  writeFileSync(own+"/mine","ok");
+ writeFileSync(own+"/single-file",Buffer.alloc(1024*1024));
+ assert.throws(()=>writeFileSync(own+"/single-file","x",{flag:"a"}),{code:"EFBIG"});
  writeFileSync(temp+"/mine","ok");
  mkdirSync(temp+"/private",{mode:0o700});
  writeFileSync(temp+"/private/marker","temporary");

@@ -17,6 +17,7 @@ const env = {
   ...process.env,
   FORGIA_PI_TOKEN: token,
   FORGIA_AI_WORKERS: "2",
+  FORGIA_IMPL_WORKER_FILE_BYTES: "1048576",
   FORGIA_DB_PASSWORD: randomBytes(32).toString("hex"),
   BETTER_AUTH_SECRET: randomBytes(32).toString("hex"),
   FORGIA_BOOTSTRAP_TOKEN: randomBytes(32).toString("hex"),
@@ -179,6 +180,14 @@ try {
     docker(["inspect", implWorkerId]),
   )[0];
   assert.equal(isolation.ReadonlyRootfs, true);
+  for (const [name, bytes] of [
+    ["fsize", 1048576],
+    ["core", 0],
+  ]) {
+    const limit = isolation.Ulimits.find((item) => item.Name === name);
+    assert.equal(limit?.Hard, bytes);
+    assert.equal(limit?.Soft, bytes);
+  }
   assert.equal(isolation.IpcMode, "none");
   assert.ok(
     mounts.some(

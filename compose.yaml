@@ -246,6 +246,11 @@ services:
     cap_add: [SETUID, SETGID, KILL]
     security_opt: [no-new-privileges:true]
     pids_limit: ${FORGIA_IMPL_WORKER_PIDS:-256}
+    ulimits:
+      core: 0
+      fsize:
+        soft: ${FORGIA_IMPL_WORKER_FILE_BYTES:-2147483648}
+        hard: ${FORGIA_IMPL_WORKER_FILE_BYTES:-2147483648}
     mem_limit: ${FORGIA_IMPL_WORKER_MEMORY_MB:-2048}m
     cpus: ${FORGIA_IMPL_WORKER_CPUS:-2}
     deploy:

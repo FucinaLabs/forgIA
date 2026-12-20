@@ -158,6 +158,7 @@ The multi-agent implementation module runs on a dedicated pool (`impl-coordinato
 | `FORGIA_IMPL_WORKER_CPUS` | `2` | Per-worker CPU limit. |
 | `FORGIA_IMPL_WORKER_PIDS` | `256` | Per-worker process/thread limit. |
 | `FORGIA_IMPL_WORKER_TMP_MB` | `512` | Per-worker `/tmp` size in MiB. |
+| `FORGIA_IMPL_WORKER_FILE_BYTES` | `2147483648` | Maximum size in bytes to which a worker process can grow a regular file. Use a positive integer. |
 | `FORGIA_IMPL_MAX_CONCURRENT_PER_PROJECT` | `32` | Concurrent jobs per project within an organization (`1–32`). |
 | `FORGIA_IMPL_MAX_OUTSTANDING` | `256` | Queued plus running jobs in the installation (`1–100000`). |
 | `FORGIA_IMPL_MAX_OUTSTANDING_PER_ORG` | `64` | Queued plus running jobs per organization (`1–100000`). |
@@ -191,7 +192,7 @@ Use the same mode on all web replicas. In `report` mode a failed check is adviso
 
 The web service enforces the copy limits across all repositories in a step, separately for staging and importing the result. Import includes the protected files restored from the previous private version. File sizes are logical bytes, including holes in sparse files. Directory traversal is bounded too. Skipped entries count toward the scan limit, with a second scan allowance for restoring protected files. An oversized copy pauses the implementation. The last accepted workspace remains available. Check the repositories, generated output and configured limits before resuming.
 
-These settings do not reserve disk space, limit the initial Git clone or cap writes by a running build. Limit storage on the host and monitor free space on the workspace and scratch volumes.
+Compose sets both soft and hard file size limits for implementation workers, including child processes during builds. A write beyond the limit can fail with `EFBIG` or terminate the process with `SIGXFSZ`. Allow enough room for individual build outputs. The copy limits apply separately. No disk space is reserved and the initial Git clone and total size of files written by a build remain outside this limit. Limit storage on the host and monitor free space on the workspace and scratch volumes.
 
 The web service owns durable `impl-workspaces`, protected Git metadata and encrypted diff files. Compose shares a separate `impl-steps` volume between web (`/var/lib/forgia/impl-steps`) and implementation workers (`/workspaces`). Keep these volumes separate. The coordinator stores session records in `impl-sessions` and has no workspace mount. Workers have no database network, Git credentials, session key or Docker socket. Their supervisor reads the runtime token from a read-only mount.
 

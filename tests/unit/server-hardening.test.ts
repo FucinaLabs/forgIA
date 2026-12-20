@@ -1,9 +1,17 @@
 import assert from "node:assert/strict";
-import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  access,
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { test, type TestContext } from "node:test";
+import { dirname, join, resolve } from "node:path";
+import { after, test } from "node:test";
 import type pg from "pg";
 import { transaction } from "../../server/lib/database";
 import { resolveTurnAttachments } from "../../server/domains/interviews/attachments";
@@ -16,6 +24,38 @@ import {
   readEncryptedAttachmentFile,
   writeEncryptedAttachmentFile,
 } from "../../server/domains/interviews/attachment-storage";
+
+// getConfig() is cached for the lifetime of this test file's process.
+async function setupFixture() {
+  const dir = await mkdtemp(join(tmpdir(), "forgia-hardening-"));
+  after(() => rm(dir, { recursive: true, force: true }));
+  const tokenFile = join(dir, "token");
+  await writeFile(tokenFile, "fixture-runtime-token-".repeat(3));
+  const overrides = {
+    DATABASE_URL: "postgresql://unused.test/unused",
+    BETTER_AUTH_SECRET: "x".repeat(32),
+    FORGIA_BOOTSTRAP_TOKEN: "x".repeat(32),
+    FORGIA_URL: "http://localhost:3000",
+    FORGIA_JIRA_CLIENT_ID: "jira-client-id",
+    FORGIA_JIRA_CLIENT_SECRET: "jira-client-secret",
+    FORGIA_PI_COORDINATOR_URL: "http://runtime.test:4319",
+    FORGIA_PI_TOKEN_FILE: tokenFile,
+    FORGIA_FILES_DIR: dir,
+  };
+  const previous = Object.fromEntries(
+    Object.keys(overrides).map((k) => [k, process.env[k]]),
+  );
+  Object.assign(process.env, overrides);
+  after(() => {
+    for (const [k, v] of Object.entries(previous)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  });
+  return dir;
+}
+
+const dir = await setupFixture();
 
 test("transaction preserves the original work error and destroys broken connections on rollback failure", async () => {
   const releasedWith: unknown[] = [];
@@ -58,35 +98,12 @@ test("resolveTurnAttachments returns text documents without fetching", async () 
   assert.equal(result?.documents[0]?.content, "Specifica di test");
 });
 
-function withEnv(t: TestContext, overrides: Record<string, string>) {
-  const previous = Object.fromEntries(
-    Object.keys(overrides).map((k) => [k, process.env[k]]),
-  );
-  Object.assign(process.env, overrides);
-  t.after(() => {
-    for (const [k, v] of Object.entries(previous)) {
-      if (v === undefined) delete process.env[k];
-      else process.env[k] = v;
-    }
-  });
-}
-
 test("aiRuntime redacts nested OAuth access and refresh credentials in diagnostic logs", async (t) => {
   const require = createRequire(resolve(process.cwd(), "package.json"));
   const pgMod = require("pg") as { Pool: { prototype: { query: unknown } } };
   const originalQuery = pgMod.Pool.prototype.query;
   const originalFetch = globalThis.fetch;
-  const dir = await mkdtemp(join(tmpdir(), "forgia-ai-diag-"));
-  const tokenFile = join(dir, "token");
-  await writeFile(tokenFile, "fixture-runtime-token-".repeat(3));
   const writes: unknown[][] = [];
-  withEnv(t, {
-    DATABASE_URL: "postgresql://unused.test/unused",
-    BETTER_AUTH_SECRET: "x".repeat(32),
-    FORGIA_BOOTSTRAP_TOKEN: "x".repeat(32),
-    FORGIA_PI_COORDINATOR_URL: "http://runtime.test:4319",
-    FORGIA_PI_TOKEN_FILE: tokenFile,
-  });
 
   pgMod.Pool.prototype.query = (_sql: string, params: unknown[]) => {
     writes.push(params);
@@ -97,10 +114,9 @@ test("aiRuntime redacts nested OAuth access and refresh credentials in diagnosti
       "upstream rejected opaque-oauth-access-secret and opaque-oauth-refresh-secret",
     );
   };
-  t.after(async () => {
+  t.after(() => {
     pgMod.Pool.prototype.query = originalQuery;
     globalThis.fetch = originalFetch;
-    await rm(dir, { recursive: true, force: true });
   });
 
   await assert.rejects(
@@ -132,14 +148,6 @@ test("jiraCredential refreshes OAuth token in an independent committed transacti
   const pgMod = require("pg") as { Pool: { prototype: { connect: unknown } } };
   const originalConnect = pgMod.Pool.prototype.connect;
   const originalFetch = globalThis.fetch;
-  withEnv(t, {
-    DATABASE_URL: "postgresql://unused.test/unused",
-    BETTER_AUTH_SECRET: "x".repeat(32),
-    FORGIA_BOOTSTRAP_TOKEN: "x".repeat(32),
-    FORGIA_URL: "http://localhost:3000",
-    FORGIA_JIRA_CLIENT_ID: "jira-client-id",
-    FORGIA_JIRA_CLIENT_SECRET: "jira-client-secret",
-  });
 
   const systemId = "00000000-0000-4000-8000-000000000101";
   const connectionId = "00000000-0000-4000-8000-000000000102";
@@ -204,31 +212,25 @@ test("jiraCredential refreshes OAuth token in an independent committed transacti
   );
 });
 
-test("interview attachments are stored encrypted on filesystem with strict AAD and deleted cleanly", async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), "forgia-files-test-"));
-  withEnv(t, {
-    FORGIA_FILES_DIR: dir,
-    BETTER_AUTH_SECRET: "x".repeat(32),
-    DATABASE_URL: "postgresql://unused.test/unused",
-    FORGIA_BOOTSTRAP_TOKEN: "x".repeat(32),
-  });
-  t.after(() => rm(dir, { recursive: true, force: true }));
-
+test("interview attachments are stored encrypted on filesystem with strict AAD and deleted cleanly", async () => {
   const companyId = "00000000-0000-4000-8000-000000000001";
   const interviewId = "00000000-0000-4000-8000-000000000201";
   const otherInterviewId = "00000000-0000-4000-8000-000000000202";
   const attachmentId = "00000000-0000-4000-8000-000000000301";
   const plaintext = Buffer.from("CONFIDENTIAL-ATTACHMENT-BYTES", "utf8");
 
+  const path = attachmentFilePath(companyId, interviewId, attachmentId);
+  assert.equal(
+    path,
+    join(dir, "interviews", companyId, interviewId, `${attachmentId}.enc`),
+  );
   await writeEncryptedAttachmentFile(
     companyId,
     interviewId,
     attachmentId,
     plaintext,
   );
-  const rawDisk = await readFile(
-    attachmentFilePath(companyId, interviewId, attachmentId),
-  );
+  const rawDisk = await readFile(path);
   assert.ok(!rawDisk.includes(plaintext));
 
   const decoded = await readEncryptedAttachmentFile(
@@ -238,6 +240,13 @@ test("interview attachments are stored encrypted on filesystem with strict AAD a
   );
   assert.deepEqual(decoded, plaintext);
 
+  const misplaced = attachmentFilePath(
+    companyId,
+    otherInterviewId,
+    attachmentId,
+  );
+  await mkdir(dirname(misplaced), { recursive: true });
+  await copyFile(path, misplaced);
   await assert.rejects(
     readEncryptedAttachmentFile(companyId, otherInterviewId, attachmentId),
   );

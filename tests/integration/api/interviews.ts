@@ -73,6 +73,7 @@ export async function verifyInterviews(
       data: {
         action: "configure",
         provider: "openai-codex",
+        instanceId: aiConnection.instanceId,
         revision: aiConnection.revision,
         model: "fixture-not-a-model",
         isDefault: true,
@@ -93,6 +94,7 @@ export async function verifyInterviews(
         data: {
           action: "configure",
           provider: "openai-codex",
+          instanceId: aiConnection.instanceId,
           revision: aiConnection.revision,
           model: "fixture-not-a-model",
           isDefault: true,
@@ -760,6 +762,7 @@ export async function verifyInterviews(
           ai: {
             provider: "openai-codex",
             model: "fixture-not-a-model",
+            instanceId: aiConnection.instanceId,
             revision: aiConnection.revision + 1,
           },
         },
@@ -940,6 +943,7 @@ export async function verifyInterviews(
           data: {
             action: "configure",
             provider: memberAi.provider,
+            instanceId: memberAi.instanceId,
             revision: memberAi.revision,
             model: "fixture-not-a-model",
             isDefault: true,
@@ -978,6 +982,7 @@ export async function verifyInterviews(
             ai: {
               provider: availableAi.provider,
               model: "unavailable-model",
+              instanceId: availableAi.instanceId,
               revision: availableAi.revision,
             },
           },
@@ -988,6 +993,7 @@ export async function verifyInterviews(
       const selection = {
         provider: availableAi.provider,
         model: "fixture-alternative",
+        instanceId: availableAi.instanceId,
         revision: availableAi.revision,
       };
       await json(
@@ -1113,6 +1119,7 @@ export async function verifyInterviews(
           data: {
             action: "configure",
             provider: selectedAi.provider,
+            instanceId: selectedAi.instanceId,
             revision: selectedAi.revision,
             model: selectedAi.model,
             isDefault: true,

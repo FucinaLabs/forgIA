@@ -111,6 +111,10 @@ Increase the count for more simultaneous turns only when the host has spare RAM 
 
 Workers run as a non-root user with a read-only root filesystem, dropped capabilities, a process limit, and memory/CPU caps. Provider credentials stay in process memory; conversation content and tool results can be persisted in Pi session transcripts. A new process is used for each turn and killed on timeout or disconnection. Processes within a worker share its container identity and temporary filesystem. This is not a separate container or VM boundary per turn. The AI has only controlled read/search tools: arbitrary shell execution and repository extensions are not enabled.
 
+## AI connection changes
+
+After an upgrade, refresh open browser tabs before changing personal AI settings or selecting a model. Each explicit model choice, configuration update and disconnect must include both `instanceId` and `revision` from the same entry in `GET /api/ai`. Disconnecting and reconnecting a provider creates a new instance even when the model name and revision match. If an update conflicts, reload the list and review the endpoint and model before submitting again. Existing tabs without the instance ID must reload.
+
 ## AI exclusions and data sent to providers
 
 Organization administrators configure common rules in **Organization → AI exclusions**. Project administrators add repository rules from **Project → Repositories → AI exclusions**. Both screens show inherited rules separately. Operators can add installation-wide rules using a JSON array in `.env`:

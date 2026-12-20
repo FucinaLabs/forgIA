@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { aiModelChoices, type AiConnection } from "../../shared/schemas/ai.ts";
 import {
   consumeSseStream,
   defaultImplementationBranchName,
@@ -77,6 +78,43 @@ test("defaultImplementationBranchName generates distinct valid branch names per 
   assert.notEqual(first, second);
   assert.ok(
     isValidGitBranchName(defaultImplementationBranchName("!!!", UUID_3)),
+  );
+});
+
+test("manual AI choices preserve model delimiters and pin the selected connection for every role", () => {
+  const account: AiConnection = {
+    provider: "openai-compatible",
+    model: "family::model::1",
+    models: [],
+    instanceId: UUID_1,
+    isDefault: true,
+    revision: 1,
+  };
+  const choice = aiModelChoices([account])[0]!;
+  const replacement = aiModelChoices([{ ...account, instanceId: UUID_2 }])[0]!;
+  assert.notEqual(choice.value, replacement.value);
+  const input = {
+    connectionId: UUID_1,
+    ticketId: "123",
+    repositoryIds: [UUID_3],
+    ai: choice.ai,
+    roleModels: { coder: replacement.ai },
+  };
+  const created = implementationCreateSchema.parse(input);
+  assert.equal(created.ai?.model, account.model);
+  assert.equal(created.ai?.instanceId, UUID_1);
+  assert.equal(created.roleModels?.coder?.instanceId, UUID_2);
+  const stale = { ...choice.ai, instanceId: undefined };
+  assert.equal(
+    implementationCreateSchema.safeParse({ ...input, ai: stale }).success,
+    false,
+  );
+  assert.equal(
+    implementationCreateSchema.safeParse({
+      ...input,
+      roleModels: { coder: stale },
+    }).success,
+    false,
   );
 });
 

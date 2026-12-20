@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import type { AiConnection } from "#shared/schemas/ai";
-import { aiLabels, selectableAiModels } from "#shared/schemas/ai";
+import type { AiConnection, AiSelection } from "#shared/schemas/ai";
+import { aiModelChoices } from "#shared/schemas/ai";
 import type { ImplementationDetail } from "#shared/schemas/implementations";
 import type { RepositoryRecord } from "#shared/schemas/repositories";
 import { formatActionError } from "~/utils/errors";
@@ -89,9 +89,12 @@ async function loadOptions() {
     const def =
       aiConnections.value.find((item) => item.isDefault) ??
       aiConnections.value[0];
-    if (def) {
-      defaultAiKey.value = `${def.provider}::${def.model}::${def.revision}`;
-    }
+    defaultAiKey.value = def
+      ? (aiItems.value.find(
+          ({ ai }) =>
+            ai.instanceId === def.instanceId && ai.model === def.model,
+        )?.value ?? "")
+      : "";
   } catch (error) {
     formError.value = formatActionError(error);
   } finally {
@@ -119,30 +122,12 @@ const connectionItems = computed(() =>
   })),
 );
 
-const aiItems = computed(() =>
-  aiConnections.value.flatMap((conn) =>
-    selectableAiModels(conn).map((model) => ({
-      label: `${aiLabels[conn.provider]} · ${model.name}`,
-      value: `${conn.provider}::${model.id}::${conn.revision}`,
-    })),
-  ),
-);
+const aiItems = computed(() => aiModelChoices(aiConnections.value));
 
 const roleAiItems = computed(() => [
   { label: tx("Usa modello predefinito"), value: "__default__" },
   ...aiItems.value,
 ]);
-
-function parseAiKey(raw: string) {
-  if (!raw || raw === "__default__") return undefined;
-  const [provider, model, rev] = raw.split("::");
-  if (!provider || !model || rev === undefined) return undefined;
-  return {
-    provider: provider as AiConnection["provider"],
-    model,
-    revision: Number(rev),
-  };
-}
 
 function toggleRepo(id: string) {
   if (selectedRepoIds.value.includes(id)) {
@@ -190,13 +175,22 @@ async function submit() {
     formError.value = tx("Seleziona almeno un repository.");
     return;
   }
-  const roleModels: Record<
-    string,
-    { provider: AiConnection["provider"]; model: string; revision: number }
-  > = {};
-  for (const role of ["supervisor", "planner", "coder", "reviewer"]) {
-    const parsed = parseAiKey(roleSelections.value[role] || "__default__");
-    if (parsed) roleModels[role] = parsed;
+  const selectedAi = aiItems.value.find(
+    (item) => item.value === defaultAiKey.value,
+  )?.ai;
+  if (!selectedAi) {
+    formError.value = tx("Scegli un modello disponibile.");
+    return;
+  }
+  const roleModels: Record<string, AiSelection> = {};
+  for (const [role, key] of Object.entries(roleSelections.value)) {
+    if (!key || key === "__default__") continue;
+    const choice = aiItems.value.find((item) => item.value === key);
+    if (!choice) {
+      formError.value = tx("Il collegamento AI è cambiato. Aggiorna i dati.");
+      return;
+    }
+    roleModels[role] = choice.ai;
   }
   const gitTokens = reposNeedingToken.value
     .map((repo) => {
@@ -253,9 +247,7 @@ async function submit() {
     ...(parsedUnpushed !== undefined
       ? { artifactRetentionUnpushedDays: parsedUnpushed }
       : {}),
-    ...(parseAiKey(defaultAiKey.value)
-      ? { ai: parseAiKey(defaultAiKey.value) }
-      : {}),
+    ai: selectedAi,
     ...(Object.keys(roleModels).length ? { roleModels } : {}),
     ...(gitTokens.length ? { gitTokens } : {}),
   });

@@ -54,12 +54,20 @@ export const aiCatalogLimits = {
 export const aiModelsSchema = z
   .array(aiModelSchema)
   .max(aiCatalogLimits.models);
-export interface AiConnection {
-  provider: AiProvider;
+// A replacement connection can start at the same revision as its predecessor.
+const connectionVersion = {
+  provider: aiProviderSchema,
+  instanceId: z.uuid(),
+  revision: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+};
+export const aiSelectionSchema = z.strictObject({
+  ...connectionVersion,
+  model: z.string().min(1).max(200),
+});
+export type AiSelection = z.infer<typeof aiSelectionSchema>;
+export interface AiConnection extends AiSelection {
   baseUrl?: string;
-  model: string;
   models: z.infer<typeof aiModelsSchema>;
-  revision: number;
   isDefault: boolean;
 }
 
@@ -72,6 +80,21 @@ export function selectableAiModels(
   if (provider === "openai-compatible" && !models.length && model.trim())
     return [{ id: model, name: model }];
   return models;
+}
+
+export function aiModelChoices(accounts: AiConnection[]) {
+  return accounts.flatMap((account) => {
+    const { provider, instanceId, revision } = account;
+    return selectableAiModels(account).map((model) => {
+      const ai = { provider, instanceId, revision, model: model.id };
+      return {
+        label: `${aiLabels[provider]} · ${model.name}`,
+        value: JSON.stringify(ai),
+        supportsImages: model.supportsImages !== false,
+        ai,
+      };
+    });
+  });
 }
 
 export const aiCommandSchema = z.discriminatedUnion("action", [
@@ -95,16 +118,14 @@ export const aiCommandSchema = z.discriminatedUnion("action", [
   }),
   z.strictObject({
     action: z.literal("configure"),
-    provider: aiProviderSchema,
-    revision: z.number().int().min(0),
+    ...connectionVersion,
     model: z.string().min(1).max(200),
     baseUrl: z.string().max(512).optional(),
     isDefault: z.boolean(),
   }),
   z.strictObject({
     action: z.literal("disconnect"),
-    provider: aiProviderSchema,
-    revision: z.number().int().min(0),
+    ...connectionVersion,
   }),
 ]);
 export const aiLoginStateSchema = z.strictObject({

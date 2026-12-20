@@ -249,6 +249,7 @@ export async function verifyInterviewsBrowser(page: Page, base: string) {
     const data = await response.json();
     data.items.push({
       provider: "openai-compatible",
+      instanceId: "00000000-0000-4000-8000-000000000033",
       model: "fixture-manual",
       models: [],
       revision: 1,

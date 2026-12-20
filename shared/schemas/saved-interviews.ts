@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { aiProviderSchema } from "./ai";
+import { aiSelectionSchema } from "./ai";
 import {
   interviewProposalSchema,
   type InterviewTurn,
@@ -8,11 +8,6 @@ import {
 } from "./interviews";
 
 const version = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
-const interviewAiSelectionSchema = z.strictObject({
-  provider: aiProviderSchema,
-  model: z.string().min(1).max(200),
-  revision: version,
-});
 export const interviewCreateSchema = z
   .strictObject({
     connectionId: z.uuid(),
@@ -23,7 +18,7 @@ export const interviewCreateSchema = z
     topic: z.string().trim().max(8000).default(""),
     useProjectKnowledge: z.boolean().default(true),
     useOrganizationKnowledge: z.boolean().default(true),
-    ai: interviewAiSelectionSchema.optional(),
+    ai: aiSelectionSchema.optional(),
   })
   .refine(
     (value) => !!value.ticketId || !!value.topic,
@@ -34,7 +29,7 @@ export const interviewCommandSchema = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("model"),
     revision: version,
-    ai: interviewAiSelectionSchema,
+    ai: aiSelectionSchema,
   }),
   z.strictObject({ action: z.literal("check"), revision: version }),
   z.strictObject({
@@ -45,7 +40,7 @@ export const interviewCommandSchema = z.discriminatedUnion("action", [
   }),
   z.strictObject({
     action: z.literal("turn"),
-    ai: interviewAiSelectionSchema.optional(),
+    ai: aiSelectionSchema.optional(),
     revision: version,
     answer: z.string().trim().max(12000).default(""),
     contextOnly: z.boolean().default(false),

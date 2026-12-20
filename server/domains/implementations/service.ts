@@ -32,7 +32,7 @@ import {
   type ImplementationCommand,
   type ImplementationCreate,
   type ImplementationProjectSettingsInput,
-  type ImplementationRole,
+  type ImplementationDetail,
 } from "../../../shared/schemas/implementations";
 import { readEncryptedDiffArtifact } from "./artifact-storage";
 import { abortImplStep } from "./transport";
@@ -156,26 +156,12 @@ export async function createImplementation(
       if (override) providers.push(override.provider);
     }
     const connections = await selectedConnections(db, actor, providers);
-    await interviewAi(db, actor, {
-      provider: selectedAi.provider,
-      model: selectedAi.model,
-      revision: selectedAi.revision,
-    });
-    const validatedRoleModels: Partial<
-      Record<
-        ImplementationRole,
-        {
-          provider: typeof selectedAi.provider;
-          model: string;
-          revision: number;
-        }
-      >
-    > = {};
+    await interviewAi(db, actor, selectedAi);
+    const validatedRoleModels: ImplementationDetail["roleModels"] = {};
     for (const role of implementationRoleSchema.options) {
       const override = input.roleModels?.[role];
       if (!override) continue;
-      await interviewAi(db, actor, override);
-      validatedRoleModels[role] = override;
+      validatedRoleModels[role] = await interviewAi(db, actor, override);
     }
 
     const repos = (

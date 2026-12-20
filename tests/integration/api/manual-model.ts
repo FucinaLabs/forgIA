@@ -28,23 +28,51 @@ export async function verifyManualModel(
     );
     return row;
   };
+  const ref = ({ instanceId, revision }: AiConnection) => ({
+    instanceId,
+    revision,
+  });
   const configure = async () =>
     command({
       action: "configure",
-      revision: (await connection()).revision,
+      ...ref(await connection()),
       model,
       isDefault: true,
     });
-  const create = async (revision: number, id = model) =>
+  const create = async (account: AiConnection, id = model) =>
     actor.post(interviews, {
       data: {
         connectionId,
         topic: "Manual models",
-        ai: { provider, model: id, revision },
+        ai: { provider, model: id, ...ref(account) },
       },
     });
   await command({ action: "connectKey", apiKey: "", baseUrl });
   try {
+    await configure();
+    const oldTab = await connection();
+    await command({ action: "disconnect", ...ref(oldTab) });
+    await command({
+      action: "connectKey",
+      apiKey: "",
+      baseUrl: "https://replacement.invalid/v1",
+    });
+    await configure();
+    const replacement = await connection();
+    assert.equal(oldTab.revision, replacement.revision);
+    assert.equal((await create(oldTab)).status(), 409);
+    assert.notEqual(oldTab.instanceId, replacement.instanceId);
+    for (const change of [
+      { action: "configure", model: "different", isDefault: false },
+      { action: "disconnect" },
+    ]) {
+      const stale = await actor.post("/api/ai", {
+        data: { provider, ...ref(oldTab), ...change },
+      });
+      assert.equal(stale.status(), 409);
+    }
+    assert.deepEqual(await connection(), replacement);
+    await command({ action: "connectKey", apiKey: "", baseUrl });
     await configure();
     const previous = await connection();
     await command({
@@ -57,12 +85,9 @@ export async function verifyManualModel(
     assert.equal(current.isDefault, true);
     assert.deepEqual(current.models, []);
     assert.equal(current.revision, previous.revision + 1);
-    assert.equal((await create(previous.revision)).status(), 409);
-    assert.equal(
-      (await create(current.revision, "not-configured")).status(),
-      400,
-    );
-    const result = await create(current.revision);
+    assert.equal((await create(previous)).status(), 409);
+    assert.equal((await create(current, "not-configured")).status(), 400);
+    const result = await create(current);
     assert.equal(result.status(), 200);
     const interview = await result.json();
     assert.equal(interview.model, model);
@@ -97,7 +122,7 @@ export async function verifyManualModel(
     const changed = await connection();
     assert.equal(changed.model, "");
     assert.equal(changed.isDefault, false);
-    assert.equal((await create(changed.revision)).status(), 400);
+    assert.equal((await create(changed)).status(), 400);
     await command({ action: "connectKey", apiKey: "", baseUrl });
     await configure();
     await command({
@@ -111,7 +136,7 @@ export async function verifyManualModel(
   } finally {
     await command({
       action: "disconnect",
-      revision: (await connection()).revision,
+      ...ref(await connection()),
     });
   }
 }

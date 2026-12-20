@@ -1,10 +1,11 @@
 import { setActiveDiagnosticOperation } from "../audit/diagnostics";
-import { aiProviderSchema } from "../../../shared/schemas/ai";
+import { aiProviderSchema, type AiSelection } from "../../../shared/schemas/ai";
 import {
   defaultAi,
   interviewAi,
   acquireAi,
   assertAiCurrent,
+  sameAiConnection,
   releaseAi,
 } from "../ai/service";
 import { randomUUID } from "node:crypto";
@@ -82,7 +83,7 @@ export async function createInterview(
   const context = await transaction(async (db) => {
     const project = await authorize(db, actor, projectId);
     await repositoryMetadata(db, projectId);
-    let ai: { provider: string; model: string; revision: number };
+    let ai: AiSelection;
     if (input.ai) {
       await interviewAi(db, actor, input.ai);
       ai = input.ai;
@@ -116,7 +117,7 @@ export async function createInterview(
       input.connectionId,
       context.ticket,
     );
-    let ai: { provider: string; model: string; revision: number };
+    let ai: AiSelection;
     if (input.ai) {
       await interviewAi(db, actor, input.ai);
       ai = input.ai;
@@ -125,7 +126,7 @@ export async function createInterview(
       if (
         ai.provider !== context.ai.provider ||
         ai.model !== context.ai.model ||
-        ai.revision !== context.ai.revision
+        !sameAiConnection(ai, context.ai)
       )
         fail(409, "Il collegamento AI è cambiato. Aggiorna i dati.");
     }
@@ -478,7 +479,7 @@ export async function turnInterview(
   try {
     setActiveDiagnosticOperation({ step: "acquire-ai" });
     ai = await acquireAi(actor, context.row.provider);
-    if (requestedAi && ai.revision !== requestedAi.revision)
+    if (requestedAi && !sameAiConnection(ai, requestedAi))
       fail(409, "Il collegamento AI è cambiato. Aggiorna i dati.");
     await transaction(async (db) => {
       await lockProjects(db);
@@ -500,13 +501,7 @@ export async function turnInterview(
         await repositoryMetadata(db, projectId),
         context.row.sourceCheck!,
       );
-      await assertAiCurrent(
-        db,
-        actor,
-        context.row.provider,
-        ai!.lease,
-        ai!.revision,
-      );
+      await assertAiCurrent(db, actor, context.row.provider, ai!);
     }, database);
     setActiveDiagnosticOperation({ step: "resolve-attachments" });
     const attachments = await resolveTurnAttachments(context.attachmentRows);
@@ -544,13 +539,7 @@ export async function turnInterview(
     setActiveDiagnosticOperation({ step: "commit-output" });
     await transaction(async (db) => {
       await lockProjects(db);
-      await assertAiCurrent(
-        db,
-        actor,
-        context.row.provider,
-        ai!.lease,
-        ai!.revision,
-      );
+      await assertAiCurrent(db, actor, context.row.provider, ai!);
       const row = await readInterview(db, actor, projectId, id);
       if (row.executionId !== execution || row.state !== "running")
         fail(409, "Il turno è scaduto. Ricarica l’intervista.");

@@ -13,12 +13,13 @@ import {
   aiModelsSchema,
   selectableAiModels,
   type AiConnection,
+  type AiSelection,
 } from "../../../shared/schemas/ai";
 import { aiRuntime } from "./transport";
 async function authorizeAi(db: pg.PoolClient, actor: string) {
   await assertGlobalCapability(db, actor, "integrations.view");
 }
-const selectPersonal = `SELECT provider,base_url AS "baseUrl",model,models,revision,is_default AS "isDefault" FROM forgia_ai_connection WHERE owner_id=$1`;
+const selectPersonal = `SELECT provider,connection_instance AS "instanceId",base_url AS "baseUrl",model,models,revision,is_default AS "isDefault" FROM forgia_ai_connection WHERE owner_id=$1`;
 
 function normalizeBaseUrl(raw?: string) {
   const value = (raw || "").trim().replace(/\/+$/, "");
@@ -218,7 +219,7 @@ export async function aiCommand(
         )
       ).rows[0];
       if (!row) fail(404, "Collegamento AI non trovato.");
-      if (row.revision !== input.revision)
+      if (!sameAiConnection(row, input))
         fail(409, "Il collegamento AI è cambiato. Aggiorna i dati.");
       if (input.action === "disconnect") {
         await db.query(
@@ -356,10 +357,16 @@ export async function defaultAi(db: pg.PoolClient, actor: string) {
     );
   return row;
 }
+type ConnectionVersion = Pick<AiSelection, "instanceId" | "revision">;
+
+export function sameAiConnection(a: ConnectionVersion, b: ConnectionVersion) {
+  return a.instanceId === b.instanceId && a.revision === b.revision;
+}
+
 export async function interviewAi(
   db: pg.PoolClient,
   actor: string,
-  input: { provider: string; model: string; revision: number },
+  input: AiSelection,
 ) {
   await authorizeAi(db, actor);
   const row = (
@@ -368,10 +375,16 @@ export async function interviewAi(
       input.provider,
     ])
   ).rows[0];
-  if (!row || row.revision !== input.revision)
+  if (!row || !sameAiConnection(row, input))
     fail(409, "Il collegamento AI è cambiato. Aggiorna i dati.");
   if (!selectableAiModels(row).some((model) => model.id === input.model))
     fail(400, "Scegli un modello disponibile.");
+  // Store only the model selection. Execution pins the connection separately.
+  return {
+    provider: input.provider,
+    model: input.model,
+    revision: input.revision,
+  };
 }
 const apiKeyCredentialSchema = z.strictObject({
   type: z.literal("api_key"),
@@ -395,10 +408,11 @@ export async function acquireAi(
       const personal = (
         await db.query<{
           encrypted: Buffer;
+          instanceId: string;
           baseUrl: string;
           revision: number;
         }>(
-          `SELECT credential_encrypted AS encrypted,base_url AS "baseUrl",revision FROM forgia_ai_connection WHERE owner_id=$1 AND provider=$2`,
+          `SELECT credential_encrypted AS encrypted,connection_instance AS "instanceId",base_url AS "baseUrl",revision FROM forgia_ai_connection WHERE owner_id=$1 AND provider=$2`,
           [actor, provider],
         )
       ).rows[0];
@@ -418,11 +432,13 @@ export async function acquireAi(
         credential: undefined,
         lease: "",
         revision: personal.revision,
+        instanceId: personal.instanceId,
       };
     }, database);
   }
   const lease = randomUUID();
   let locked: {
+    instanceId: string;
     credential: z.infer<typeof oauthCredentialSchema>;
     revision: number;
   } | null = null;
@@ -434,10 +450,11 @@ export async function acquireAi(
       const row = (
         await db.query<{
           encrypted: Buffer;
+          instanceId: string;
           revision: number;
           busy: boolean;
         }>(
-          `SELECT credential_encrypted AS encrypted,revision,lease_until>now() AS busy FROM forgia_ai_connection WHERE owner_id=$1 AND provider=$2 FOR UPDATE`,
+          `SELECT credential_encrypted AS encrypted,connection_instance AS "instanceId",revision,lease_until>now() AS busy FROM forgia_ai_connection WHERE owner_id=$1 AND provider=$2 FOR UPDATE`,
           [actor, provider],
         )
       ).rows[0];
@@ -452,7 +469,7 @@ export async function acquireAi(
         "UPDATE forgia_ai_connection SET lease_id=$3,lease_until=now()+interval '60 seconds' WHERE owner_id=$1 AND provider=$2",
         [actor, provider, lease],
       );
-      return { credential, revision: row.revision };
+      return { credential, revision: row.revision, instanceId: row.instanceId };
     }, database);
     if (locked) break;
     await new Promise((resolve) => setTimeout(resolve, 500));
@@ -497,6 +514,7 @@ export async function acquireAi(
       credential: resolved.credential,
       lease: "",
       revision: locked.revision,
+      instanceId: locked.instanceId,
     };
   } catch (error) {
     await releaseAi(actor, provider, lease, database).catch(() => undefined);
@@ -507,14 +525,13 @@ export async function assertAiCurrent(
   db: pg.PoolClient,
   actor: string,
   provider: string,
-  lease: string,
-  revision: number,
+  { lease, revision, instanceId }: ConnectionVersion & { lease: string },
 ) {
   await authorizeAi(db, actor);
   const row = (
     await db.query<{ leaseId: string | null }>(
-      `SELECT lease_id AS "leaseId" FROM forgia_ai_connection WHERE owner_id=$1 AND provider=$2 AND revision=$3`,
-      [actor, provider, revision],
+      `SELECT lease_id AS "leaseId" FROM forgia_ai_connection WHERE owner_id=$1 AND provider=$2 AND revision=$3 AND connection_instance=$4`,
+      [actor, provider, revision, instanceId],
     )
   ).rows[0];
   if (!row || (lease && row.leaseId !== lease))

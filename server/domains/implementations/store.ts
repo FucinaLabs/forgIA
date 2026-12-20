@@ -8,6 +8,7 @@ import {
   lockProjects,
   readProject,
 } from "../projects/policy";
+import type { AiSelection } from "../../../shared/schemas/ai";
 import { interviewAi } from "../ai/service";
 import { currentOrganizationId } from "../../lib/database";
 import type {
@@ -163,21 +164,8 @@ export async function applyAiSelectionOverrides(
     "default_provider" | "default_model" | "role_models"
   >,
   input: {
-    ai?: {
-      provider: StoredImplementationRow["default_provider"];
-      model: string;
-      revision: number;
-    };
-    roleModels?: Partial<
-      Record<
-        ImplementationRole,
-        {
-          provider: StoredImplementationRow["default_provider"];
-          model: string;
-          revision: number;
-        }
-      >
-    >;
+    ai?: AiSelection;
+    roleModels?: Partial<Record<ImplementationRole, AiSelection>>;
   },
 ) {
   let defaultProvider = row.default_provider;
@@ -192,8 +180,7 @@ export async function applyAiSelectionOverrides(
     for (const role of implementationRoleSchema.options) {
       const override = input.roleModels[role];
       if (override) {
-        await interviewAi(db, actor, override);
-        roleModels[role] = override;
+        roleModels[role] = await interviewAi(db, actor, override);
       }
     }
   }

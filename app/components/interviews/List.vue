@@ -5,7 +5,7 @@ import {
   validateAttachmentSelection,
 } from "#shared/interviews/attachments";
 import { aiOptions } from "~/queries/ai";
-import { aiLabels, selectableAiModels } from "#shared/schemas/ai";
+import { aiModelChoices } from "#shared/schemas/ai";
 import { useQuery } from "@tanstack/vue-query";
 import { interviewListOptions, interviewKeys } from "~/queries/interviews";
 import {
@@ -221,20 +221,7 @@ const editing = ref<SavedInterview | null>(null),
   deleting = ref<SavedInterview | null>(null),
   modelChoice = ref(""),
   createModelChoice = ref("");
-const modelChoices = computed(() =>
-  (ai.data.value?.items || []).flatMap((account) =>
-    selectableAiModels(account).map((model) => ({
-      label: `${aiLabels[account.provider]} · ${model.name}`,
-      value: JSON.stringify([account.provider, model.id]),
-      supportsImages: model.supportsImages !== false,
-      ai: {
-        provider: account.provider,
-        model: model.id,
-        revision: account.revision,
-      },
-    })),
-  ),
-);
+const modelChoices = computed(() => aiModelChoices(ai.data.value?.items ?? []));
 const chosenCreateAi = computed(
   () =>
     modelChoices.value.find((item) => item.value === createModelChoice.value)
@@ -333,17 +320,21 @@ function onCreateTopicPaste(event: ClipboardEvent) {
   });
 }
 function defaultCreateModelChoice() {
-  if (selectedAi.value)
-    return JSON.stringify([selectedAi.value.provider, selectedAi.value.model]);
+  const selected = selectedAi.value;
+  if (selected)
+    return (
+      modelChoices.value.find(
+        (choice) =>
+          choice.ai.instanceId === selected.instanceId &&
+          choice.ai.model === selected.model,
+      )?.value ?? ""
+    );
   return modelChoices.value[0]?.value || "";
 }
 watch(
   [creating, selectedAi, modelChoices],
   ([isOpen]) => {
-    if (
-      isOpen &&
-      !modelChoices.value.some((item) => item.value === createModelChoice.value)
-    )
+    if (isOpen && !createModelChoice.value)
       createModelChoice.value = defaultCreateModelChoice();
   },
   { immediate: true },
@@ -356,7 +347,11 @@ async function edit(row: InterviewSummary, remove = false) {
     if (remove) deleting.value = detail;
     else {
       editing.value = detail;
-      modelChoice.value = JSON.stringify([detail.provider, detail.model]);
+      modelChoice.value =
+        modelChoices.value.find(
+          ({ ai }) =>
+            ai.provider === detail.provider && ai.model === detail.model,
+        )?.value ?? "";
     }
   });
 }
@@ -389,6 +384,10 @@ async function create() {
   await action.run(async () => {
     try {
       if (!createdInterview.value) {
+        if (!chosenCreateAi.value) {
+          action.error.value = tx("Scegli un modello disponibile.");
+          return;
+        }
         const created = await request<SavedInterview>(
           `/api/projects/${props.projectId}/interviews`,
           {
@@ -396,7 +395,7 @@ async function create() {
             body: {
               ...form,
               ...(ticket.value ? { ticketId: ticket.value.id } : {}),
-              ...(chosenCreateAi.value ? { ai: chosenCreateAi.value } : {}),
+              ai: chosenCreateAi.value,
             },
             retry: 0,
           },

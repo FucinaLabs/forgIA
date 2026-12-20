@@ -240,6 +240,7 @@ async function saveInlineModel() {
       body: {
         action: "configure",
         provider: row.provider,
+        instanceId: row.instanceId,
         revision: row.revision,
         ...form,
       },
@@ -259,6 +260,7 @@ async function save() {
       body: {
         action: "configure",
         provider: row.provider,
+        instanceId: row.instanceId,
         revision: row.revision,
         ...form,
       },
@@ -278,6 +280,7 @@ async function disconnect() {
       body: {
         action: "disconnect",
         provider: row.provider,
+        instanceId: row.instanceId,
         revision: row.revision,
       },
       retry: 0,

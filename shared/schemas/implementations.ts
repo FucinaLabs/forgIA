@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { interviewErrorMessages } from "./ai-errors.ts";
-import { aiProviderSchema, oauthCredentialSchema } from "./ai.ts";
+import {
+  aiProviderSchema,
+  aiSelectionSchema,
+  oauthCredentialSchema,
+} from "./ai.ts";
 import { DEFAULT_AI_EXCLUSIONS } from "./ai-exclusions.ts";
 import { interviewUsageSchema } from "./interviews.ts";
 
@@ -159,10 +163,8 @@ const implementationBranchNameSchema = z
 
 const versionSchema = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 
-const implementationAiSelectionSchema = z.strictObject({
-  provider: aiProviderSchema,
+const implementationAiSelectionSchema = aiSelectionSchema.extend({
   model: z.string().trim().min(1).max(200),
-  revision: versionSchema,
 });
 
 const implementationRoleModelsSchema = z.strictObject({

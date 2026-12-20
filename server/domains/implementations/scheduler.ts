@@ -218,17 +218,24 @@ export async function claimNextFairJob(): Promise<ClaimedJob | null> {
            FROM public.forgia_implementation_job
            WHERE state = 'running'
            GROUP BY organization_id, owner_id
+         ), project_load AS (
+           SELECT organization_id, project_id, count(*)::int AS cnt
+           FROM public.forgia_implementation_job
+           WHERE state = 'running'
+           GROUP BY organization_id, project_id
          ), candidate AS (
            SELECT j.id
            FROM public.forgia_implementation_job j
            LEFT JOIN org_load ol ON ol.organization_id = j.organization_id
            LEFT JOIN user_load ul ON ul.organization_id = j.organization_id AND ul.owner_id = j.owner_id
+           LEFT JOIN project_load pl ON pl.organization_id = j.organization_id AND pl.project_id = j.project_id
            WHERE j.state = 'queued'
              AND j.cancel_requested = false
              AND (j.retry_after IS NULL OR j.retry_after <= now())
              AND (SELECT coalesce(sum(cnt), 0) FROM org_load) < $6
              AND coalesce(ol.cnt, 0) < $1
              AND coalesce(ul.cnt, 0) < $2
+             AND coalesce(pl.cnt, 0) < $7
            ORDER BY coalesce(ol.cnt, 0) ASC,
                     coalesce(ul.cnt, 0) ASC,
                     j.priority DESC,
@@ -262,6 +269,7 @@ export async function claimNextFairJob(): Promise<ClaimedJob | null> {
           leaseToken,
           leaseSeconds,
           cfg.workers,
+          cfg.maxConcurrentPerProject,
         ],
       )
     ).rows[0];

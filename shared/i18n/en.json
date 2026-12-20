@@ -2232,6 +2232,7 @@
   "Nuova implementazione": "New implementation",
   "Impostazioni implementazioni": "Implementation settings",
   "Caricamento implementazioni…": "Loading implementations…",
+  "Limite di implementazioni in coda o in esecuzione raggiunto. Riprova più tardi.": "The limit for queued or running implementations has been reached. Try again later.",
   "Caricamento implementazione…": "Loading implementation…",
   "Nessuna implementazione avviata su questo progetto.": "No implementations started on this project.",
   "In coda": "Queued",

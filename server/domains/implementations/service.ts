@@ -10,6 +10,7 @@ import {
   transaction,
 } from "../../lib/database";
 import { decryptValue, repositoryIdentity } from "../../lib/encryption";
+import { getConfig } from "../../lib/config";
 import { fail } from "../../lib/security";
 import { defaultAi, interviewAi } from "../ai/service";
 import { captureExclusionPolicy } from "../repositories/exclusions";
@@ -50,6 +51,38 @@ import {
 } from "./store";
 import { activeStepIdForLease, kickImplementationScheduler } from "./scheduler";
 
+// Count both states so a retry never has to compete for admission. A running
+// cancellation owns its slot until the worker or lease recovery retires it.
+async function assertQueueCapacity(
+  db: PoolClient,
+  orgId: string,
+  projectId: string,
+  ownerId: string,
+) {
+  const cfg = getConfig().implementation;
+  const result = await db.query<{ full: boolean }>(
+    `SELECT count(*) >= $4
+       OR count(*) FILTER (WHERE organization_id=$1) >= $5
+       OR count(*) FILTER (WHERE organization_id=$1 AND project_id=$2) >= $6
+       OR count(*) FILTER (WHERE organization_id=$1 AND owner_id=$3) >= $7 AS full
+     FROM public.forgia_implementation_job WHERE state IN ('queued','running')`,
+    [
+      orgId,
+      projectId,
+      ownerId,
+      cfg.maxOutstanding,
+      cfg.maxOutstandingPerOrg,
+      cfg.maxOutstandingPerProject,
+      cfg.maxOutstandingPerUser,
+    ],
+  );
+  if (result.rows[0]!.full)
+    fail(
+      429,
+      "Limite di implementazioni in coda o in esecuzione raggiunto. Riprova più tardi.",
+    );
+}
+
 async function enqueueJob(
   db: PoolClient,
   params: {
@@ -63,6 +96,9 @@ async function enqueueJob(
     resumeFromSeq?: number;
   },
 ) {
+  // Both entry points hold the installation-wide lockProjects lock. READ
+  // COMMITTED gives this statement a fresh snapshot after any lock wait.
+  await assertQueueCapacity(db, params.orgId, params.projectId, params.ownerId);
   await pinExecutionAccess(db, params.projectId, params.implementationId);
   const queued = await db.query(
     `INSERT INTO public.forgia_implementation_job
@@ -222,6 +258,8 @@ export async function createImplementation(
       input.branchName ??
       defaultImplementationBranchName(input.ticketId, implementationId);
 
+    // Avoid remote work when already full. Only enqueueJob reserves a slot.
+    await assertQueueCapacity(db, orgId, projectId, actor);
     return {
       orgId,
       ticketCtx,
@@ -314,6 +352,7 @@ export async function createImplementation(
   let readyToCommit = false;
   try {
     await transaction(async (db) => {
+      await db.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
       await lockProjects(db);
       const project = await authorizeProjectImplementationWrite(
         db,
@@ -498,6 +537,7 @@ async function enqueueOwnerJob(params: {
   const database = getDatabase();
   const jobId = randomUUID();
   const result = await transaction(async (db) => {
+    await db.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
     const { orgId, row } = await lockOwnerImplementation(
       db,
       params.actor,

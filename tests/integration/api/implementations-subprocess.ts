@@ -124,7 +124,12 @@ async function verifyExecutionUpgrade() {
   }
 }
 
-async function claimInAnotherProcess(workers = 1, orgLimit = 2, userLimit = 2) {
+async function claimInAnotherProcess(
+  workers = 1,
+  orgLimit = 2,
+  userLimit = 2,
+  projectLimit = 2,
+) {
   const { stdout } = await promisify(execFile)(
     process.execPath,
     ["--import", "tsx", process.argv[1]!, "--claim"],
@@ -135,10 +140,64 @@ async function claimInAnotherProcess(workers = 1, orgLimit = 2, userLimit = 2) {
         FORGIA_IMPL_WORKERS: String(workers),
         FORGIA_IMPL_MAX_CONCURRENT_PER_ORG: String(orgLimit),
         FORGIA_IMPL_MAX_CONCURRENT_PER_USER: String(userLimit),
+        FORGIA_IMPL_MAX_CONCURRENT_PER_PROJECT: String(projectLimit),
       },
     },
   );
   return stdout.trim() || null;
+}
+
+async function verifyAdmission(projectId: string) {
+  const ids = await Promise.all([
+    insertImpl(projectId, { state: "paused" }),
+    insertImpl(projectId, { state: "paused" }),
+  ]);
+  async function resume(id: string, suffix = "") {
+    const { stdout } = await promisify(execFile)(
+      process.execPath,
+      ["--import", "tsx", process.argv[1]!, "--resume", projectId, id],
+      {
+        timeout: 15000,
+        env: {
+          ...process.env,
+          FORGIA_IMPL_SCHEDULER_ENABLED: "false",
+          ["FORGIA_IMPL_MAX_OUTSTANDING" + suffix]: "1",
+        },
+      },
+    );
+    return stdout.trim();
+  }
+  const results = await Promise.all(ids.map((id) => resume(id)));
+  assert.deepEqual([...results].sort(), ["accepted", "limited"]);
+  const accepted = ids[results.indexOf("accepted")]!;
+  const limited = ids[results.indexOf("limited")]!;
+  const snapshot = async () =>
+    (
+      await db.query(
+        `SELECT state,revision,
+       (SELECT count(*)::int FROM forgia_implementation_message WHERE implementation_id=$1) AS messages,
+       (SELECT count(*)::int FROM public.forgia_implementation_job WHERE implementation_id=$1) AS jobs
+     FROM forgia_implementation WHERE id=$1`,
+        [limited],
+      )
+    ).rows[0];
+  const original = { state: "paused", revision: 0, messages: 0, jobs: 0 };
+  assert.deepEqual(await snapshot(), original);
+  assert.equal(await resume(limited, "_PER_PROJECT"), "limited");
+  const claim = await claimNextFairJob();
+  assert.equal(claim?.implementation_id, accepted);
+  assert.equal(await resume(limited, "_PER_ORG"), "limited");
+  await cancelImplementation(adminId, projectId, accepted, 1);
+  // Cancellation is not acknowledgement. The running lease still owns capacity.
+  assert.equal(await resume(limited, "_PER_USER"), "limited");
+  assert.deepEqual(await snapshot(), original);
+  await db.query(
+    "UPDATE public.forgia_implementation_job SET lease_expires_at=now()-interval '1 second' WHERE id=$1",
+    [claim!.id],
+  );
+  await recoverExpiredLeases();
+  assert.equal(await resume(limited), "accepted");
+  await cancelImplementation(adminId, projectId, limited, 1);
 }
 const BASE_SHA = "a".repeat(40);
 const EMPTY_POLICY = JSON.stringify({
@@ -588,6 +647,7 @@ async function main() {
     // With another installation slot, each independent budget still applies.
     assert.equal(await claimInAnotherProcess(2, 1, 2), null);
     assert.equal(await claimInAnotherProcess(2, 2, 1), null);
+    assert.equal(await claimInAnotherProcess(2, 2, 2, 1), null);
     const otherOrg = randomUUID();
     const otherSchema = "organization_" + otherOrg.replaceAll("-", "");
     await transaction(async (client) => {
@@ -615,7 +675,7 @@ async function main() {
     const otherJob = await insertJob(projectId, otherImpl, {
       organizationId: otherOrg,
     });
-    assert.equal(await claimInAnotherProcess(2, 1, 1), otherJob);
+    assert.equal(await claimInAnotherProcess(2, 1, 1, 1), otherJob);
     const activeOrgs = await db.query(
       "SELECT DISTINCT organization_id FROM public.forgia_implementation_job WHERE state='running'",
     );
@@ -645,6 +705,8 @@ async function main() {
       "UPDATE forgia_implementation SET state='paused' WHERE id=ANY($1::uuid[])",
       [queuedIds],
     );
+
+    await verifyAdmission(projectId);
 
     // 2. Regression (Sol #6): getImplementationDetail returns newest N items in ascending order with cursor pagination.
     const sol6Impl = await insertImpl(projectId, { state: "paused" });
@@ -1219,6 +1281,24 @@ if (process.argv[2] === "--execute") {
     const job = await claimNextFairJob();
     assert.ok(job);
     await executeClaimedJob(job);
+  } finally {
+    await closeDatabases();
+  }
+} else if (process.argv[2] === "--resume") {
+  try {
+    await resumeImplementation(adminId, process.argv[3]!, process.argv[4]!, {
+      action: "resume",
+      revision: 0,
+    });
+    process.stdout.write("accepted");
+  } catch (error) {
+    if (!(
+      error instanceof Error &&
+      "statusCode" in error &&
+      error.statusCode === 429
+    ))
+      throw error;
+    process.stdout.write("limited");
   } finally {
     await closeDatabases();
   }

@@ -181,6 +181,36 @@ function readConfig() {
         1,
         16,
       ),
+      maxConcurrentPerProject: readBoundedInt(
+        "FORGIA_IMPL_MAX_CONCURRENT_PER_PROJECT",
+        32,
+        1,
+        32,
+      ),
+      maxOutstanding: readBoundedInt(
+        "FORGIA_IMPL_MAX_OUTSTANDING",
+        256,
+        1,
+        100000,
+      ),
+      maxOutstandingPerOrg: readBoundedInt(
+        "FORGIA_IMPL_MAX_OUTSTANDING_PER_ORG",
+        64,
+        1,
+        100000,
+      ),
+      maxOutstandingPerProject: readBoundedInt(
+        "FORGIA_IMPL_MAX_OUTSTANDING_PER_PROJECT",
+        32,
+        1,
+        100000,
+      ),
+      maxOutstandingPerUser: readBoundedInt(
+        "FORGIA_IMPL_MAX_OUTSTANDING_PER_USER",
+        16,
+        1,
+        100000,
+      ),
       defaultTimeoutMs: readBoundedInt(
         "FORGIA_IMPL_DEFAULT_TIMEOUT_MS",
         3600000,

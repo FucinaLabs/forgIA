@@ -155,6 +155,11 @@ The multi-agent implementation module runs on a dedicated pool (`impl-coordinato
 | `FORGIA_IMPL_WORKER_CPUS` | `2` | Per-worker CPU limit. |
 | `FORGIA_IMPL_WORKER_PIDS` | `256` | Per-worker process/thread limit. |
 | `FORGIA_IMPL_WORKER_TMP_MB` | `512` | Per-worker `/tmp` size in MiB. |
+| `FORGIA_IMPL_MAX_CONCURRENT_PER_PROJECT` | `32` | Concurrent jobs per project within an organization (`1–32`). |
+| `FORGIA_IMPL_MAX_OUTSTANDING` | `256` | Queued plus running jobs in the installation (`1–100000`). |
+| `FORGIA_IMPL_MAX_OUTSTANDING_PER_ORG` | `64` | Queued plus running jobs per organization (`1–100000`). |
+| `FORGIA_IMPL_MAX_OUTSTANDING_PER_PROJECT` | `32` | Queued plus running jobs per project in each organization (`1–100000`). |
+| `FORGIA_IMPL_MAX_OUTSTANDING_PER_USER` | `16` | Queued plus running jobs per user in each organization (`1–100000`). |
 | `FORGIA_IMPL_DEFAULT_TIMEOUT_MS` | `3600000` | Default total job timeout (1 min–8 h), overridable per project. |
 | `FORGIA_IMPL_STEP_TIMEOUT_MS` | `900000` | Timeout for a single agent step (`supervisor`/`planner`/`coder`/`reviewer`). |
 | `FORGIA_IMPL_MAX_REVIEW_CYCLES` | `3` | Default max review/correction cycles (`1–20`), overridable per project. |
@@ -163,6 +168,10 @@ The multi-agent implementation module runs on a dedicated pool (`impl-coordinato
 | `FORGIA_IMPL_ARTIFACT_PUSHED_DAYS` | `0` | Encrypted diff/log/session retention after push (`0` = unlimited, `1–3650` days). |
 | `FORGIA_IMPL_ARTIFACT_UNPUSHED_DAYS` | `0` | Optional encrypted diff/log/session retention after cancel/failure (`0` = unlimited, `1–3650` days). Never deletes workspaces or DB checkpoints. |
 | `FORGIA_IMPL_SCHEDULER_ENABLED` | `true` | Enables the background persistent queue scheduler. |
+
+Use identical admission limits on all application replicas. A new implementation, follow-up or resume must fit all four outstanding limits. If any limit is reached, the request returns HTTP 429. Wait for a job to finish before submitting again. Lowering a limit does not cancel existing work. Jobs keep their place through retries and running cancellations until the worker stops or the lease is recovered. Paused and completed jobs do not count.
+
+The application checks before contacting the ticket provider and again when committing the job. Simultaneous requests can still prepare repositories before one is refused. Allow disk space for these copies and for retained workspaces.
 
 ### Step isolation and upgrades
 

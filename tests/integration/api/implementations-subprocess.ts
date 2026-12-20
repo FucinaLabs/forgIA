@@ -1,5 +1,9 @@
+import { verifyPreparationRecovery } from "./preparation-recovery";
 import { captureImplementationPolicy } from "../../../server/domains/implementations/file-policy";
-import { captureExclusionPolicy } from "../../../server/domains/repositories/exclusions";
+import {
+  captureExclusionPolicy,
+  exclusionFileRules,
+} from "../../../server/domains/repositories/exclusions";
 import { pinExecutionAccess } from "../../../server/domains/implementations/execution-access";
 import assert from "node:assert/strict";
 import { verifyLeaseFencing } from "./implementation-leases";
@@ -385,11 +389,14 @@ async function prepareWorktree(
   protectedFiles = false,
 ) {
   const diffRepoRow = await insertRepoRow(diffImpl, repoId);
+  const resource = protectedFiles ? randomUUID() : null;
   const diffWs = implementationWorkspacePath(
     orgId,
     projectId,
     diffImpl,
     repoId,
+    null,
+    resource,
   );
   const diffGit = join(
     filesDir,
@@ -397,6 +404,7 @@ async function prepareWorktree(
     orgId,
     projectId,
     diffImpl,
+    ...(resource ? ["resources", resource] : []),
     repoId,
   );
   await mkdir(diffWs, { recursive: true });
@@ -446,10 +454,10 @@ async function prepareWorktree(
     { encoding: "utf8" },
   ).stdout.trim();
   await db.query(
-    "UPDATE forgia_implementation_repo SET base_commit=$2 WHERE id=$1",
-    [diffRepoRow, realBase],
+    "UPDATE forgia_implementation_repo SET base_commit=$2,workspace_resource=$3 WHERE id=$1",
+    [diffRepoRow, realBase, resource],
   );
-  return { diffWs, diffRepoRow, realBase };
+  return { diffWs, diffRepoRow, realBase, resource };
 }
 
 // A worker can be waiting on its coordinator when an otherwise healthy
@@ -648,7 +656,7 @@ async function main() {
 
     await verifyLeaseFencing(db, projectId, repoId, async () => {
       const impl = await insertImpl(projectId);
-      const { diffWs, diffRepoRow } = await prepareWorktree(
+      const { diffWs, diffRepoRow, resource } = await prepareWorktree(
         projectId,
         repoId,
         impl,
@@ -658,8 +666,9 @@ async function main() {
       try {
         const policy = await captureImplementationPolicy(
           connection,
-          { organizationId: orgId, projectId, implementationId: impl },
+          projectId,
           await captureExclusionPolicy(connection, projectId, [repoId]),
+          new Map([[repoId, await exclusionFileRules(diffWs)]]),
         );
         await connection.query(
           "UPDATE forgia_implementation SET ai_exclusion_policy=$2 WHERE id=$1",
@@ -672,6 +681,7 @@ async function main() {
       return {
         impl,
         job: await insertJob(projectId, impl),
+        resource,
         workspace: diffWs,
         link: diffRepoRow,
       };
@@ -785,10 +795,11 @@ async function main() {
     );
 
     // Two independent claim transactions compete for the last installation slot.
-    const queuedIds = await Promise.all([
-      insertImpl(projectId),
-      insertImpl(projectId),
-    ]);
+    const queuedIds = await Promise.all(
+      Array.from({ length: 24 }, () =>
+        insertImpl(projectId, { phase: "prepare" }),
+      ),
+    );
     const jobs = await Promise.all(
       queuedIds.map((id) => insertJob(projectId, id)),
     );
@@ -828,7 +839,11 @@ async function main() {
       "INSERT INTO forgia_project(id,client_id,name,description) VALUES($1,$2,'Other project','')",
       [projectId, clientId],
     );
-    const otherImpl = await insertImpl(projectId, {}, otherDb);
+    const otherImpl = await insertImpl(
+      projectId,
+      { phase: "prepare" },
+      otherDb,
+    );
     const otherJob = await insertJob(projectId, otherImpl, {
       organizationId: otherOrg,
     });
@@ -863,7 +878,15 @@ async function main() {
       [queuedIds],
     );
 
+    await db.query(
+      "UPDATE public.forgia_implementation_job SET state='cancelled' WHERE id=ANY($1::uuid[]) AND state='queued'",
+      [jobs],
+    );
     await verifyAdmission(projectId);
+    const preparation = await insertImpl(projectId);
+    await insertRepoRow(preparation, repoId);
+    await insertJob(projectId, preparation);
+    await verifyPreparationRecovery(db, preparation, repoId);
 
     // 2. Regression (Sol #6): getImplementationDetail returns newest N items in ascending order with cursor pagination.
     const sol6Impl = await insertImpl(projectId, { state: "paused" });

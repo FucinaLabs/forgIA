@@ -224,6 +224,7 @@ export async function pushImplementation(
       implementationId,
       target.repository_id,
       target.workspace_generation,
+      target.workspace_resource,
     );
     let pendingWritten = false;
     let lease: string | undefined;

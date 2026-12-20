@@ -251,6 +251,7 @@ export async function stageStep(
         job.implementation_id,
         repo.repository_id,
         repo.workspace_generation,
+        repo.workspace_resource,
       );
       const target = join(root, repo.repository_id);
       await mkdir(target, { mode: 0o770 });
@@ -330,6 +331,7 @@ export async function copyStepResult(
         job.implementation_id,
         repo.repository_id,
         stepId,
+        repo.workspace_resource,
       );
       await mkdir(dirname(dir), { recursive: true, mode: 0o700 });
       const previous = implementationWorkspacePath(
@@ -338,6 +340,7 @@ export async function copyStepResult(
         job.implementation_id,
         repo.repository_id,
         repo.workspace_generation,
+        repo.workspace_resource,
       );
       const view = visibleFiles(repositories, repo.repository_id);
       // Only a successful exclusive mkdir grants cleanup ownership. A
@@ -375,6 +378,7 @@ export async function discardVersions(
       job.implementation_id,
       repo.repository_id,
       repo.workspace_generation,
+      repo.workspace_resource,
     );
     await rm(dir, { recursive: true, force: true });
   }

@@ -4,7 +4,9 @@ import { fail } from "../../lib/security";
 import { repositoryUrl } from "../repositories/url";
 import type { StoredImplementationRepoRow } from "./store";
 
+type Link = Pick<StoredImplementationRepoRow, "id" | "repository_id">;
 type Source = {
+  revision: number;
   id: string;
   repository_id: string;
   identity_hash: string;
@@ -28,11 +30,11 @@ export async function publicationSources(
   orgId: string,
   projectId: string,
   implementationId: string,
-  targets: StoredImplementationRepoRow[],
+  targets: Link[],
 ) {
   const sources = await db.query<Source>(
     `SELECT link.id, link.repository_id, k.identity_hash, r.url_encrypted,
-            r.visibility, r.username, r.token_encrypted
+            r.revision,r.visibility, r.username, r.token_encrypted
      FROM forgia_implementation_repo link
      JOIN forgia_implementation i ON i.id=link.implementation_id
      JOIN forgia_repository r ON r.id=link.repository_id AND r.project_id=i.project_id
@@ -64,7 +66,7 @@ export async function publicationCredentials(
   orgId: string,
   projectId: string,
   implementationId: string,
-  target: StoredImplementationRepoRow,
+  target: Link,
   transient?: { username: string; token: string },
 ) {
   const [source] = await publicationSources(
@@ -78,18 +80,24 @@ export async function publicationCredentials(
   const { row, url, scope } = source;
   if (row.token_encrypted) {
     return {
+      revision: row.revision,
       url,
       username: row.username,
       token: decryptValue(row.token_encrypted, "git-token", scope),
     };
   }
   if (transient)
-    return { url, username: transient.username, token: transient.token };
+    return {
+      revision: row.revision,
+      url,
+      username: transient.username,
+      token: transient.token,
+    };
   if (row.visibility === "private") {
     fail(
       422,
       "Inserisci un token Git temporaneo per il repository privato privo di credenziali salvate.",
     );
   }
-  return { url, username: "", token: "" };
+  return { revision: row.revision, url, username: "", token: "" };
 }

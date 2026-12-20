@@ -14,7 +14,11 @@ type Location = {
   projectId: string;
   implementationId: string;
 };
-type Source = { id: string; generation: string | null };
+type Source = {
+  id: string;
+  resource?: string | null;
+  generation: string | null;
+};
 
 // The synchronized checkout and the clone may be at different commits.
 // A more restrictive rule in either one wins.
@@ -38,6 +42,7 @@ async function currentRules(
       location.implementationId,
       repo.id,
       source.generation,
+      source.resource,
     );
     repo.rules = [
       ...new Set([...repo.rules, ...(await exclusionFileRules(dir))]),
@@ -48,17 +53,23 @@ async function currentRules(
 
 export async function captureImplementationPolicy(
   db: pg.PoolClient,
-  location: Location,
+  projectId: string,
   initial: InterviewExclusionPolicy,
+  cloneRules: Map<string, string[]>,
 ) {
-  const current = await currentRules(
+  const current = await captureExclusionPolicy(
     db,
-    location,
-    initial.repositories.map((repo) => ({ id: repo.id, generation: null })),
+    projectId,
+    initial.repositories.map((repo) => repo.id),
   );
+  if (current.repositories.length !== initial.repositories.length)
+    throw Error("implementation-repository-unavailable");
   for (const repo of current.repositories) {
-    const before = initial.repositories.find((item) => item.id === repo.id)!;
-    repo.rules = [...new Set([...before.rules, ...repo.rules])];
+    const before = initial.repositories.find((item) => item.id === repo.id);
+    const cloned = cloneRules.get(repo.id);
+    if (!before || !cloned)
+      throw Error("implementation-repository-unavailable");
+    repo.rules = [...new Set([...before.rules, ...repo.rules, ...cloned])];
   }
   return interviewExclusionPolicySchema.parse(current);
 }
@@ -73,7 +84,7 @@ export async function implementationPolicyCurrent(
     await db.query<{ links: Source[]; policy: InterviewExclusionPolicy }>(
       `
  SELECT i.ai_exclusion_policy AS policy,
-        json_agg(json_build_object('id',r.repository_id,'generation',r.workspace_generation)) AS links
+        json_agg(json_build_object('id',r.repository_id,'generation',r.workspace_generation,'resource',r.workspace_resource)) AS links
  FROM forgia_implementation_repo r JOIN forgia_implementation i ON i.id=r.implementation_id
  WHERE i.id=$1 AND i.project_id=$2 AND r.push_state<>'pushed'
  GROUP BY i.id`,

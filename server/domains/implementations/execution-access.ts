@@ -1,3 +1,4 @@
+import { preparationAuthorized } from "./preparation-access";
 import { fail } from "../../lib/security";
 import { implementationPolicyCurrent } from "./file-policy";
 import type pg from "pg";
@@ -69,9 +70,12 @@ export async function assertExecutionAccess(
   if ((await currentOrganizationId(db)) !== job.organization_id)
     throw new AccessRevoked();
   const grant = (
-    await db.query<{ execution_connections: Record<string, string> | null }>(
+    await db.query<{
+      current_phase: string;
+      execution_connections: Record<string, string> | null;
+    }>(
       `
-    SELECT i.execution_connections FROM forgia_project p
+    SELECT i.current_phase,i.execution_connections FROM forgia_project p
     JOIN forgia_client c ON c.id=p.client_id
     JOIN forgia_implementation i ON i.project_id=p.id
     JOIN public."user" u ON u.id=i.owner_id
@@ -98,6 +102,10 @@ export async function assertExecutionAccess(
     )
   ).rows[0];
   if (!grant?.execution_connections) throw new AccessRevoked();
+  if (grant.current_phase === "prepare") {
+    if (!(await preparationAuthorized(db, job))) throw new AccessRevoked();
+    return;
+  }
   if (
     !(await implementationPolicyCurrent(db, {
       organizationId: job.organization_id,

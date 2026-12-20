@@ -258,8 +258,15 @@ export async function verifyImplementationsBrowser(
     const list = await listResponse.json();
     const detail = await detailResponse.json();
     assert.equal(list.items[0].id, queueId);
-    Object.assign(list.items[0], queued);
-    Object.assign(detail, queued);
+    Object.assign(list.items[0], queued, {
+      currentPhase: "prepare",
+      preparedRepositories: 0,
+      repositoryCount: 2,
+    });
+    Object.assign(detail, queued, {
+      currentPhase: "prepare",
+      preparedRepositories: 0,
+    });
     await page.route(matchesQueue, (route) =>
       route.fulfill({
         json:
@@ -275,12 +282,24 @@ export async function verifyImplementationsBrowser(
       await search.fill("UI-3");
       const row = page.getByRole("row").filter({ hasText: "Ordine di avvio" });
       await expect(row).toContainText("Posizione indicativa 1");
+      await expect(row).toContainText("Preparazione");
       await row.getByRole("button", { name: /UI-3 · Ordine di avvio/ }).click();
       await expect(
         page.getByText(
           "Posizione indicativa 1. La posizione segue priorità e data di inserimento. Carico, quote e rinvii possono cambiare l’ordine di avvio.",
         ),
       ).toBeVisible();
+      Object.assign(detail, {
+        state: "running",
+        preparedRepositories: 1,
+        repositories: [
+          { id: randomUUID(), repositoryName: "First", pushState: "pending" },
+          { id: randomUUID(), repositoryName: "Next", pushState: "pending" },
+        ],
+      });
+      await expect(page.getByText("Repository clonati 1 di 2")).toBeVisible({
+        timeout: 10000,
+      });
     } finally {
       await page.unroute(matchesQueue);
     }

@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Queued implementation preparation with repository progress, idempotent start requests, temporary credential recovery and isolated cleanup for interrupted attempts. See [configuration and upgrades](CONFIGURATION.md#implementation-preparation-and-recovery).
+
 - Public toolchain configuration (`.nvmrc`, `.prettierignore`, `knip.json`), `.editorconfig`, `CONTRIBUTING.md`, `SECURITY.md`, issue/PR templates, and Dependabot configuration.
 - Public CI workflows (`.github/workflows/quality.yml` and `pr-hygiene.yml`) with pinned GitHub Action SHAs.
 - Structured test suite under `tests/` (`guards/`, `unit/`, `support/`, `fixtures/`, `compose/`, `integration/`) and `runtime/tests/`.

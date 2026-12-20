@@ -1,3 +1,4 @@
+import { reclaimPreparations } from "./preparation-cleanup";
 import { randomUUID } from "node:crypto";
 import {
   getSchedulerOrganization,
@@ -72,7 +73,8 @@ async function recoverAttempt(job: ExpiredJob) {
     await db.query(
       `UPDATE forgia_implementation
     SET state=$2, last_error_code=$3,
-        current_phase=CASE WHEN $2='failed' THEN 'awaiting_user' ELSE current_phase END,
+        prepared_repositories=CASE WHEN current_phase='prepare' THEN 0 ELSE prepared_repositories END,
+        current_phase=CASE WHEN $2='failed' AND current_phase<>'prepare' THEN 'awaiting_user' ELSE current_phase END,
         workspace_expire_at=NULL,artifacts_expire_at=CASE
           WHEN $2 IN ('failed','cancelled') AND artifact_retention_unpushed_days>0
           THEN now()+make_interval(days=>artifact_retention_unpushed_days) END,
@@ -99,6 +101,7 @@ async function recoverAttempt(job: ExpiredJob) {
       type: "state",
       ...result,
     });
+  await reclaimPreparations(pool, job.organization_id, job.lease_token);
 }
 
 export async function recoverExpiredLeases() {

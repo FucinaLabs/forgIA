@@ -51,11 +51,14 @@ export function implementationWorkspacePath(
   implementationId: string,
   repositoryId: string,
   generation?: string | null,
+  resource?: string | null,
 ): string {
   assertUuidPath(repositoryId, "repositoryId");
+  if (resource) assertUuidPath(resource, "resource");
   if (generation) assertUuidPath(generation, "generation");
   return join(
     implementationWorkspaceRoot(orgId, projectId, implementationId),
+    ...(resource ? ["resources", resource] : []),
     ...(generation ? ["versions", generation] : []),
     repositoryId,
   );
@@ -82,11 +85,19 @@ function resolveProtectedGitDir(workspaceDir: string): string | null {
   const rel = relative(getConfig().implementation.workspacesDir, workspaceDir);
   if (!rel || rel.startsWith("..")) return null;
   const parts = rel.split(sep);
-  if (parts.length === 6 && parts[3] === "versions" && UUID_RE.test(parts[4]!))
-    parts.splice(3, 2);
-  if (parts.length !== 4 || !parts.every((part) => UUID_RE.test(part))) {
+  const scoped = parts[3] === "resources" && UUID_RE.test(parts[4] ?? "");
+  const offset = scoped ? 5 : 3;
+  if (
+    parts.length === offset + 3 &&
+    parts[offset] === "versions" &&
+    UUID_RE.test(parts[offset + 1]!)
+  )
+    parts.splice(offset, 2);
+  if (
+    parts.length !== offset + 1 ||
+    !parts.every((part, index) => (scoped && index === 3) || UUID_RE.test(part))
+  )
     return null;
-  }
   return join(getConfig().filesDir, "impl-git", ...parts);
 }
 
@@ -223,25 +234,65 @@ async function runGitCommand(
 
 async function sanitizeAndPrepareWorktree(
   dir: string,
+  signal: AbortSignal,
   root = true,
 ): Promise<void> {
-  // Never silently strip a malformed root policy from the clone.
-  await chmod(dir, 0o2775).catch(() => undefined);
-  const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+  signal.throwIfAborted();
+  const entries = await readdir(dir, { withFileTypes: true });
   for (const entry of entries) {
-    if (entry.name === ".git") continue;
+    signal.throwIfAborted();
     if (root && entry.name === AI_EXCLUSION_FILE && !entry.isFile())
       throw Error("workspace-invalid-policy");
     const full = join(dir, entry.name);
-    if (entry.isSymbolicLink()) {
-      await rm(full, { force: true }).catch(() => undefined);
-    } else if (entry.isDirectory()) {
-      await sanitizeAndPrepareWorktree(full, false);
-    } else if (entry.isFile()) {
-      const info = await lstat(full).catch(() => null);
-      if (info) await chmod(full, info.mode | 0o020).catch(() => undefined);
-    }
+    if (entry.isSymbolicLink()) await rm(full);
+    else if (entry.isDirectory())
+      await sanitizeAndPrepareWorktree(full, signal, false);
   }
+}
+
+function resourceRoots(
+  orgId: string,
+  projectId: string,
+  implementationId: string,
+  resourceId: string,
+) {
+  assertUuidPath(resourceId, "resource");
+  return [
+    implementationWorkspaceRoot(orgId, projectId, implementationId),
+    implementationGitDirRoot(orgId, projectId, implementationId),
+  ].map((root) => join(root, "resources", resourceId));
+}
+
+export async function reserveCloneResource(
+  orgId: string,
+  projectId: string,
+  implementationId: string,
+  resourceId: string,
+) {
+  for (const root of resourceRoots(
+    orgId,
+    projectId,
+    implementationId,
+    resourceId,
+  )) {
+    await mkdir(dirname(root), { recursive: true, mode: 0o700 });
+    await mkdir(root, { mode: 0o700 });
+  }
+}
+
+export async function discardCloneResource(
+  orgId: string,
+  projectId: string,
+  implementationId: string,
+  resourceId: string,
+) {
+  for (const root of resourceRoots(
+    orgId,
+    projectId,
+    implementationId,
+    resourceId,
+  ))
+    await rm(root, { recursive: true, force: true });
 }
 
 export async function cloneImplementationWorkspace(params: {
@@ -249,6 +300,8 @@ export async function cloneImplementationWorkspace(params: {
   projectId: string;
   implementationId: string;
   repositoryId: string;
+  resourceId: string;
+  signal: AbortSignal;
   url: string;
   username: string;
   token: string;
@@ -263,27 +316,15 @@ export async function cloneImplementationWorkspace(params: {
     params.projectId,
     params.implementationId,
     params.repositoryId,
+    null,
+    params.resourceId,
   );
-  const gitDir = join(
-    implementationGitDirRoot(
-      params.orgId,
-      params.projectId,
-      params.implementationId,
-    ),
-    params.repositoryId,
-  );
-  // Restrict listing on parent UUID directories inside the shared impl-workspaces volume.
-  const workspacesBase = getConfig().implementation.workspacesDir;
-  const orgDir = join(workspacesBase, params.orgId);
-  const projDir = join(orgDir, params.projectId);
-  const implDir = dirname(target);
-  await mkdir(implDir, { recursive: true, mode: 0o711 });
-  for (const parent of [workspacesBase, orgDir, projDir, implDir]) {
-    await chmod(parent, 0o711).catch(() => undefined);
-  }
-  await mkdir(dirname(gitDir), { recursive: true, mode: 0o700 });
-  await rm(target, { recursive: true, force: true });
-  await rm(gitDir, { recursive: true, force: true });
+  const gitDir = resolveProtectedGitDir(target)!;
+  // Never reuse or remove a previous attempt's checkout. The parent is
+  // reserved once, and never recreated here after retirement.
+  const { signal } = params;
+  signal.throwIfAborted();
+  await mkdir(target, { mode: 0o700 });
   try {
     await runGitCommand(
       dirname(target),
@@ -300,6 +341,7 @@ export async function cloneImplementationWorkspace(params: {
         target,
       ],
       {
+        signal,
         remote: {
           url: params.url,
           username: params.username,
@@ -315,6 +357,7 @@ export async function cloneImplementationWorkspace(params: {
     await rm(join(target, ".git"), { recursive: true, force: true });
     await chmod(gitDir, 0o700).catch(() => undefined);
     const headResult = await runGitCommand(target, ["rev-parse", "HEAD"], {
+      signal,
       timeoutMs: 15_000,
     });
     const baseCommit = headResult.stdout.toString("ascii").trim();
@@ -323,19 +366,17 @@ export async function cloneImplementationWorkspace(params: {
     }
     // Create local implementation branch and strip remote URL so metadata never holds URL/credentials.
     await runGitCommand(target, ["checkout", "-B", params.branchName], {
+      signal,
       timeoutMs: 15_000,
     });
     await runGitCommand(target, ["remote", "remove", "origin"], {
+      signal,
       timeoutMs: 15_000,
-      allowNonZero: true,
     });
-    await sanitizeAndPrepareWorktree(target);
+    await sanitizeAndPrepareWorktree(target, signal);
     return { workspaceDir: target, baseCommit };
   } catch (error) {
-    await Promise.all([
-      rm(target, { recursive: true, force: true }).catch(() => undefined),
-      rm(gitDir, { recursive: true, force: true }).catch(() => undefined),
-    ]);
+    signal.throwIfAborted();
     recordDiagnostic({
       source: "server",
       kind: "handled",

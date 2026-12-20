@@ -179,6 +179,19 @@ defineExpose({
               }}
             </template>
           </AppStatusBadge>
+          <p
+            v-if="row.original.currentPhase === 'prepare'"
+            class="ds-type-metadata ds-text-muted"
+          >
+            {{
+              row.original.state === "running"
+                ? tx("Repository clonati {count} di {total}", {
+                    count: row.original.preparedRepositories,
+                    total: row.original.repositoryCount,
+                  })
+                : tx("Preparazione")
+            }}
+          </p>
         </template>
         <template #cycleCount-cell="{ row }">
           {{ row.original.cycleCount }}/{{ row.original.maxReviewCycles }}

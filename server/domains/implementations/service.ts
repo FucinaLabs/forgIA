@@ -1,25 +1,27 @@
 import { isDeepStrictEqual } from "node:util";
 import { assertSystemCurrent } from "../ticketing/systems";
-import { captureImplementationPolicy } from "./file-policy";
+import { ticketStamp } from "./preparation-access";
+import {
+  localSchedulerId,
+  retainGitTokens,
+  forgetGitTokens,
+} from "./preparation-secrets";
+import { cancelLocalPreparation } from "./preparation";
 import { pinExecutionAccess, selectedConnections } from "./execution-access";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import {
   currentOrganizationId,
   getDatabase,
   transaction,
 } from "../../lib/database";
-import { decryptValue, repositoryIdentity } from "../../lib/encryption";
 import { getConfig } from "../../lib/config";
 import { fail } from "../../lib/security";
 import { defaultAi, interviewAi } from "../ai/service";
 import { captureExclusionPolicy } from "../repositories/exclusions";
 import { diffDigest } from "../repositories/git-diff";
-import { repositoryUrl } from "../repositories/url";
 import {
-  cloneImplementationWorkspace,
   implementationWorkspacePath,
-  removeImplementationWorkspace,
   switchWorkspaceBranch,
   workspaceExists,
 } from "../repositories/git-workspace";
@@ -38,7 +40,6 @@ import { readEncryptedDiffArtifact } from "./artifact-storage";
 import { abortImplStep } from "./transport";
 import { emitImplementationEvent } from "./events";
 import {
-  appendImplementationCheckpoint,
   appendImplementationMessage,
   applyAiSelectionOverrides,
   authorizeProjectImplementationRead,
@@ -95,6 +96,7 @@ async function enqueueJob(
     kind: "initial" | "followup" | "resume";
     timeoutMs: number;
     resumeFromSeq?: number;
+    gitTokens?: ImplementationCreate["gitTokens"];
   },
 ) {
   // Both entry points hold the installation-wide lockProjects lock. READ
@@ -103,8 +105,8 @@ async function enqueueJob(
   await pinExecutionAccess(db, params.projectId, params.implementationId);
   const queued = await db.query(
     `INSERT INTO public.forgia_implementation_job
-       (id, organization_id, project_id, implementation_id, owner_id, kind, state, deadline_at, timeout_ms, resume_from_seq)
-     VALUES ($1, $2, $3, $4, $5, $6, 'queued', now() + interval '30 days', $7, $8)
+       (id, organization_id, project_id, implementation_id, owner_id, kind, state, deadline_at, timeout_ms, resume_from_seq,worker_id)
+     VALUES ($1, $2, $3, $4, $5, $6, 'queued', now() + interval '30 days', $7, $8, $9)
      ON CONFLICT (organization_id, implementation_id) WHERE state IN ('queued','running')
      DO NOTHING`,
     [
@@ -116,13 +118,16 @@ async function enqueueJob(
       params.kind,
       params.timeoutMs,
       params.resumeFromSeq ?? 0,
+      params.gitTokens?.length ? localSchedulerId : null,
     ],
   );
-  if (!queued.rowCount)
+  if (!queued.rowCount) {
     fail(
       409,
       "Un’altra esecuzione è ancora in corso o in chiusura. Riprova tra pochi secondi.",
     );
+  }
+  retainGitTokens(params.jobId, params.gitTokens);
 }
 
 export async function createImplementation(
@@ -136,6 +141,23 @@ export async function createImplementation(
     (input.gitTokens ?? []).map((entry) => [entry.repositoryId, entry]),
   );
 
+  const { gitTokens, ...request } = input;
+  const digest = input.requestId
+    ? createHash("sha256").update(JSON.stringify(request)).digest("hex")
+    : null;
+  async function replay(db: PoolClient) {
+    if (!input.requestId) return;
+    const previous = (
+      await db.query<{ id: string; request_digest: string }>(
+        "SELECT id,request_digest FROM forgia_implementation WHERE owner_id=$1 AND project_id=$2 AND request_id=$3",
+        [actor, projectId, input.requestId],
+      )
+    ).rows[0];
+    if (previous && previous.request_digest !== digest)
+      fail(409, "La richiesta di avvio è cambiata.");
+    return previous?.id;
+  }
+
   // Step 1: Validate access, ticketing connection, repositories, AI selections, and policy snapshot.
   const prepared = await transaction(async (db) => {
     const orgId = await currentOrganizationId(db);
@@ -144,6 +166,8 @@ export async function createImplementation(
       actor,
       projectId,
     );
+    const previous = await replay(db);
+    if (previous) return { orgId, previous };
     const ticketCtx = await ticketContext(
       db,
       actor,
@@ -169,19 +193,18 @@ export async function createImplementation(
       await db.query<{
         id: string;
         name: string;
-        url_encrypted: Buffer;
+        identity_hash: string;
         visibility: "public" | "private";
-        username: string;
-        token_encrypted: Buffer | null;
+        has_token: boolean;
         reference_branch: string | null;
         revision: number;
       }>(
-        `SELECT id, name, url_encrypted, visibility, username, token_encrypted,
+        `SELECT r.id, name, k.identity_hash, visibility, token_encrypted IS NOT NULL AS has_token,
                 reference_branch, revision
-         FROM forgia_repository
-         WHERE project_id = $1 AND id = ANY($2::uuid[])
-         ORDER BY lower(name), id`,
-        [projectId, input.repositoryIds],
+         FROM forgia_repository r JOIN public.forgia_repository_key k ON k.id=r.id AND k.organization_id=$3
+         WHERE project_id = $1 AND r.id = ANY($2::uuid[])
+         ORDER BY lower(name), r.id`,
+        [projectId, input.repositoryIds, orgId],
       )
     ).rows;
     if (repos.length !== input.repositoryIds.length) {
@@ -197,25 +220,8 @@ export async function createImplementation(
           `Imposta prima un branch di riferimento per il repository "${repo.name}".`,
         );
       }
-      const url = decryptValue(
-        repo.url_encrypted,
-        "git-url",
-        `${orgId}:${repo.id}`,
-      );
-      let username = "";
-      let token = "";
-      if (repo.token_encrypted) {
-        username = repo.username;
-        token = decryptValue(
-          repo.token_encrypted,
-          "git-token",
-          `${orgId}:${repo.id}`,
-        );
-      } else if (tokenMap.has(repo.id)) {
-        const ephemeral = tokenMap.get(repo.id)!;
-        username = ephemeral.username;
-        token = ephemeral.token;
-      } else if (repo.visibility === "private") {
+      const temporary = !repo.has_token && repo.visibility === "private";
+      if (temporary && !tokenMap.has(repo.id)) {
         fail(
           422,
           `Inserisci un token Git temporaneo per clonare il repository privato "${repo.name}".`,
@@ -226,9 +232,8 @@ export async function createImplementation(
         name: repo.name,
         baseBranch: repo.reference_branch,
         revision: repo.revision,
-        url,
-        username,
-        token,
+        identity: repo.identity_hash,
+        temporary,
       };
     });
 
@@ -275,53 +280,20 @@ export async function createImplementation(
     };
   }, database);
 
+  if (prepared.previous !== undefined)
+    return getImplementationDetail(
+      actor,
+      projectId,
+      prepared.previous,
+      prepared.orgId,
+    );
   // Step 2: Fetch authoritative ticket snapshot outside DB transaction.
   const provider = ticketingProvider(prepared.ticketCtx.provider);
   const ticket = await provider.detail(prepared.ticketCtx, input.ticketId, {
     includeComments: true,
   });
 
-  // Step 3: Clone isolated workspace for every selected repository (outside DB transaction).
-  const clonedRepos: {
-    id: string;
-    identity: string;
-    name: string;
-    revision: number;
-    baseBranch: string;
-    baseCommit: string;
-  }[] = [];
-  try {
-    for (const target of prepared.repoTargets) {
-      const cloned = await cloneImplementationWorkspace({
-        orgId: prepared.orgId,
-        projectId,
-        implementationId,
-        repositoryId: target.id,
-        url: target.url,
-        username: target.username,
-        token: target.token,
-        baseBranch: target.baseBranch,
-        branchName: prepared.branchName,
-      });
-      clonedRepos.push({
-        id: target.id,
-        identity: repositoryIdentity(repositoryUrl(target.url).identity),
-        name: target.name,
-        revision: target.revision,
-        baseBranch: target.baseBranch,
-        baseCommit: cloned.baseCommit,
-      });
-    }
-  } catch (error) {
-    await removeImplementationWorkspace(
-      prepared.orgId,
-      projectId,
-      implementationId,
-    ).catch(() => undefined);
-    throw error;
-  }
-
-  // Step 4: Persist implementation, repo rows, initial brief & checkpoint, audit, and enqueue durable job.
+  // Admission is atomic. No executor resources exist before the claim.
   const jobId = randomUUID();
   const ticketSnapshot = {
     id: ticket.id,
@@ -336,185 +308,149 @@ export async function createImplementation(
     })),
   };
 
-  let readyToCommit = false;
-  try {
-    await transaction(async (db) => {
-      await db.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
-      await lockProjects(db);
-      const project = await authorizeProjectImplementationWrite(
-        db,
-        actor,
-        projectId,
+  const acceptedId = await transaction(async (db) => {
+    await db.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
+    await lockProjects(db);
+    const project = await authorizeProjectImplementationWrite(
+      db,
+      actor,
+      projectId,
+    );
+    const existing = await replay(db);
+    if (existing) return existing;
+    if (project.clientId !== prepared.clientId)
+      fail(
+        409,
+        "Il progetto o i suoi permessi sono stati modificati. Chiudi il modulo e aggiorna i dati prima di riprovare.",
       );
-      if (project.clientId !== prepared.clientId)
-        fail(
-          409,
-          "Il progetto o i suoi permessi sono stati modificati. Chiudi il modulo e aggiorna i dati prima di riprovare.",
-        );
-      if (
-        !isDeepStrictEqual(
-          prepared.connections,
-          await selectedConnections(db, actor, prepared.providers),
-        )
+    if (
+      !isDeepStrictEqual(
+        prepared.connections,
+        await selectedConnections(db, actor, prepared.providers),
       )
-        fail(409, "Il collegamento AI è cambiato. Aggiorna i dati.");
-      await assertSystemCurrent(db, actor, prepared.ticketCtx);
-      const ticketLink = await db.query(
-        "SELECT id FROM forgia_ticketing_connection WHERE id=$1 AND project_id=$2 AND system_id=$3 AND revision=$4 FOR SHARE",
-        [
-          input.connectionId,
-          projectId,
-          prepared.ticketCtx.systemId,
-          prepared.ticketCtx.connectionRevision,
-        ],
-      );
-      if (!ticketLink.rowCount)
-        fail(409, "Il collegamento ticketing è cambiato. Aggiorna i dati.");
-      await assertBranchAvailable(
-        db,
-        {
-          id: implementationId,
-          project_id: projectId,
-          connection_id: input.connectionId,
-          external_ticket_id: ticket.id,
-        },
-        prepared.branchName,
-      );
-      const filteredPolicy = await captureImplementationPolicy(
-        db,
-        { organizationId: prepared.orgId, projectId, implementationId },
-        prepared.policy,
-      );
-      await db.query(
-        `INSERT INTO forgia_implementation (
+    )
+      fail(409, "Il collegamento AI è cambiato. Aggiorna i dati.");
+    await assertSystemCurrent(db, actor, prepared.ticketCtx);
+    const ticketLink = await db.query(
+      "SELECT id FROM forgia_ticketing_connection WHERE id=$1 AND project_id=$2 AND system_id=$3 AND revision=$4 FOR SHARE",
+      [
+        input.connectionId,
+        projectId,
+        prepared.ticketCtx.systemId,
+        prepared.ticketCtx.connectionRevision,
+      ],
+    );
+    if (!ticketLink.rowCount)
+      fail(409, "Il collegamento ticketing è cambiato. Aggiorna i dati.");
+    await assertBranchAvailable(
+      db,
+      {
+        id: implementationId,
+        project_id: projectId,
+        connection_id: input.connectionId,
+        external_ticket_id: ticket.id,
+      },
+      prepared.branchName,
+    );
+    await db.query(
+      `INSERT INTO forgia_implementation (
            id, project_id, owner_id, connection_id, connection_revision, system_revision,
            external_ticket_id, ticket_snapshot, branch_name, state, current_phase,
            cycle_count, max_review_cycles, timeout_ms,
            workspace_retention_days, artifact_retention_pushed_days, artifact_retention_unpushed_days,
            default_provider, default_model, role_models, ai_exclusion_policy,
-           use_project_knowledge, use_organization_knowledge
+           use_project_knowledge, use_organization_knowledge,preparation_ticket_stamp,request_id,request_digest
          ) VALUES (
            $1, $2, $3, $4, $5, $6,
-           $7, $8::jsonb, $9, 'queued', 'supervisor',
+           $7, $8::jsonb, $9, 'queued', 'prepare',
            0, $10, $11,
            $12, $13, $14,
            $15, $16, $17::jsonb, $18::jsonb,
-           $19, $20
+           $19, $20,$21,$22,$23
          )`,
+      [
+        implementationId,
+        projectId,
+        actor,
+        input.connectionId,
+        prepared.ticketCtx.connectionRevision,
+        prepared.ticketCtx.revision,
+        ticket.id,
+        JSON.stringify(ticketSnapshot),
+        prepared.branchName,
+        prepared.maxReviewCycles,
+        prepared.timeoutMs,
+        prepared.workspaceRetentionDays,
+        prepared.artifactRetentionPushedDays,
+        prepared.artifactRetentionUnpushedDays,
+        prepared.selectedAi.provider,
+        prepared.selectedAi.model,
+        JSON.stringify(prepared.roleModels),
+        JSON.stringify(prepared.policy),
+        input.useProjectKnowledge,
+        input.useOrganizationKnowledge,
+        ticketStamp(prepared.ticketCtx),
+        input.requestId ?? null,
+        digest,
+      ],
+    );
+    for (const repo of prepared.repoTargets) {
+      const linked = await db.query(
+        `INSERT INTO forgia_implementation_repo
+             (id, implementation_id, repository_id, repository_name, repository_revision, base_branch, base_commit, head_commit, source_identity_hash)
+           SELECT $1, $2, r.id, $4, r.revision, r.reference_branch, NULL, NULL, k.identity_hash
+           FROM forgia_repository r JOIN public.forgia_repository_key k ON k.id = r.id
+           WHERE r.id=$3 AND r.project_id=$7 AND k.organization_id=$8
+             AND r.revision=$5 AND r.reference_branch=$6 AND k.identity_hash=$9`,
         [
+          randomUUID(),
           implementationId,
+          repo.id,
+          repo.name,
+          repo.revision,
+          repo.baseBranch,
           projectId,
-          actor,
-          input.connectionId,
-          prepared.ticketCtx.connectionRevision,
-          prepared.ticketCtx.revision,
-          ticket.id,
-          JSON.stringify(ticketSnapshot),
-          prepared.branchName,
-          prepared.maxReviewCycles,
-          prepared.timeoutMs,
-          prepared.workspaceRetentionDays,
-          prepared.artifactRetentionPushedDays,
-          prepared.artifactRetentionUnpushedDays,
-          prepared.selectedAi.provider,
-          prepared.selectedAi.model,
-          JSON.stringify(prepared.roleModels),
-          JSON.stringify(filteredPolicy),
-          input.useProjectKnowledge,
-          input.useOrganizationKnowledge,
+          prepared.orgId,
+          repo.identity,
         ],
       );
-      for (const repo of clonedRepos) {
-        const linked = await db.query(
-          `INSERT INTO forgia_implementation_repo
-             (id, implementation_id, repository_id, repository_name, repository_revision, base_branch, base_commit, head_commit, source_identity_hash)
-           SELECT $1, $2, r.id, $4, r.revision, r.reference_branch, $7, $7, k.identity_hash
-           FROM forgia_repository r JOIN public.forgia_repository_key k ON k.id = r.id
-           WHERE r.id=$3 AND r.project_id=$8 AND k.organization_id=$9
-             AND r.revision=$5 AND r.reference_branch=$6 AND k.identity_hash=$10`,
-          [
-            randomUUID(),
-            implementationId,
-            repo.id,
-            repo.name,
-            repo.revision,
-            repo.baseBranch,
-            repo.baseCommit,
-            projectId,
-            prepared.orgId,
-            repo.identity,
-          ],
+      if (!linked.rowCount)
+        fail(
+          409,
+          "Il repository è cambiato durante l’avvio. Ricarica il progetto.",
         );
-        if (!linked.rowCount)
-          fail(
-            409,
-            "Il repository è cambiato durante la clonazione. Ricarica il progetto.",
-          );
-      }
-      await appendImplementationMessage(db, {
-        id: randomUUID(),
-        implementationId,
-        role: "user",
-        cycle: 0,
-        kind: "brief",
-        content:
-          input.instructions.trim() ||
-          `Implementa il ticket: ${ticket.subject}`.slice(0, 12_000),
-      });
-      await appendImplementationCheckpoint(db, {
-        id: randomUUID(),
-        implementationId,
-        jobId,
-        cycle: 0,
-        phase: "prepare",
-        status: "completed",
-        summary: `Workspace clonato per ${clonedRepos.length} repository sul branch ${prepared.branchName}.`,
-        payload: {
-          repositories: clonedRepos.map((r) => ({
-            id: r.id,
-            baseCommit: r.baseCommit,
-          })),
-        },
-      });
-      await projectAudit(
-        db,
-        actor,
-        "project.implementation.created",
-        projectId,
-        {
-          implementationId,
-        },
-      );
-      await enqueueJob(db, {
-        jobId,
-        orgId: prepared.orgId,
-        projectId,
-        implementationId,
-        ownerId: actor,
-        kind: "initial",
-        timeoutMs: prepared.timeoutMs,
-      });
-      readyToCommit = true;
-    }, database);
-  } catch (error) {
-    // After COMMIT has been attempted, losing the acknowledgement does not
-    // prove rollback. A committed job may already own the workspace.
-    if (!readyToCommit)
-      await removeImplementationWorkspace(
-        prepared.orgId,
-        projectId,
-        implementationId,
-      ).catch(() => undefined);
-    throw error;
-  }
-
+    }
+    await appendImplementationMessage(db, {
+      id: randomUUID(),
+      implementationId,
+      role: "user",
+      cycle: 0,
+      kind: "brief",
+      content:
+        input.instructions.trim() ||
+        `Implementa il ticket: ${ticket.subject}`.slice(0, 12_000),
+    });
+    await projectAudit(db, actor, "project.implementation.created", projectId, {
+      implementationId,
+    });
+    await enqueueJob(db, {
+      jobId,
+      orgId: prepared.orgId,
+      projectId,
+      implementationId,
+      ownerId: actor,
+      kind: "initial",
+      timeoutMs: prepared.timeoutMs,
+      gitTokens: gitTokens?.filter((token) =>
+        prepared.repoTargets.some(
+          (r) => r.id === token.repositoryId && r.temporary,
+        ),
+      ),
+    });
+    return implementationId;
+  }, database);
   kickImplementationScheduler();
-  return getImplementationDetail(
-    actor,
-    projectId,
-    implementationId,
-    prepared.orgId,
-  );
+  return getImplementationDetail(actor, projectId, acceptedId, prepared.orgId);
 }
 
 async function enqueueOwnerJob(params: {
@@ -524,6 +460,7 @@ async function enqueueOwnerJob(params: {
   revision: number;
   kind: "followup" | "resume";
   phase?: "supervisor";
+  gitTokens?: ImplementationCreate["gitTokens"];
   prepare: (
     db: PoolClient,
     row: StoredImplementationRow,
@@ -570,6 +507,7 @@ async function enqueueOwnerJob(params: {
       kind: params.kind,
       timeoutMs: row.timeout_ms,
       resumeFromSeq,
+      gitTokens: row.current_phase === "prepare" ? params.gitTokens : undefined,
     });
     return { orgId };
   }, database);
@@ -602,6 +540,7 @@ export async function followupImplementation(
     phase: "supervisor",
     prepare: async (db, row) => {
       if (
+        row.current_phase === "prepare" ||
         row.state === "queued" ||
         row.state === "running" ||
         row.state === "pushing" ||
@@ -665,6 +604,7 @@ export async function resumeImplementation(
     implementationId,
     revision: input.revision,
     kind: "resume",
+    gitTokens: input.gitTokens,
     prepare: async (db, row) => {
       if (
         row.state !== "paused" &&
@@ -690,6 +630,7 @@ export async function resumeImplementation(
       await db.query(
         `UPDATE forgia_implementation
          SET state = 'queued',
+             prepared_repositories=CASE WHEN current_phase='prepare' THEN 0 ELSE prepared_repositories END,
              default_provider = $2, default_model = $3, role_models = $4::jsonb,
              last_error_code = NULL, workspace_expire_at = NULL, artifacts_expire_at = NULL,
              revision = revision + 1, updated_at = now()
@@ -774,17 +715,26 @@ export async function cancelImplementation(
       projectId,
       { implementationId },
     );
-    const cancelled = await db.query<{ lease_token: string | null }>(
+    const cancelled = await db.query<{
+      id: string;
+      lease_token: string | null;
+    }>(
       `UPDATE public.forgia_implementation_job
      SET cancel_requested = true,
          state = CASE WHEN state = 'queued' THEN 'cancelled' ELSE state END,
          finished_at = CASE WHEN state = 'queued' THEN now() ELSE finished_at END,
          updated_at = now()
-     WHERE organization_id = $1 AND implementation_id = $2 AND state IN ('queued', 'running') RETURNING lease_token`,
+     WHERE organization_id = $1 AND implementation_id = $2 AND state IN ('queued', 'running') RETURNING id,lease_token`,
       [orgId, implementationId],
     );
-    return { orgId, token: cancelled.rows[0]?.lease_token };
+    return {
+      orgId,
+      jobId: cancelled.rows[0]?.id,
+      token: cancelled.rows[0]?.lease_token,
+    };
   }, database);
+  if (res.jobId) forgetGitTokens(res.jobId);
+  if (res.token) cancelLocalPreparation(res.token);
   const stepId = res.token ? activeStepIdForLease(res.token) : undefined;
   if (stepId) await abortImplStep(stepId);
   emitImplementationEvent(res.orgId, implementationId, {
@@ -838,8 +788,9 @@ export async function updateImplementationBranch(
       await db.query<{
         repository_id: string | null;
         workspace_generation: string | null;
+        workspace_resource: string | null;
       }>(
-        "SELECT repository_id,workspace_generation FROM forgia_implementation_repo WHERE implementation_id = $1",
+        "SELECT repository_id,workspace_generation,workspace_resource FROM forgia_implementation_repo WHERE implementation_id = $1",
         [implementationId],
       )
     ).rows;
@@ -853,6 +804,7 @@ export async function updateImplementationBranch(
           implementationId,
           repo.repository_id,
           repo.workspace_generation,
+          repo.workspace_resource,
         );
         if (await workspaceExists(wsDir)) {
           await switchWorkspaceBranch(wsDir, input.branchName);
@@ -891,7 +843,7 @@ export async function deleteImplementation(
   revision: number,
 ) {
   const database = getDatabase();
-  const stepId = await transaction(async (db) => {
+  const retired = await transaction(async (db) => {
     const { orgId: currentOrg, row } = await lockOwnerImplementation(
       db,
       actor,
@@ -913,12 +865,12 @@ export async function deleteImplementation(
     await projectAudit(db, actor, "project.implementation.deleted", projectId, {
       implementationId,
     });
-    const token = (
-      await db.query<{ lease_token: string }>(
-        "SELECT lease_token FROM public.forgia_implementation_job WHERE organization_id=$1 AND implementation_id=$2 AND state='running' FOR UPDATE",
+    const job = (
+      await db.query<{ id: string; lease_token: string | null }>(
+        "SELECT id,lease_token FROM public.forgia_implementation_job WHERE organization_id=$1 AND implementation_id=$2 AND state IN ('queued','running') FOR UPDATE",
         [currentOrg, implementationId],
       )
-    ).rows[0]?.lease_token;
+    ).rows[0];
     await db.query(
       `UPDATE public.forgia_implementation_job
        SET cancel_requested=true, state='cancelled', finished_at=now(),
@@ -926,8 +878,12 @@ export async function deleteImplementation(
        WHERE organization_id=$1 AND implementation_id=$2 AND state IN ('queued','running')`,
       [currentOrg, implementationId],
     );
-    return token ? activeStepIdForLease(token) : undefined;
+    return job;
   }, database);
+  if (retired) forgetGitTokens(retired.id);
+  const stepId = retired?.lease_token
+    ? activeStepIdForLease(retired.lease_token)
+    : undefined;
   if (stepId) await abortImplStep(stepId);
   return { ok: true as const };
 }

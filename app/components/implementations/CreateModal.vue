@@ -161,6 +161,7 @@ function parseOptionalBound(raw: string, min: number, max: number) {
   return num;
 }
 
+let pendingRequest: { signature: string; id: string } | undefined;
 async function submit() {
   formError.value = "";
   if (!selectedConnectionId.value) {
@@ -229,7 +230,7 @@ async function submit() {
     return;
   }
 
-  const created = await create({
+  const payload = {
     connectionId: selectedConnectionId.value,
     ticketId: ticketId.value.trim(),
     repositoryIds: selectedRepoIds.value,
@@ -249,9 +250,17 @@ async function submit() {
       : {}),
     ai: selectedAi,
     ...(Object.keys(roleModels).length ? { roleModels } : {}),
+  };
+  const signature = JSON.stringify(payload);
+  if (pendingRequest?.signature !== signature)
+    pendingRequest = { signature, id: crypto.randomUUID() };
+  const created = await create({
+    ...payload,
+    requestId: pendingRequest.id,
     ...(gitTokens.length ? { gitTokens } : {}),
   });
   if (created) {
+    pendingRequest = undefined;
     transientTokens.value = {};
     ticketId.value = "";
     branchName.value = "";

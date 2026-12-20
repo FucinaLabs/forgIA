@@ -1,10 +1,11 @@
+import { verifyCloneQueue } from "./implementation-clones";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import type pg from "pg";
 import type { APIRequestContext } from "@playwright/test";
 
-// The first transaction, HTTPS ticket fetch and Git clone must run without
+// The first transaction and HTTPS ticket fetch must run without
 // this lock. Change the grant just as the final transaction tries to take it.
 export async function verifyImplementationPreparation(
   db: pg.Pool,
@@ -132,4 +133,5 @@ export async function verifyImplementationPreparation(
     );
     await db.query("DELETE FROM forgia_client WHERE id=$1", [target]);
   }
+  await verifyCloneQueue(db, admin, projectId, connectionId, repositoryId);
 }

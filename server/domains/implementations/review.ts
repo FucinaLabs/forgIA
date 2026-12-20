@@ -50,6 +50,7 @@ export async function captureDiffSnapshots(
         job.implementation_id,
         repo.repository_id,
         repo.workspace_generation,
+        repo.workspace_resource,
       );
       job.signal?.throwIfAborted();
       const snapshot = await readWorkspaceDiff(
@@ -173,6 +174,7 @@ export async function verifyReviewTrees(
         job.implementation_id,
         repo.repository_id,
         repo.workspace_generation,
+        repo.workspace_resource,
       );
       await verifiedWorkspaceTree(
         dir,
@@ -208,6 +210,7 @@ export async function lockReviewEvidence(
       !stats.diffDigest ||
       row.repository_id !== repo.repository_id ||
       row.base_commit !== repo.base_commit ||
+      row.workspace_resource !== repo.workspace_resource ||
       row.workspace_generation !== repo.workspace_generation ||
       row.diff_artifact_id !== repo.diff_artifact_id ||
       row.has_diff_artifact !== repo.has_diff_artifact ||
@@ -291,6 +294,7 @@ export async function prepareReviewedPublication(
       implementationId,
       repo.repository_id,
       repo.workspace_generation,
+      repo.workspace_resource,
     );
     if (!(await workspaceExists(dir)))
       return { repo, errorCode: "workspace-missing" } as const;

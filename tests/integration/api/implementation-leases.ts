@@ -35,7 +35,13 @@ import { readEncryptedDiffArtifact } from "../../../server/domains/implementatio
 import type { StoredImplementationRepoRow } from "../../../server/domains/implementations/store";
 import type { ImplStepInput } from "../../../shared/schemas/implementations";
 
-type Fixture = { impl: string; job: string; workspace: string; link: string };
+type Fixture = {
+  resource: string | null;
+  impl: string;
+  job: string;
+  workspace: string;
+  link: string;
+};
 type Step = { input: ImplStepInput; response: ServerResponse };
 
 export async function verifyLeaseFencing(
@@ -480,6 +486,7 @@ export async function verifyLeaseFencing(
       coded.impl,
       repoId,
       link.workspace_generation,
+      link.workspace_resource,
     );
     assert.equal(
       await readFile(join(committed, "a.txt"), "utf8"),
@@ -719,6 +726,7 @@ export async function verifyLeaseFencing(
             fixture.impl,
             repoId,
             writer.input.stepId,
+            fixture.resource,
           ),
         ),
         { code: "ENOENT" },

@@ -30,6 +30,7 @@ export const implementationStateSchema = z.enum([
 type ImplementationState = z.infer<typeof implementationStateSchema>;
 
 const implementationPhaseSchema = z.enum([
+  "prepare",
   "supervisor",
   "planner",
   "coder",
@@ -191,6 +192,7 @@ const implementationTransientGitTokenSchema = z.strictObject({
 });
 
 export const implementationCreateSchema = z.strictObject({
+  requestId: z.uuid().optional(),
   connectionId: z.uuid(),
   ticketId: implementationTicketIdSchema,
   repositoryIds: z
@@ -238,7 +240,7 @@ export const implementationCreateSchema = z.strictObject({
     .min(implementationLimits.minArtifactRetentionDays)
     .max(implementationLimits.maxArtifactRetentionDays)
     .optional(),
-  // Ephemeral only: consumed in-memory during immediate clone, never stored in DB or queue.
+  // Scoped to the queued job, only in local memory.
   gitTokens: z
     .array(implementationTransientGitTokenSchema)
     .max(implementationLimits.maxRepositories)
@@ -297,6 +299,10 @@ export const implementationCommandSchema = z.discriminatedUnion("action", [
   }),
   z.strictObject({
     action: z.literal("resume"),
+    gitTokens: z
+      .array(implementationTransientGitTokenSchema)
+      .max(implementationLimits.maxRepositories)
+      .optional(),
     revision: versionSchema,
     ai: implementationAiSelectionSchema.optional(),
     roleModels: implementationRoleModelsSchema.optional(),
@@ -480,6 +486,12 @@ export function implementationErrorMessage(code: unknown): string {
       return "Il workspace contiene troppi file o cartelle. Verifica i repository e i file generati prima di riprendere.";
     case "workspace-depth":
       return "Il workspace supera la profondità massima delle cartelle. Verifica i percorsi prima di riprendere.";
+    case "git-token-required":
+      return "Il token Git temporaneo non è più disponibile. Inseriscilo di nuovo per riprendere la preparazione.";
+    case "git-auth":
+      return "Git ha rifiutato l’accesso. Verifica le credenziali e i permessi prima di riprendere.";
+    case "git-clone-timeout":
+      return "Tempo di clonazione esaurito. Verifica la connessione Git e riprendi la preparazione.";
     case "git-clone-failed":
       return implementationErrorMessages.gitCloneFailed;
     case "git-push-failed":
@@ -506,7 +518,7 @@ export interface ImplementationRepoRecord {
   repositoryId: string | null;
   repositoryName: string;
   baseBranch: string;
-  baseCommit: string;
+  baseCommit: string | null;
   headCommit: string | null;
   pushState: ImplementationRepoPushState;
   pushedBranch: string | null;
@@ -577,6 +589,7 @@ export interface ImplementationSummary {
   branchName: string;
   state: ImplementationState;
   currentPhase: ImplementationPhase;
+  preparedRepositories: number;
   cycleCount: number;
   maxReviewCycles: number;
   repositoryCount: number;
@@ -615,6 +628,7 @@ export interface ImplementationDetail {
   state: ImplementationState;
   revision: number;
   currentPhase: ImplementationPhase;
+  preparedRepositories: number;
   cycleCount: number;
   maxReviewCycles: number;
   timeoutMs: number;

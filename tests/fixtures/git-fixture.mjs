@@ -2,7 +2,7 @@
 import https from "node:https";
 import { jiraFixture } from "./jira-fixture.mjs";
 import { randomUUID } from "node:crypto";
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { execFileSync, spawn } from "node:child_process";
 const aiLogins = new Map();
 let waitingForRotation;
@@ -44,6 +44,7 @@ git(["branch", "develop"]);
 for (const name of [
   "public",
   "private",
+  "preparation",
   "migrated",
   "slow",
   "clone-fails",
@@ -810,8 +811,27 @@ https
         res.end("ok");
         return;
       }
+      const preparation = url.pathname.startsWith("/preparation.git/");
+      if (preparation && url.pathname.endsWith("/info/refs")) {
+        if (existsSync("/tmp/hold-preparation")) {
+          writeFileSync("/tmp/seen-preparation", "waiting");
+          for (
+            let index = 0;
+            index < 600 &&
+            !res.destroyed &&
+            existsSync("/tmp/hold-preparation");
+            index++
+          )
+            await new Promise((resolve) => setTimeout(resolve, 50));
+          if (res.destroyed) return;
+        }
+        if (existsSync("/tmp/fail-preparation")) {
+          res.writeHead(503).end("fixture-remote-secret");
+          return;
+        }
+      }
       if (
-        url.pathname.startsWith("/private.git") &&
+        (preparation || url.pathname.startsWith("/private.git")) &&
         Buffer.from(
           (req.headers.authorization || "").replace(/^Basic /, ""),
           "base64",

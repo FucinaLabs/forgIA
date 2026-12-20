@@ -2384,5 +2384,12 @@
   "Revisione approvata.": "Review approved.",
   "Correzioni richieste.": "Changes requested.",
   "Repository clonati": "Cloned repositories",
-  "Carica checkpoint precedenti": "Load earlier checkpoints"
+  "Carica checkpoint precedenti": "Load earlier checkpoints",
+  "Repository clonati {count} di {total}": "Cloned {count} of {total} repositories",
+  "Il token Git temporaneo non è più disponibile. Inseriscilo di nuovo per riprendere la preparazione.": "The temporary Git token is no longer available. Enter it again to resume preparation.",
+  "Git ha rifiutato l’accesso. Verifica le credenziali e i permessi prima di riprendere.": "Git denied access. Check credentials and permissions before resuming.",
+  "Tempo di clonazione esaurito. Verifica la connessione Git e riprendi la preparazione.": "Cloning timed out. Check the Git connection and resume preparation.",
+  "Il repository è cambiato durante l’avvio. Ricarica il progetto.": "The repository changed during startup. Reload the project.",
+  "La richiesta di avvio è cambiata.": "The start request has changed.",
+  "Impossibile clonare il repository per l’implementazione. Verifica credenziali, branch e connettività Git.": "Cannot clone the implementation repository. Check credentials, branch and Git connectivity."
 }

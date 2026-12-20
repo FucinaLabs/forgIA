@@ -1,3 +1,4 @@
+import { reclaimPreparations } from "./preparation-cleanup";
 import { dueOrganizations, type WorkTarget } from "../../lib/periodic";
 import type { PoolClient } from "pg";
 import {
@@ -141,6 +142,7 @@ async function cleanupOrganizationImplementations(org: {
     org.schema_name,
     org.database_key,
   );
+  await reclaimPreparations(db, org.id);
   // Mark expired workspaces ONLY for published implementations ('pushed').
   // Unpublished implementations (including paused, failed, cancelled) keep workspace
   // and checkpoints until explicit publication or deletion.

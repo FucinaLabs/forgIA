@@ -1,7 +1,10 @@
 import { settlePublication } from "./publication-state";
 import { projectAudit } from "../projects/policy";
 import { randomUUID } from "node:crypto";
-import { hostname } from "node:os";
+import { forgetGitTokens, localSchedulerId } from "./preparation-secrets";
+import { prepareRepositories } from "./preparation";
+import { localPreparation } from "./local-preparation";
+import { reclaimPreparations } from "./preparation-cleanup";
 import type pg from "pg";
 import { getConfig } from "../../lib/config";
 import { recoveryTargets, runPeriodic } from "../../lib/periodic";
@@ -61,7 +64,6 @@ import {
   type StoredImplementationRow,
 } from "./store";
 
-const WORKER_ID = `${hostname()}-${process.pid}`;
 const POLL_INTERVAL_MS = 2_500;
 
 const activeJobs = new Set<string>();
@@ -262,6 +264,7 @@ export async function claimNextFairJob(): Promise<ClaimedJob | null> {
            LEFT JOIN project_load pl ON pl.organization_id = j.organization_id AND pl.project_id = j.project_id
            WHERE j.state = 'queued' AND EXISTS (SELECT 1 FROM public.forgia_serving_organization s WHERE s.id=j.organization_id)
              AND j.cancel_requested = false
+             AND (j.worker_id IS NULL OR j.worker_id=$3 OR j.created_at<now()-interval '30 seconds')
              AND (j.retry_after IS NULL OR j.retry_after <= now())
              AND (SELECT count(*) FROM public.forgia_implementation_job r WHERE r.state='running'
                AND (r.lease_expires_at>now() OR EXISTS (SELECT 1 FROM public.forgia_serving_organization s WHERE s.id=r.organization_id))) < $6
@@ -297,7 +300,7 @@ export async function claimNextFairJob(): Promise<ClaimedJob | null> {
         [
           cfg.maxConcurrentPerOrg,
           cfg.maxConcurrentPerUser,
-          WORKER_ID,
+          localSchedulerId,
           leaseToken,
           leaseSeconds,
           cfg.workers,
@@ -860,36 +863,56 @@ export async function executeClaimedJob(claim: ClaimedJob): Promise<void> {
   const watch = watchLease({ ...claim, access }, claim.deadline_at);
   const job = { ...claim, access, signal: watch.signal };
   let started = false;
+  let preparing = false;
   try {
-    const initial = await withJobLease(
+    preparing = await withJobLease(
       orgDb,
       job,
       async (db, row) => {
-        const repos = (
-          await db.query<StoredImplementationRepoRow>(
-            "SELECT * FROM forgia_implementation_repo WHERE implementation_id = $1 AND push_state <> 'pushed' ORDER BY lower(repository_name), id",
-            [job.implementation_id],
-          )
-        ).rows;
         await db.query(
-          "UPDATE forgia_implementation SET state = 'running', runtime_session_epoch=runtime_session_epoch+1, latest_review=NULL, last_error_code = NULL, revision = revision + 1, updated_at = now() WHERE id = $1",
-          [job.implementation_id],
+          `UPDATE forgia_implementation SET state='running',
+        runtime_session_epoch=runtime_session_epoch+1,latest_review=NULL,last_error_code=NULL,
+        prepared_repositories=CASE WHEN current_phase='prepare' THEN 0 ELSE prepared_repositories END,
+        revision=revision+1,updated_at=now() WHERE id=$1`,
+          [row.id],
         );
-        row.runtime_session_epoch += 1;
-        row.latest_review = null;
-        const knowledge = {
-          projectKnowledge: row.use_project_knowledge
-            ? await listEnabledProjectKnowledge(db, job.project_id)
-            : undefined,
-          organizationKnowledge: row.use_organization_knowledge
-            ? await listEnabledOrganizationKnowledge(db)
-            : undefined,
-        };
-        return { row, repos, knowledge };
+        return row.current_phase === "prepare";
       },
       { initial: true },
     );
     started = true;
+    if (preparing) {
+      emitImplementationEvent(job.organization_id, job.implementation_id, {
+        type: "state",
+        state: "running",
+        phase: "prepare",
+      });
+      await prepareRepositories(orgDb, job, localPreparation(orgDb, job));
+      preparing = false;
+      forgetGitTokens(job.id);
+    }
+    const initial = await withJobLease(orgDb, job, async (db, row) => {
+      const repos = (
+        await db.query<StoredImplementationRepoRow>(
+          "SELECT * FROM forgia_implementation_repo WHERE implementation_id = $1 AND push_state <> 'pushed' ORDER BY lower(repository_name), id",
+          [job.implementation_id],
+        )
+      ).rows;
+      if (
+        row.current_phase === "prepare" ||
+        repos.some((repo) => !repo.base_commit)
+      )
+        throw new AccessRevoked();
+      const knowledge = {
+        projectKnowledge: row.use_project_knowledge
+          ? await listEnabledProjectKnowledge(db, job.project_id)
+          : undefined,
+        organizationKnowledge: row.use_organization_knowledge
+          ? await listEnabledOrganizationKnowledge(db)
+          : undefined,
+      };
+      return { row, repos, knowledge };
+    });
 
     // Verify all workspaces exist before running agents.
     for (const repo of initial.repos) {
@@ -900,6 +923,7 @@ export async function executeClaimedJob(claim: ClaimedJob): Promise<void> {
         job.implementation_id,
         repo.repository_id,
         repo.workspace_generation,
+        repo.workspace_resource,
       );
       if (!(await workspaceExists(wsDir))) {
         await withJobLease(
@@ -1022,6 +1046,8 @@ export async function executeClaimedJob(claim: ClaimedJob): Promise<void> {
   } finally {
     watch.stop();
     activeStepsByLease.delete(job.lease_token);
+    if (preparing)
+      await reclaimPreparations(orgDb, job.organization_id, job.lease_token);
   }
 }
 
@@ -1078,7 +1104,7 @@ async function interruptAttempt(
         implementationId: job.implementation_id,
         jobId: job.id,
         cycle: row.cycle_count,
-        phase: "supervisor",
+        phase: row.current_phase === "prepare" ? "prepare" : "supervisor",
         status: "failed",
         summary: `Interrotto (${code}). Riprendibile dal checkpoint precedente.`,
         payload: { errorCode: code },
@@ -1086,6 +1112,7 @@ async function interruptAttempt(
     },
     { initial: !started, finish: { state: "failed", code } },
   );
+  forgetGitTokens(job.id);
   emitImplementationEvent(job.organization_id, job.implementation_id, {
     type: "error",
     code,

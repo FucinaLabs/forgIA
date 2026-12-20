@@ -268,6 +268,7 @@ const canFollowup = computed(
     !["queued", "running", "pushing", "pushed", "uncertain"].includes(
       data.value.state,
     ) &&
+    data.value.currentPhase !== "prepare" &&
     data.value.workspaceStatus === "active",
 );
 const canResume = computed(
@@ -315,7 +316,7 @@ const canRenameBranch = computed(
     ) &&
     data.value.repositories.every((repo) => repo.pushState !== "pushed"),
 );
-const reposNeedingPushToken = computed(
+const reposNeedingToken = computed(
   () =>
     data.value?.repositories.filter(
       (repo) =>
@@ -348,14 +349,38 @@ async function sendFollowup() {
   else actionError.value = commandError.value;
 }
 
+function enteredTokens() {
+  return reposNeedingToken.value
+    .map((repo) => {
+      if (!repo.repositoryId) return null;
+      const entry = pushTokens.value[repo.repositoryId];
+      return entry?.username && entry?.token
+        ? {
+            repositoryId: repo.repositoryId,
+            username: entry.username,
+            token: entry.token,
+          }
+        : null;
+    })
+    .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+}
+
+const resumeWithTokens = computed(
+  () =>
+    canResume.value &&
+    data.value?.currentPhase === "prepare" &&
+    reposNeedingToken.value.length > 0,
+);
 async function resumeRun() {
   if (!data.value) return;
   actionError.value = "";
   const ok = await command(data.value.id, {
     action: "resume",
+    ...(resumeWithTokens.value ? { gitTokens: enteredTokens() } : {}),
     revision: data.value.revision,
   });
-  if (!ok) actionError.value = commandError.value;
+  if (ok) pushTokens.value = {};
+  else actionError.value = commandError.value;
 }
 
 async function cancelRun() {
@@ -400,19 +425,7 @@ async function confirmPush() {
   )
     return;
   actionError.value = "";
-  const gitTokens = reposNeedingPushToken.value
-    .map((repo) => {
-      if (!repo.repositoryId) return null;
-      const entry = pushTokens.value[repo.repositoryId];
-      return entry?.username && entry?.token
-        ? {
-            repositoryId: repo.repositoryId,
-            username: entry.username,
-            token: entry.token,
-          }
-        : null;
-    })
-    .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+  const gitTokens = enteredTokens();
   const ok = await command(data.value.id, {
     action: "push",
     revision: pushRevision.value,
@@ -495,11 +508,30 @@ function downloadPatchUrl(repo: ImplementationRepoRecord) {
           :icon="statusMeta(data.state).icon"
         >
           {{ statusMeta(data.state).label }}
-          <template v-if="livePhase">
+          <template v-if="data.currentPhase === 'prepare'">
+            · {{ tx("Preparazione") }}
+          </template>
+          <template v-else-if="livePhase && livePhase !== 'prepare'">
             · {{ timelineLabel(livePhase, tx) }}</template
           >
         </AppStatusBadge>
-        <AppStatusBadge status="neutral" icon="i-lucide-repeat">
+        <span
+          v-if="data.currentPhase === 'prepare' && data.state === 'running'"
+          role="status"
+          class="ds-type-metadata"
+        >
+          {{
+            tx("Repository clonati {count} di {total}", {
+              count: data.preparedRepositories,
+              total: data.repositories.length,
+            })
+          }}
+        </span>
+        <AppStatusBadge
+          v-if="data.currentPhase !== 'prepare'"
+          status="neutral"
+          icon="i-lucide-repeat"
+        >
           {{ tx("Cicli") }} {{ data.cycleCount }}/{{ data.maxReviewCycles }}
         </AppStatusBadge>
         <UButton
@@ -514,7 +546,7 @@ function downloadPatchUrl(repo: ImplementationRepoRecord) {
           {{ tx("Annulla") }}
         </UButton>
         <UButton
-          v-if="canResume"
+          v-if="canResume && !resumeWithTokens"
           size="sm"
           icon="i-lucide-play"
           :loading="commandBusy"
@@ -588,6 +620,44 @@ function downloadPatchUrl(repo: ImplementationRepoRecord) {
         "
       />
 
+      <form
+        v-if="resumeWithTokens"
+        class="ds-stack-group"
+        @submit.prevent="resumeRun"
+      >
+        <div
+          v-for="repo in reposNeedingToken"
+          :key="`resume-tok-${repo.id}`"
+          class="ds-stack-related"
+        >
+          <p class="ds-type-metadata ds-text-muted">
+            {{
+              tx(
+                "Credenziali temporanee solo in memoria per il clone del repository privato:",
+              )
+            }}
+            {{ repo.repositoryName }}
+          </p>
+          <div class="grid grid-cols-1 md:grid-cols-2 ds-gap-compact">
+            <AppInput
+              required
+              v-model="pushTokenEntry(repo.repositoryId!).username"
+              :placeholder="tx('Utente Git')"
+            />
+            <AppInput
+              required
+              v-model="pushTokenEntry(repo.repositoryId!).token"
+              type="password"
+              :placeholder="tx('Token temporaneo')"
+            />
+          </div>
+        </div>
+        <AppFormActions>
+          <UButton type="submit" icon="i-lucide-play" :loading="commandBusy">{{
+            tx("Riprendi")
+          }}</UButton>
+        </AppFormActions>
+      </form>
       <AppSection
         :title="`#${data.externalTicketId} · ${data.ticketSnapshot.title}`"
         :description="`${tx('Branch condiviso')}: ${data.branchName}`"
@@ -909,7 +979,7 @@ function downloadPatchUrl(repo: ImplementationRepoRecord) {
             />
           </UFormField>
           <div
-            v-for="repo in reposNeedingPushToken"
+            v-for="repo in reposNeedingToken"
             :key="`push-tok-${repo.id}`"
             class="ds-stack-related"
           >

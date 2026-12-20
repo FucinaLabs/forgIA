@@ -13,7 +13,11 @@ import { ImplRuntimeError } from "./transport";
 type Outcome = Pick<ImplementationPatchCheck, "exitCode" | "status">;
 type ReviewedRepository = Pick<
   StoredImplementationRepoRow,
-  "repository_id" | "base_commit" | "workspace_generation" | "diff_stats"
+  | "repository_id"
+  | "base_commit"
+  | "workspace_generation"
+  | "workspace_resource"
+  | "diff_stats"
 >;
 
 async function executeCheck(
@@ -52,6 +56,7 @@ export async function inspectPatch(
     job.implementation_id,
     repositoryId,
     repo.workspace_generation,
+    repo.workspace_resource,
   );
   const mode = getConfig().implementation.patchCheck;
   const startedAt = new Date().toISOString();

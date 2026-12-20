@@ -256,7 +256,17 @@ The multi-agent implementation module runs on a dedicated pool (`impl-coordinato
 
 Use identical admission limits on all application replicas. A new implementation, follow-up or resume must fit all four outstanding limits. If any limit is reached, the request returns HTTP 429. Wait for a job to finish before submitting again. Lowering a limit does not cancel existing work. Jobs keep their place through retries and running cancellations until the worker stops or the lease is recovered. Paused and completed jobs do not count.
 
-The application checks before contacting the ticket provider and again when committing the job. Simultaneous requests can still prepare repositories before one is refused. Allow disk space for these copies and for retained workspaces.
+### Implementation preparation and recovery
+
+The start API checks capacity before fetching the ticket and again when committing the job. A successful response identifies a durable implementation. It does not guarantee Git access. For safe request replay, send the same optional UUID `requestId` and unchanged input. The key is scoped to the author and project for the life of the implementation. A different payload returns 409. Temporary tokens are excluded. Use Resume to provide new tokens.
+
+While `currentPhase` is `prepare`, the scheduler shows the queue position or the number of repositories cloned in this attempt. Each running job uses one slot and clones its repositories sequentially. The job timeout starts at first assignment and includes cloning. Each Git clone command has a three-minute limit. A lease expires after 90 seconds without renewal. After an interruption the scheduler can retry the same job after five seconds, up to three attempts with the original deadline. An explicit cancellation or Git error requires an authorized resume.
+
+Saved credentials are read at execution. Temporary tokens stay in the receiving process for up to 30 minutes. Jobs with tokens prefer that scheduler for the first 30 seconds. A restart, expiration, or assignment to another replica can require entering the tokens again. In that case open the implementation, supply the missing credentials and choose Resume. Verify credentials and the reference branch for other Git failures. A changed repository identity or ticket link requires a new implementation.
+
+All repositories become usable together. A failed initial preparation starts over on resume. After acceptance, resuming uses the selected workspace. Keep enough space for provisional checkouts as well as accepted versions. The local executor uses a separate resource ID for each attempt under both `impl-workspaces` and `forgia-files/impl-git`. Migration 076 adds the preparation phase, nullable base commits before acceptance and an organization cleanup journal. Existing workspaces keep their paths. Drain existing work and upgrade all application replicas together.
+
+After a database interruption, restore connectivity and let the scheduler reconcile leases. If cleanup is delayed, check volume permissions, free space and the organization's `forgia_preparation_cleanup` rows. The cleanup pass retries retired resources in batches. A committed workspace consumes its journal entry atomically. Preserve both volumes and the database together if the outcome is unclear. Never delete checkout directories manually based on age.
 
 Tool budgets count calls as they begin execution, including failures and final submissions. A follow-up prompt within the same interview turn or implementation step shares the remaining allowance. If a call exceeds the limit, the worker rejects it before execution and fails the turn or step with `tool-limit`. Leave room for the final proposal or report when setting small limits.
 

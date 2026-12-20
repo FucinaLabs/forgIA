@@ -60,6 +60,7 @@ export function configureOrganizationMigrations(
     "067_implementation_recovery_index.sql",
     "069_directory_sync.sql",
     "074_work_triggers.sql",
+    "076_implementation_preparation.sql",
   ]);
   expectedBusinessMigrations = companyNames.size;
   const installationNames = new Set([

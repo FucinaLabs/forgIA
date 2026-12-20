@@ -52,6 +52,7 @@ export interface StoredImplementationRow {
   branch_name: string;
   state: ImplementationDetail["state"];
   revision: number;
+  prepared_repositories: number;
   current_phase: ImplementationDetail["currentPhase"];
   cycle_count: number;
   max_review_cycles: number;
@@ -95,6 +96,7 @@ export interface StoredImplementationRepoRow {
   diff_stats: ImplementationRepoRecord["diffStats"];
   has_diff_artifact: boolean;
   workspace_generation: string | null;
+  workspace_resource?: string | null;
   diff_artifact_id: string | null;
   last_error_code: string | null;
   has_saved_credential?: boolean;
@@ -481,6 +483,7 @@ export async function listImplementations(
         ticket_title: string;
         branch_name: string;
         state: ImplementationSummary["state"];
+        prepared_repositories: number;
         current_phase: ImplementationSummary["currentPhase"];
         cycle_count: number;
         max_review_cycles: number;
@@ -493,7 +496,7 @@ export async function listImplementations(
         `SELECT i.id, i.owner_id, coalesce(u.name, 'Utente rimosso') AS owner_name,
                 i.connection_id::text, i.external_ticket_id,
                 coalesce(i.ticket_snapshot->>'title', i.external_ticket_id) AS ticket_title,
-                i.branch_name, i.state, i.current_phase, i.cycle_count, i.max_review_cycles,
+                i.branch_name, i.state, i.current_phase, i.prepared_repositories, i.cycle_count, i.max_review_cycles,
                 (SELECT count(*)::int FROM forgia_implementation_repo r WHERE r.implementation_id = i.id) AS repo_count,
                 (SELECT count(*)::int FROM forgia_implementation_repo r WHERE r.implementation_id = i.id AND r.push_state = 'pushed') AS pushed_repo_count,
                 i.workspace_status, i.created_at, i.updated_at
@@ -526,6 +529,7 @@ export async function listImplementations(
         branchName: row.branch_name,
         state: row.state,
         currentPhase: row.current_phase,
+        preparedRepositories: row.prepared_repositories,
         cycleCount: row.cycle_count,
         maxReviewCycles: row.max_review_cycles,
         repositoryCount: row.repo_count,
@@ -684,6 +688,7 @@ export async function getImplementationDetail(
     state: data.row.state,
     revision: data.row.revision,
     currentPhase: data.row.current_phase,
+    preparedRepositories: data.row.prepared_repositories,
     cycleCount: data.row.cycle_count,
     maxReviewCycles: data.row.max_review_cycles,
     timeoutMs: data.row.timeout_ms,

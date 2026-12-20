@@ -19,9 +19,20 @@ import {
   consumeSseStream,
   type ImplementationRole,
 } from "../../../shared/schemas/implementations";
+import {
+  LeaseInterrupted,
+  withJobLease,
+  acknowledgeCancellation,
+  leaseSeconds,
+  type JobLease,
+} from "./lease";
+import { watchLease } from "./lease-watch";
+import { recoverExpiredLeases } from "./lease-recovery";
+export { recoverExpiredLeases };
 import { captureDiffSnapshots } from "./review";
 import { emitImplementationEvent } from "./events";
 import {
+  abortImplStep,
   executeImplStep,
   ImplRuntimeError,
   openImplStepStream,
@@ -35,29 +46,19 @@ import {
 } from "./store";
 
 const WORKER_ID = `${hostname()}-${process.pid}`;
-const LEASE_SECONDS = 90;
-const HEARTBEAT_INTERVAL_MS = 20_000;
 const POLL_INTERVAL_MS = 2_500;
 
 const activeJobs = new Set<string>();
-const activeStepsByImpl = new Map<string, string>();
+const activeStepsByLease = new Map<string, string>();
 let schedulerTimer: ReturnType<typeof setInterval> | undefined;
 let pumping = false;
 
-export function activeStepIdForImplementation(
-  implementationId: string,
-): string | undefined {
-  return activeStepsByImpl.get(implementationId);
+export function activeStepIdForLease(token: string): string | undefined {
+  return activeStepsByLease.get(token);
 }
 
-interface ClaimedJob {
-  id: string;
-  organization_id: string;
-  project_id: string;
-  implementation_id: string;
-  owner_id: string;
+interface ClaimedJob extends JobLease {
   kind: "initial" | "followup" | "resume";
-  lease_token: string;
   deadline_at: Date;
   attempts: number;
   max_attempts: number;
@@ -66,141 +67,6 @@ interface ClaimedJob {
 }
 
 let lastStaleSweepAt = 0;
-
-async function openOrgDbForId(organizationId: string) {
-  const org = (
-    await getRootDatabase().query<{ schema_name: string }>(
-      "SELECT schema_name FROM public.forgia_organization WHERE id = $1",
-      [organizationId],
-    )
-  ).rows[0];
-  if (!org) return null;
-  return getOrganizationDatabase(organizationId, org.schema_name);
-}
-
-async function syncTerminalExpiredJob(row: {
-  organization_id: string;
-  implementation_id: string;
-  state: "failed" | "cancelled";
-}) {
-  const orgDb = await openOrgDbForId(row.organization_id);
-  if (!orgDb) return;
-  const nextState = row.state === "cancelled" ? "cancelled" : "failed";
-  const errorCode = row.state === "cancelled" ? "cancelled" : "worker-failed";
-  const updated = await transaction(async (db) => {
-    const rowUpdated = (
-      await db.query<{ cycle_count: number }>(
-        `UPDATE forgia_implementation
-         SET state = $2,
-             current_phase = CASE WHEN $2 = 'failed' THEN 'awaiting_user' ELSE current_phase END,
-             last_error_code = $3,
-             workspace_expire_at = NULL,
-             artifacts_expire_at = CASE
-               WHEN artifact_retention_unpushed_days > 0 THEN now() + make_interval(days => artifact_retention_unpushed_days)
-               ELSE NULL
-             END,
-             revision = revision + 1,
-             updated_at = now()
-         WHERE id = $1 AND state = 'running'
-         RETURNING cycle_count`,
-        [row.implementation_id, nextState, errorCode],
-      )
-    ).rows[0];
-    if (!rowUpdated) return null;
-    await appendImplementationMessage(db, {
-      id: randomUUID(),
-      implementationId: row.implementation_id,
-      role: "system",
-      cycle: rowUpdated.cycle_count,
-      kind: "status",
-      content:
-        nextState === "cancelled"
-          ? "Esecuzione annullata dopo scadenza del lease. Workspace e checkpoint sono conservati."
-          : "Esecuzione interrotta dopo il numero massimo di tentativi (lease scaduto). Workspace e checkpoint sono conservati per la ripresa.",
-    });
-    return rowUpdated;
-  }, orgDb);
-  if (!updated) return;
-  emitImplementationEvent(row.implementation_id, {
-    type: "state",
-    state: nextState,
-    code: errorCode,
-  });
-}
-
-async function syncRequeuedExpiredJob(row: {
-  organization_id: string;
-  implementation_id: string;
-}) {
-  const orgDb = await openOrgDbForId(row.organization_id);
-  if (!orgDb) return;
-  const res = await orgDb.query(
-    `UPDATE forgia_implementation
-     SET state = 'queued',
-         revision = revision + 1,
-         updated_at = now()
-     WHERE id = $1 AND state = 'running'`,
-    [row.implementation_id],
-  );
-  if (res.rowCount) {
-    emitImplementationEvent(row.implementation_id, {
-      type: "state",
-      state: "queued",
-    });
-  }
-}
-
-export async function recoverExpiredLeases(): Promise<void> {
-  const root = getRootDatabase();
-  // Return crashed/orphaned running jobs back to queued (up to max_attempts) or mark terminal AND sync org row.
-  const expired = (
-    await root.query<{
-      organization_id: string;
-      implementation_id: string;
-      state: "queued" | "failed" | "cancelled";
-    }>(
-      `UPDATE public.forgia_implementation_job
-       SET state = CASE
-             WHEN cancel_requested = true THEN 'cancelled'
-             WHEN attempts < max_attempts THEN 'queued'
-             ELSE 'failed'
-           END,
-           worker_id = NULL,
-           lease_token = NULL,
-           lease_expires_at = NULL,
-           retry_after = CASE
-             WHEN cancel_requested = false AND attempts < max_attempts THEN now() + interval '5 seconds'
-             ELSE retry_after
-           END,
-           error_code = CASE
-             WHEN cancel_requested = true THEN 'cancelled'
-             WHEN attempts >= max_attempts THEN 'worker-failed'
-             ELSE error_code
-           END,
-           finished_at = CASE
-             WHEN attempts >= max_attempts OR cancel_requested = true THEN now()
-             ELSE finished_at
-           END,
-           updated_at = now()
-       WHERE state = 'running' AND lease_expires_at IS NOT NULL AND lease_expires_at < now()
-       RETURNING organization_id, implementation_id, state`,
-    )
-  ).rows;
-  for (const row of expired) {
-    if (row.state === "queued") {
-      await syncRequeuedExpiredJob({
-        organization_id: row.organization_id,
-        implementation_id: row.implementation_id,
-      }).catch(() => undefined);
-    } else {
-      await syncTerminalExpiredJob({
-        organization_id: row.organization_id,
-        implementation_id: row.implementation_id,
-        state: row.state,
-      }).catch(() => undefined);
-    }
-  }
-}
 
 export async function recoverStaleImplementations(
   force = false,
@@ -264,20 +130,24 @@ export async function recoverStaleImplementations(
       const queuedRows = (
         await orgDb.query<{ id: string; cycle_count: number }>(
           `SELECT id, cycle_count FROM forgia_implementation
-           WHERE state = 'queued' AND updated_at < now() - interval '2 minutes'`,
+           WHERE state = 'queued' AND updated_at < now() - interval '2 minutes'
+             AND NOT EXISTS (SELECT 1 FROM public.forgia_implementation_job j WHERE j.organization_id=$1
+               AND j.implementation_id=forgia_implementation.id AND j.state IN ('queued','running')) LIMIT 64`,
+          [org.id],
         )
       ).rows;
       for (const q of queuedRows) {
-        const activeJob = (
-          await root.query<{ id: string }>(
-            `SELECT id FROM public.forgia_implementation_job
-             WHERE organization_id = $1 AND implementation_id = $2 AND state IN ('queued', 'running')
-             LIMIT 1`,
-            [org.id, q.id],
-          )
-        ).rows[0];
-        if (activeJob) continue;
         const paused = await transaction(async (db) => {
+          const stale = await db.query(
+            "SELECT id FROM forgia_implementation WHERE id=$1 AND state='queued' AND updated_at < now()-interval '2 minutes' FOR UPDATE",
+            [q.id],
+          );
+          if (!stale.rowCount) return false;
+          const active = await db.query(
+            "SELECT id FROM public.forgia_implementation_job WHERE organization_id=$1 AND implementation_id=$2 AND state IN ('queued','running') LIMIT 1",
+            [org.id, q.id],
+          );
+          if (active.rowCount) return false;
           const res = await db.query(
             `UPDATE forgia_implementation
              SET state = 'paused', last_error_code = 'worker-failed',
@@ -379,37 +249,13 @@ export async function claimNextFairJob(): Promise<ClaimedJob | null> {
           cfg.maxConcurrentPerUser,
           WORKER_ID,
           leaseToken,
-          LEASE_SECONDS,
+          leaseSeconds,
           cfg.workers,
         ],
       )
     ).rows[0];
     return row ?? null;
   }, root);
-}
-
-async function isCancelRequested(job: ClaimedJob): Promise<boolean> {
-  const row = (
-    await getRootDatabase().query<{ cancel_requested: boolean }>(
-      "SELECT cancel_requested FROM public.forgia_implementation_job WHERE id = $1 AND lease_token = $2",
-      [job.id, job.lease_token],
-    )
-  ).rows[0];
-  return !row || row.cancel_requested;
-}
-
-async function finishJob(
-  job: ClaimedJob,
-  state: "completed" | "failed" | "cancelled",
-  errorCode: string | null = null,
-) {
-  await getRootDatabase().query(
-    `UPDATE public.forgia_implementation_job
-     SET state = $3, error_code = $4, lease_token = NULL, lease_expires_at = NULL,
-         finished_at = now(), updated_at = now()
-     WHERE id = $1 AND lease_token = $2`,
-    [job.id, job.lease_token, state, errorCode],
-  );
 }
 
 function addUsage(
@@ -526,6 +372,7 @@ async function relayStepStream(
       delta?: string;
       tool?: string;
     };
+    if (signal.aborted) return;
     if (
       ev.type === "stage" ||
       ev.type === "text" ||
@@ -535,62 +382,6 @@ async function relayStepStream(
       emitImplementationEvent(implementationId, { ...ev, type: ev.type });
     }
   });
-}
-
-async function recordMessageAndCheckpoint(params: {
-  orgDb: ReturnType<typeof getOrganizationDatabase>;
-  implementationId: string;
-  jobId: string;
-  role: "supervisor" | "planner" | "coder" | "reviewer";
-  cycle: number;
-  kind:
-    | "plan"
-    | "implementation"
-    | "review"
-    | "summary"
-    | "error"
-    | "status"
-    | "task";
-  content: string;
-  metadata?: Record<string, unknown>;
-  phase?: "supervisor" | "planner" | "coder" | "reviewer" | "snapshot";
-  summary?: string;
-  payload?: Record<string, unknown>;
-  updateSql?: string;
-  updateParams?: unknown[];
-}) {
-  return transaction(async (db) => {
-    await appendImplementationMessage(db, {
-      id: randomUUID(),
-      implementationId: params.implementationId,
-      role: params.role,
-      cycle: params.cycle,
-      kind: params.kind,
-      content: params.content,
-      metadata: params.metadata,
-    });
-    if (params.phase && params.summary) {
-      await appendImplementationCheckpoint(db, {
-        id: randomUUID(),
-        implementationId: params.implementationId,
-        jobId: params.jobId,
-        cycle: params.cycle,
-        phase: params.phase,
-        status: "completed",
-        summary: params.summary,
-        payload: params.payload,
-      });
-    }
-    if (params.updateSql) {
-      return (
-        await db.query<StoredImplementationRow>(
-          params.updateSql,
-          params.updateParams,
-        )
-      ).rows[0];
-    }
-    return undefined;
-  }, params.orgDb);
 }
 
 async function applyStepOutcome(params: {
@@ -612,7 +403,7 @@ async function applyStepOutcome(params: {
   const updatedUsage = addUsage(currentRow.usage, output.usage);
 
   if (output.role === "planner") {
-    await transaction(async (db) => {
+    await withJobLease(orgDb, job, async (db) => {
       await appendImplementationMessage(db, {
         id: randomUUID(),
         implementationId: job.implementation_id,
@@ -643,7 +434,7 @@ async function applyStepOutcome(params: {
           ],
         )
       ).rows[0]!;
-    }, orgDb);
+    });
     emitImplementationEvent(job.implementation_id, {
       type: "checkpoint",
       phase: "planner",
@@ -667,7 +458,7 @@ async function applyStepOutcome(params: {
       repos,
       currentRow.ai_exclusion_policy,
     );
-    await transaction(async (db) => {
+    await withJobLease(orgDb, job, async (db) => {
       await appendImplementationMessage(db, {
         id: randomUUID(),
         implementationId: job.implementation_id,
@@ -701,7 +492,7 @@ async function applyStepOutcome(params: {
           ],
         )
       ).rows[0]!;
-    }, orgDb);
+    });
     emitImplementationEvent(job.implementation_id, {
       type: "checkpoint",
       phase: "coder",
@@ -720,7 +511,7 @@ async function applyStepOutcome(params: {
 
   if (output.role === "reviewer") {
     const nextCycle = currentRow.cycle_count + 1;
-    await transaction(async (db) => {
+    await withJobLease(orgDb, job, async (db) => {
       await appendImplementationMessage(db, {
         id: randomUUID(),
         implementationId: job.implementation_id,
@@ -759,7 +550,7 @@ async function applyStepOutcome(params: {
           ],
         )
       ).rows[0]!;
-    }, orgDb);
+    });
     emitImplementationEvent(job.implementation_id, {
       type: "checkpoint",
       phase: "reviewer",
@@ -776,137 +567,100 @@ async function applyStepOutcome(params: {
   }
 
   const decision = output.decision;
-  await transaction(async (db) => {
-    currentRow = (
-      await db.query<StoredImplementationRow>(
-        `UPDATE forgia_implementation
-         SET usage = $2::jsonb, revision = revision + 1, updated_at = now()
-         WHERE id = $1 RETURNING *`,
+  const capped =
+    decision.action === "delegate" &&
+    decision.targetRole === "coder" &&
+    currentRow.cycle_count >= currentRow.max_review_cycles;
+  const finish =
+    decision.action === "fail"
+      ? { state: "failed" as const, code: "worker-failed" }
+      : decision.action === "complete" || capped
+        ? {
+            state: "completed" as const,
+            code: capped ? "max-cycles-reached" : undefined,
+          }
+        : undefined;
+  currentRow = await withJobLease(
+    orgDb,
+    job,
+    async (db) => {
+      const summary = decision.action === "delegate" ? null : decision.summary;
+      const message =
+        decision.action === "delegate"
+          ? capped
+            ? "Raggiunto il numero massimo di cicli di revisione. Verifica diff e rilievi prima di approvare o inviare un follow-up."
+            : `[→ ${decision.targetRole}] ${decision.task}\n\nMotivazione: ${decision.rationale}`
+          : decision.summary;
+      await appendImplementationMessage(db, {
+        id: randomUUID(),
+        implementationId: job.implementation_id,
+        role: "supervisor",
+        cycle: currentRow.cycle_count,
+        kind:
+          decision.action === "complete"
+            ? "summary"
+            : decision.action === "fail"
+              ? "error"
+              : capped
+                ? "status"
+                : "task",
+        content: message,
+        metadata:
+          decision.action === "delegate" && !capped
+            ? { targetRole: decision.targetRole }
+            : undefined,
+      });
+      if (decision.action === "complete")
+        await appendImplementationCheckpoint(db, {
+          id: randomUUID(),
+          implementationId: job.implementation_id,
+          jobId: job.id,
+          cycle: currentRow.cycle_count,
+          phase: "snapshot",
+          status: "completed",
+          summary:
+            "Implementazione pronta per revisione umana e conferma push.",
+        });
+      const updated = await db.query<StoredImplementationRow>(
+        `UPDATE forgia_implementation SET usage=$2,latest_summary=COALESCE($3,latest_summary),
+        state=$4,current_phase=CASE WHEN $4='running' THEN current_phase ELSE 'awaiting_user' END,
+        last_error_code=$5, workspace_expire_at=NULL,artifacts_expire_at=CASE
+          WHEN $4='failed' AND artifact_retention_unpushed_days>0
+          THEN now()+make_interval(days=>artifact_retention_unpushed_days) END,
+        revision=revision+1,updated_at=now() WHERE id=$1 RETURNING *`,
         [
           job.implementation_id,
           updatedUsage ? JSON.stringify(updatedUsage) : null,
+          summary,
+          finish
+            ? finish.state === "failed"
+              ? "failed"
+              : "ready_for_review"
+            : "running",
+          finish?.code ?? null,
         ],
-      )
-    ).rows[0]!;
-  }, orgDb);
-
-  const stopSupervisor = () => ({
-    done: true as const,
-    currentRow,
-    diffSummary,
-    nextRole: "supervisor" as const,
-    nextTask: "",
-  });
-
-  if (decision.action === "complete") {
-    if (await isCancelRequested(job)) {
-      await finishJob(job, "cancelled", "cancelled");
-      return stopSupervisor();
-    }
-    await recordMessageAndCheckpoint({
-      orgDb,
-      implementationId: job.implementation_id,
-      jobId: job.id,
-      role: "supervisor",
-      cycle: currentRow.cycle_count,
-      kind: "summary",
-      content: decision.summary,
-      phase: "snapshot",
-      summary: "Implementazione pronta per revisione umana e conferma push.",
-      updateSql: `UPDATE forgia_implementation
-         SET state = 'ready_for_review', current_phase = 'awaiting_user',
-             latest_summary = $2, last_error_code = NULL,
-             workspace_expire_at = NULL, artifacts_expire_at = NULL,
-             revision = revision + 1, updated_at = now()
-         WHERE id = $1 AND state = 'running'`,
-      updateParams: [job.implementation_id, decision.summary],
-    });
-    await finishJob(job, "completed");
-    emitImplementationEvent(job.implementation_id, {
-      type: "state",
-      state: "ready_for_review",
-      phase: "awaiting_user",
-    });
-    emitImplementationEvent(job.implementation_id, { type: "done" });
-    return stopSupervisor();
-  }
-
-  if (decision.action === "fail") {
-    await transaction(async (db) => {
-      await appendImplementationMessage(db, {
-        id: randomUUID(),
-        implementationId: job.implementation_id,
-        role: "supervisor",
-        cycle: currentRow.cycle_count,
-        kind: "error",
-        content: decision.summary,
-      });
-      await db.query(
-        `UPDATE forgia_implementation
-         SET state = 'failed', current_phase = 'awaiting_user',
-             latest_summary = $2, last_error_code = 'worker-failed',
-             workspace_expire_at = NULL,
-             artifacts_expire_at = CASE
-               WHEN artifact_retention_unpushed_days > 0 THEN now() + make_interval(days => artifact_retention_unpushed_days)
-               ELSE NULL
-             END,
-             revision = revision + 1, updated_at = now()
-         WHERE id = $1 AND state = 'running'`,
-        [job.implementation_id, decision.summary],
       );
-    }, orgDb);
-    await finishJob(job, "failed", "worker-failed");
+      return updated.rows[0]!;
+    },
+    { finish },
+  );
+  if (decision.action !== "delegate" || capped) {
     emitImplementationEvent(job.implementation_id, {
       type: "state",
-      state: "failed",
-      code: "worker-failed",
-    });
-    return stopSupervisor();
-  }
-
-  if (
-    decision.targetRole === "coder" &&
-    currentRow.cycle_count >= currentRow.max_review_cycles
-  ) {
-    await transaction(async (db) => {
-      await appendImplementationMessage(db, {
-        id: randomUUID(),
-        implementationId: job.implementation_id,
-        role: "supervisor",
-        cycle: currentRow.cycle_count,
-        kind: "status",
-        content:
-          "Raggiunto il numero massimo di cicli di revisione. Verifica diff e rilievi prima di approvare o inviare un follow-up.",
-      });
-      await db.query(
-        `UPDATE forgia_implementation
-         SET state = 'ready_for_review', current_phase = 'awaiting_user',
-             last_error_code = 'max-cycles-reached',
-             revision = revision + 1, updated_at = now()
-         WHERE id = $1 AND state = 'running'`,
-        [job.implementation_id],
-      );
-    }, orgDb);
-    await finishJob(job, "completed", "max-cycles-reached");
-    emitImplementationEvent(job.implementation_id, {
-      type: "state",
-      state: "ready_for_review",
+      state: currentRow.state,
       phase: "awaiting_user",
-      code: "max-cycles-reached",
+      code: finish?.code,
     });
-    return stopSupervisor();
+    if (decision.action === "complete")
+      emitImplementationEvent(job.implementation_id, { type: "done" });
+    return {
+      done: true,
+      currentRow,
+      diffSummary,
+      nextRole: "supervisor",
+      nextTask: "",
+    };
   }
-
-  await recordMessageAndCheckpoint({
-    orgDb,
-    implementationId: job.implementation_id,
-    jobId: job.id,
-    role: "supervisor",
-    cycle: currentRow.cycle_count,
-    kind: "task",
-    content: `[→ ${decision.targetRole}] ${decision.task}\n\nMotivazione: ${decision.rationale}`,
-    metadata: { targetRole: decision.targetRole },
-  });
   return {
     done: false,
     currentRow,
@@ -1009,86 +763,43 @@ async function buildStepInput(params: {
   };
 }
 
-async function cancelClaimedJob(
-  orgDb: ReturnType<typeof getOrganizationDatabase>,
-  job: ClaimedJob,
-): Promise<void> {
-  await orgDb.query(
-    `UPDATE forgia_implementation
-     SET state = 'cancelled',
-         last_error_code = 'cancelled',
-         workspace_expire_at = NULL,
-         artifacts_expire_at = CASE
-           WHEN artifact_retention_unpushed_days > 0 THEN now() + make_interval(days => artifact_retention_unpushed_days)
-           ELSE NULL
-         END,
-         revision = revision + 1,
-         updated_at = now()
-     WHERE id = $1 AND state IN ('queued', 'running')`,
-    [job.implementation_id],
+export async function executeClaimedJob(claim: ClaimedJob): Promise<void> {
+  const orgDb = getOrganizationDatabase(
+    claim.organization_id,
+    claim.schema_name,
   );
-  await finishJob(job, "cancelled", "cancelled");
-  emitImplementationEvent(job.implementation_id, {
-    type: "state",
-    state: "cancelled",
-  });
-}
-
-async function executeClaimedJob(job: ClaimedJob): Promise<void> {
-  const orgDb = getOrganizationDatabase(job.organization_id, job.schema_name);
   const cfg = getConfig().implementation;
-  const heartbeat = setInterval(() => {
-    void getRootDatabase()
-      .query(
-        `UPDATE public.forgia_implementation_job
-         SET heartbeat_at = now(),
-             lease_expires_at = now() + make_interval(secs => $3),
-             updated_at = now()
-         WHERE id = $1 AND lease_token = $2 AND state = 'running'`,
-        [job.id, job.lease_token, LEASE_SECONDS],
-      )
-      .catch(() => undefined);
-  }, HEARTBEAT_INTERVAL_MS);
-  heartbeat.unref();
-
+  const watch = watchLease(claim, claim.deadline_at);
+  const job = { ...claim, signal: watch.signal };
+  let started = false;
   try {
-    if (await isCancelRequested(job)) {
-      await cancelClaimedJob(orgDb, job);
-      return;
-    }
-    const initial = await transaction(async (db) => {
-      const row = (
-        await db.query<StoredImplementationRow>(
-          "SELECT * FROM forgia_implementation WHERE id = $1 AND project_id = $2 FOR UPDATE",
-          [job.implementation_id, job.project_id],
-        )
-      ).rows[0];
-      if (!row || row.state !== "queued") return null;
-      const repos = (
-        await db.query<StoredImplementationRepoRow>(
-          "SELECT * FROM forgia_implementation_repo WHERE implementation_id = $1 AND push_state <> 'pushed' ORDER BY lower(repository_name), id",
+    const initial = await withJobLease(
+      orgDb,
+      job,
+      async (db, row) => {
+        const repos = (
+          await db.query<StoredImplementationRepoRow>(
+            "SELECT * FROM forgia_implementation_repo WHERE implementation_id = $1 AND push_state <> 'pushed' ORDER BY lower(repository_name), id",
+            [job.implementation_id],
+          )
+        ).rows;
+        await db.query(
+          "UPDATE forgia_implementation SET state = 'running', runtime_session_epoch=runtime_session_epoch+1, last_error_code = NULL, revision = revision + 1, updated_at = now() WHERE id = $1",
           [job.implementation_id],
-        )
-      ).rows;
-      const updated = await db.query(
-        "UPDATE forgia_implementation SET state = 'running', last_error_code = NULL, revision = revision + 1, updated_at = now() WHERE id = $1 AND state = 'queued'",
-        [job.implementation_id],
-      );
-      if (!updated.rowCount) return null;
-      const knowledge = await loadKnowledgeEntries(
-        db,
-        job.organization_id,
-        job.project_id,
-        row.use_project_knowledge,
-        row.use_organization_knowledge,
-      );
-      return { row, repos, knowledge };
-    }, orgDb);
-
-    if (!initial) {
-      await finishJob(job, "cancelled", "cancelled");
-      return;
-    }
+        );
+        row.runtime_session_epoch += 1;
+        const knowledge = await loadKnowledgeEntries(
+          db,
+          job.organization_id,
+          job.project_id,
+          row.use_project_knowledge,
+          row.use_organization_knowledge,
+        );
+        return { row, repos, knowledge };
+      },
+      { initial: true },
+    );
+    started = true;
 
     // Verify all workspaces exist before running agents.
     for (const repo of initial.repos) {
@@ -1100,14 +811,19 @@ async function executeClaimedJob(job: ClaimedJob): Promise<void> {
         repo.repository_id,
       );
       if (!(await workspaceExists(wsDir))) {
-        await orgDb.query(
-          `UPDATE forgia_implementation
+        await withJobLease(
+          orgDb,
+          job,
+          (db) =>
+            db.query(
+              `UPDATE forgia_implementation
            SET state = 'failed', workspace_status = 'cleaned',
                last_error_code = 'workspace-missing', revision = revision + 1, updated_at = now()
            WHERE id = $1 AND state = 'running'`,
-          [job.implementation_id],
+              [job.implementation_id],
+            ),
+          { finish: { state: "failed", code: "workspace-missing" } },
         );
-        await finishJob(job, "failed", "workspace-missing");
         return;
       }
     }
@@ -1134,28 +850,8 @@ async function executeClaimedJob(job: ClaimedJob): Promise<void> {
     );
 
     for (let stepIdx = 0; stepIdx < maxSupervisorSteps; stepIdx++) {
-      if (await isCancelRequested(job)) {
-        await cancelClaimedJob(orgDb, job);
-        return;
-      }
-      if (Date.now() >= job.deadline_at.getTime()) {
-        await orgDb.query(
-          `UPDATE forgia_implementation
-           SET state = 'paused', last_error_code = 'runtime-timeout',
-               revision = revision + 1, updated_at = now()
-           WHERE id = $1 AND state = 'running'`,
-          [job.implementation_id],
-        );
-        await finishJob(job, "failed", "runtime-timeout");
-        emitImplementationEvent(job.implementation_id, {
-          type: "state",
-          state: "paused",
-        });
-        return;
-      }
-
+      job.signal.throwIfAborted();
       const stepId = randomUUID();
-      activeStepsByImpl.set(job.implementation_id, stepId);
       const remainingMs = Math.max(
         5000,
         job.deadline_at.getTime() - Date.now(),
@@ -1174,7 +870,7 @@ async function executeClaimedJob(job: ClaimedJob): Promise<void> {
         remainingMs,
       });
 
-      await transaction(async (db) => {
+      await withJobLease(orgDb, job, async (db) => {
         await db.query(
           "UPDATE forgia_implementation SET current_phase = $2, updated_at = now() WHERE id = $1",
           [job.implementation_id, nextRole],
@@ -1188,7 +884,9 @@ async function executeClaimedJob(job: ClaimedJob): Promise<void> {
           status: "started",
           summary: `Avvio agente ${nextRole} (ciclo ${currentRow.cycle_count})`,
         });
-      }, orgDb);
+      });
+      job.signal.throwIfAborted();
+      activeStepsByLease.set(job.lease_token, stepId);
       emitImplementationEvent(job.implementation_id, {
         type: "stage",
         stage: "starting",
@@ -1197,8 +895,13 @@ async function executeClaimedJob(job: ClaimedJob): Promise<void> {
       });
 
       const controller = new AbortController();
+      const abort = () => {
+        controller.abort();
+        void abortImplStep(stepId);
+      };
+      job.signal.addEventListener("abort", abort, { once: true });
       const abortTimer = setTimeout(
-        () => controller.abort(),
+        abort,
         Math.min(cfg.stepTimeoutMs, remainingMs),
       );
       const streamRelay = relayStepStream(
@@ -1210,12 +913,15 @@ async function executeClaimedJob(job: ClaimedJob): Promise<void> {
       try {
         output = await executeImplStep(stepInput, controller.signal);
       } finally {
+        job.signal.removeEventListener("abort", abort);
         controller.abort();
         clearTimeout(abortTimer);
         await streamRelay;
-        activeStepsByImpl.delete(job.implementation_id);
+        activeStepsByLease.delete(job.lease_token);
       }
 
+      job.signal.throwIfAborted();
+      if (output.role !== nextRole) throw new ImplRuntimeError("worker-failed");
       const applied = await applyStepOutcome({
         orgDb,
         job,
@@ -1232,102 +938,136 @@ async function executeClaimedJob(job: ClaimedJob): Promise<void> {
     }
 
     // Safety cap reached on supervisor steps.
-    await orgDb.query(
-      `UPDATE forgia_implementation
+    await withJobLease(
+      orgDb,
+      job,
+      (db) =>
+        db.query(
+          `UPDATE forgia_implementation
        SET state = 'ready_for_review', current_phase = 'awaiting_user',
            last_error_code = 'max-cycles-reached', revision = revision + 1, updated_at = now()
-       WHERE id = $1 AND state = 'running'`,
-      [job.implementation_id],
+       WHERE id = $1`,
+          [job.implementation_id],
+        ),
+      { finish: { state: "completed", code: "max-cycles-reached" } },
     );
-    await finishJob(job, "completed", "max-cycles-reached");
     emitImplementationEvent(job.implementation_id, {
       type: "state",
       state: "ready_for_review",
       phase: "awaiting_user",
     });
   } catch (error) {
-    const code =
-      error instanceof ImplRuntimeError
+    const cause = job.signal.aborted ? job.signal.reason : error;
+    watch.stop();
+    try {
+      await interruptAttempt(orgDb, claim, cause, started);
+    } catch (interruption) {
+      if (
+        interruption instanceof LeaseInterrupted &&
+        interruption.reason === "cancelled"
+      ) {
+        await acknowledgeCancellation(claim);
+      } else if (!(interruption instanceof LeaseInterrupted))
+        throw interruption;
+    }
+  } finally {
+    watch.stop();
+    activeStepsByLease.delete(job.lease_token);
+  }
+}
+
+async function interruptAttempt(
+  orgDb: pg.Pool,
+  job: ClaimedJob,
+  error: unknown,
+  started: boolean,
+) {
+  if (error instanceof LeaseInterrupted) {
+    if (error.reason === "cancelled") return acknowledgeCancellation(job);
+    if (error.reason === "lease-expired" || error.reason === "lease-lost")
+      return;
+  }
+  const code =
+    error instanceof LeaseInterrupted
+      ? error.reason
+      : error instanceof ImplRuntimeError
         ? error.code
         : error instanceof Error &&
             (error as { statusCode?: number }).statusCode === 409
           ? "provider-auth"
           : "worker-failed";
-    const isCancelled = await isCancelRequested(job).catch(() => false);
-    if (isCancelled) {
-      await finishJob(job, "cancelled", "cancelled");
-      return;
-    }
-    recordDiagnostic({
-      source: "server",
-      kind: "handled",
-      referenceId: job.implementation_id,
-      event: "impl-job-failed",
-      category: code,
-      summary: `Job implementazione interrotto (${code})`,
-      operation: {
-        area: "ai",
-        name: "implementation.job",
-        targetType: "implementation",
-        targetId: job.implementation_id,
-      },
-      organizationId: job.organization_id,
-      error,
-    });
-    await transaction(async (db) => {
+  recordDiagnostic({
+    source: "server",
+    kind: "handled",
+    referenceId: job.implementation_id,
+    event: "impl-job-failed",
+    category: code,
+    summary: `Job implementazione interrotto (${code})`,
+    operation: {
+      area: "ai",
+      name: "implementation.job",
+      targetType: "implementation",
+      targetId: job.implementation_id,
+    },
+    organizationId: job.organization_id,
+    error,
+  });
+  if (code === "database-unavailable") return;
+  await withJobLease(
+    orgDb,
+    job,
+    async (db, row) => {
       await db.query(
-        `UPDATE forgia_implementation
-         SET state = 'paused', last_error_code = $2,
-             revision = revision + 1, updated_at = now()
-         WHERE id = $1 AND state = 'running'`,
+        `UPDATE forgia_implementation SET state='paused',last_error_code=$2,
+      revision=revision+1,updated_at=now() WHERE id=$1`,
         [job.implementation_id, code],
       );
       await appendImplementationCheckpoint(db, {
         id: randomUUID(),
         implementationId: job.implementation_id,
         jobId: job.id,
-        cycle: 0,
+        cycle: row.cycle_count,
         phase: "supervisor",
         status: "failed",
         summary: `Interrotto (${code}). Riprendibile dal checkpoint precedente.`,
         payload: { errorCode: code },
       });
-    }, orgDb).catch(() => undefined);
-    await finishJob(job, "failed", code);
-    emitImplementationEvent(job.implementation_id, {
-      type: "error",
-      code,
-    });
-  } finally {
-    clearInterval(heartbeat);
-    activeStepsByImpl.delete(job.implementation_id);
-  }
+    },
+    { initial: !started, finish: { state: "failed", code } },
+  );
+  emitImplementationEvent(job.implementation_id, { type: "error", code });
+}
+
+function schedulerFailure(error: unknown) {
+  recordDiagnostic({
+    source: "server",
+    kind: "handled",
+    event: "impl-scheduler-tick-failed",
+    operation: { area: "ai", name: "implementation.scheduler" },
+    error,
+    organizationId: null,
+  });
 }
 
 async function pumpScheduler(): Promise<void> {
   if (pumping) return;
   pumping = true;
   try {
-    await recoverExpiredLeases();
+    await recoverExpiredLeases().catch(schedulerFailure);
     await recoverStaleImplementations();
     while (activeJobs.size < getConfig().implementation.workers) {
       const job = await claimNextFairJob();
       if (!job) break;
-      activeJobs.add(job.id);
-      void executeClaimedJob(job).finally(() => {
-        activeJobs.delete(job.id);
-        kickImplementationScheduler();
-      });
+      activeJobs.add(job.lease_token);
+      void executeClaimedJob(job)
+        .catch(schedulerFailure)
+        .finally(() => {
+          activeJobs.delete(job.lease_token);
+          kickImplementationScheduler();
+        });
     }
   } catch (error) {
-    recordDiagnostic({
-      source: "server",
-      kind: "handled",
-      event: "impl-scheduler-tick-failed",
-      operation: { area: "ai", name: "implementation.scheduler" },
-      error,
-      organizationId: null,
-    });
+    schedulerFailure(error);
   } finally {
     pumping = false;
   }

@@ -1,5 +1,5 @@
 import type pg from "pg";
-import { transaction } from "../../lib/database";
+import { withJobLease, type JobLease } from "./lease";
 import {
   commitWorkspaceChanges,
   implementationWorkspacePath,
@@ -16,17 +16,9 @@ import type {
   StoredImplementationRow,
 } from "./store";
 
-interface ReviewJob {
-  id: string;
-  organization_id: string;
-  project_id: string;
-  implementation_id: string;
-  lease_token: string;
-}
-
 export async function captureDiffSnapshots(
   orgDb: pg.Pool,
-  job: ReviewJob,
+  job: JobLease,
   repos: StoredImplementationRepoRow[],
   policy: StoredImplementationRow["ai_exclusion_policy"],
 ): Promise<string> {
@@ -43,6 +35,7 @@ export async function captureDiffSnapshots(
       job.implementation_id,
       repo.repository_id,
     );
+    job.signal?.throwIfAborted();
     const snapshot = await readWorkspaceDiff(
       dir,
       repo.base_commit,
@@ -50,24 +43,7 @@ export async function captureDiffSnapshots(
     ).catch(() => null);
     // Serialize the short local artifact replacement and metadata update with
     // ownership changes. No Git, model or external requests under this lock.
-    await transaction(async (db) => {
-      const owned = await db.query(
-        `SELECT 1 FROM public.forgia_implementation_job j
-         JOIN forgia_implementation i ON i.id = j.implementation_id AND i.project_id = j.project_id
-         WHERE j.id = $1 AND j.lease_token = $2 AND j.organization_id = $3
-           AND j.project_id = $4 AND j.implementation_id = $5
-           AND j.state = 'running' AND i.state = 'running' AND NOT j.cancel_requested
-           AND j.lease_expires_at > clock_timestamp()
-         FOR UPDATE OF j, i`,
-        [
-          job.id,
-          job.lease_token,
-          job.organization_id,
-          job.project_id,
-          job.implementation_id,
-        ],
-      );
-      if (!owned.rowCount) throw new Error("review-lease-lost");
+    await withJobLease(orgDb, job, async (db) => {
       if (snapshot?.diffText) {
         await writeEncryptedDiffArtifact(
           job.organization_id,
@@ -96,7 +72,7 @@ export async function captureDiffSnapshots(
         ],
       );
       if (!updated.rowCount) throw new Error("review-repository-unavailable");
-    }, orgDb);
+    });
     if (!snapshot) {
       summaries.push(
         `Repository ${repo.repository_name}: diff non disponibile. Pubblicazione bloccata.`,

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { verifyLeaseFencing } from "./implementation-leases";
 import { execFile, spawnSync } from "node:child_process";
 import { promisify } from "node:util";
 import { randomUUID } from "node:crypto";
@@ -28,6 +29,7 @@ import { pushImplementation } from "../../../server/domains/implementations/push
 import { captureDiffSnapshots } from "../../../server/domains/implementations/review";
 import {
   claimNextFairJob,
+  executeClaimedJob,
   recoverExpiredLeases,
   recoverStaleImplementations,
 } from "../../../server/domains/implementations/scheduler";
@@ -225,6 +227,72 @@ async function insertJob(
   return id;
 }
 
+async function prepareWorktree(
+  projectId: string,
+  repoId: string,
+  diffImpl: string,
+) {
+  const diffRepoRow = await insertRepoRow(diffImpl, repoId);
+  const diffWs = implementationWorkspacePath(
+    orgId,
+    projectId,
+    diffImpl,
+    repoId,
+  );
+  const diffGit = join(
+    filesDir,
+    "impl-git",
+    orgId,
+    projectId,
+    diffImpl,
+    repoId,
+  );
+  await mkdir(diffWs, { recursive: true });
+  await mkdir(diffGit, { recursive: true, mode: 0o700 });
+  const gitEnv = {
+    ...process.env,
+    GIT_AUTHOR_NAME: "Test",
+    GIT_AUTHOR_EMAIL: "test@example.invalid",
+    GIT_COMMITTER_NAME: "Test",
+    GIT_COMMITTER_EMAIL: "test@example.invalid",
+  };
+  assert.equal(
+    spawnSync(
+      "git",
+      ["--git-dir", diffGit, "--work-tree", diffWs, "init", "-b", "main"],
+      { env: gitEnv },
+    ).status,
+    0,
+  );
+  await writeFile(join(diffWs, "a.txt"), "base\n");
+  assert.equal(
+    spawnSync(
+      "git",
+      ["--git-dir", diffGit, "--work-tree", diffWs, "add", "a.txt"],
+      { env: gitEnv },
+    ).status,
+    0,
+  );
+  assert.equal(
+    spawnSync(
+      "git",
+      ["--git-dir", diffGit, "--work-tree", diffWs, "commit", "-m", "base"],
+      { env: gitEnv },
+    ).status,
+    0,
+  );
+  const realBase = spawnSync(
+    "git",
+    ["--git-dir", diffGit, "--work-tree", diffWs, "rev-parse", "HEAD"],
+    { encoding: "utf8" },
+  ).stdout.trim();
+  await db.query(
+    "UPDATE forgia_implementation_repo SET base_commit=$2 WHERE id=$1",
+    [diffRepoRow, realBase],
+  );
+  return { diffWs, diffRepoRow, realBase };
+}
+
 async function main() {
   const clientId = randomUUID();
   const projectId = randomUUID();
@@ -259,6 +327,32 @@ async function main() {
         ),
       ],
     );
+
+    await verifyLeaseFencing(db, projectId, repoId, async () => {
+      const impl = await insertImpl(projectId);
+      const { diffWs, diffRepoRow } = await prepareWorktree(
+        projectId,
+        repoId,
+        impl,
+      );
+      await db.query(
+        "UPDATE forgia_implementation SET ai_exclusion_policy=$2 WHERE id=$1",
+        [
+          impl,
+          JSON.stringify({
+            version: 1,
+            capturedAt: null,
+            repositories: [{ id: repoId, rules: [] }],
+          }),
+        ],
+      );
+      return {
+        impl,
+        job: await insertJob(projectId, impl),
+        workspace: diffWs,
+        link: diffRepoRow,
+      };
+    });
 
     // 1. Regression (Sol #4): queue wait does not consume timeout_ms; deadline starts on first claim (attempts=0) only.
     const sol4Impl = await insertImpl(projectId, { state: "queued" });
@@ -762,63 +856,10 @@ async function main() {
 
     // 8. Regression (Bug #7): captureDiffSnapshots deletes stale encrypted diff artifact when diff becomes empty.
     const diffImpl = await insertImpl(projectId, { state: "running" });
-    const diffRepoRow = await insertRepoRow(diffImpl, repoId);
-    const diffWs = implementationWorkspacePath(
-      orgId,
+    const { diffRepoRow, diffWs } = await prepareWorktree(
       projectId,
-      diffImpl,
       repoId,
-    );
-    const diffGit = join(
-      filesDir,
-      "impl-git",
-      orgId,
-      projectId,
       diffImpl,
-      repoId,
-    );
-    await mkdir(diffWs, { recursive: true });
-    await mkdir(diffGit, { recursive: true, mode: 0o700 });
-    const gitEnv = {
-      ...process.env,
-      GIT_AUTHOR_NAME: "Test",
-      GIT_AUTHOR_EMAIL: "test@example.invalid",
-      GIT_COMMITTER_NAME: "Test",
-      GIT_COMMITTER_EMAIL: "test@example.invalid",
-    };
-    assert.equal(
-      spawnSync(
-        "git",
-        ["--git-dir", diffGit, "--work-tree", diffWs, "init", "-b", "main"],
-        { env: gitEnv },
-      ).status,
-      0,
-    );
-    await writeFile(join(diffWs, "a.txt"), "base\n");
-    assert.equal(
-      spawnSync(
-        "git",
-        ["--git-dir", diffGit, "--work-tree", diffWs, "add", "a.txt"],
-        { env: gitEnv },
-      ).status,
-      0,
-    );
-    assert.equal(
-      spawnSync(
-        "git",
-        ["--git-dir", diffGit, "--work-tree", diffWs, "commit", "-m", "base"],
-        { env: gitEnv },
-      ).status,
-      0,
-    );
-    const realBase = spawnSync(
-      "git",
-      ["--git-dir", diffGit, "--work-tree", diffWs, "rev-parse", "HEAD"],
-      { encoding: "utf8" },
-    ).stdout.trim();
-    await db.query(
-      "UPDATE forgia_implementation_repo SET base_commit=$2 WHERE id=$1",
-      [diffRepoRow, realBase],
     );
     await writeFile(join(diffWs, "a.txt"), "changed\n");
     const repoSnapshot = (
@@ -1019,7 +1060,15 @@ async function main() {
   }
 }
 
-if (process.argv[2] === "--claim") {
+if (process.argv[2] === "--execute") {
+  try {
+    const job = await claimNextFairJob();
+    assert.ok(job);
+    await executeClaimedJob(job);
+  } finally {
+    await closeDatabases();
+  }
+} else if (process.argv[2] === "--claim") {
   try {
     const claim = await claimNextFairJob();
     if (claim) process.stdout.write(claim.id);

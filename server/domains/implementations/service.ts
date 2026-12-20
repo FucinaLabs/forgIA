@@ -44,10 +44,7 @@ import {
   resolveEffectiveSettings,
   type StoredImplementationRow,
 } from "./store";
-import {
-  activeStepIdForImplementation,
-  kickImplementationScheduler,
-} from "./scheduler";
+import { activeStepIdForLease, kickImplementationScheduler } from "./scheduler";
 
 async function enqueueJob(
   db: PoolClient,
@@ -691,18 +688,18 @@ export async function cancelImplementation(
       projectId,
       { implementationId },
     );
-    await db.query(
+    const cancelled = await db.query<{ lease_token: string | null }>(
       `UPDATE public.forgia_implementation_job
      SET cancel_requested = true,
          state = CASE WHEN state = 'queued' THEN 'cancelled' ELSE state END,
          finished_at = CASE WHEN state = 'queued' THEN now() ELSE finished_at END,
          updated_at = now()
-     WHERE organization_id = $1 AND implementation_id = $2 AND state IN ('queued', 'running')`,
+     WHERE organization_id = $1 AND implementation_id = $2 AND state IN ('queued', 'running') RETURNING lease_token`,
       [orgId, implementationId],
     );
-    return { orgId };
+    return { orgId, token: cancelled.rows[0]?.lease_token };
   }, database);
-  const stepId = activeStepIdForImplementation(implementationId);
+  const stepId = res.token ? activeStepIdForLease(res.token) : undefined;
   if (stepId) await abortImplStep(stepId);
   emitImplementationEvent(implementationId, {
     type: "state",
@@ -803,7 +800,7 @@ export async function deleteImplementation(
   revision: number,
 ) {
   const database = getDatabase();
-  await transaction(async (db) => {
+  const stepId = await transaction(async (db) => {
     const { orgId: currentOrg, row } = await lockOwnerImplementation(
       db,
       actor,
@@ -825,6 +822,12 @@ export async function deleteImplementation(
     await projectAudit(db, actor, "project.implementation.deleted", projectId, {
       implementationId,
     });
+    const token = (
+      await db.query<{ lease_token: string }>(
+        "SELECT lease_token FROM public.forgia_implementation_job WHERE organization_id=$1 AND implementation_id=$2 AND state='running' FOR UPDATE",
+        [currentOrg, implementationId],
+      )
+    ).rows[0]?.lease_token;
     await db.query(
       `UPDATE public.forgia_implementation_job
        SET cancel_requested=true, state='cancelled', finished_at=now(),
@@ -832,8 +835,8 @@ export async function deleteImplementation(
        WHERE organization_id=$1 AND implementation_id=$2 AND state IN ('queued','running')`,
       [currentOrg, implementationId],
     );
+    return token ? activeStepIdForLease(token) : undefined;
   }, database);
-  const stepId = activeStepIdForImplementation(implementationId);
   if (stepId) await abortImplStep(stepId);
   return { ok: true as const };
 }

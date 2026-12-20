@@ -94,6 +94,8 @@ DECLARE
   script jsonb;
   template forgia_private.blueprint%ROWTYPE;
 BEGIN
+  -- Serialize DDL that takes incompatible locks on shared identity references.
+  PERFORM pg_advisory_xact_lock(50481501);
   PERFORM pg_advisory_xact_lock_shared(50481514);
   IF NOT EXISTS(SELECT FROM public."user" WHERE id=actor AND "isAdmin") THEN RAISE EXCEPTION 'Administrator required'; END IF;
   SELECT * INTO STRICT template FROM forgia_private.blueprint;

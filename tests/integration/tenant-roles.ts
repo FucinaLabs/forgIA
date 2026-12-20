@@ -1,8 +1,43 @@
 import pg from "pg";
 import assert from "node:assert/strict";
-import { tenantLogin } from "../../server/lib/tenant-login";
+import { randomUUID } from "node:crypto";
+import { loginVerifier, tenantLogin } from "../../server/lib/tenant-login";
 
-export async function verifyTenantRoles(databaseUrl: string, second: string) {
+export async function verifyTenantRoles(
+  databaseUrl: string,
+  second: string,
+  actor: string,
+) {
+  const app = new URL(databaseUrl);
+  app.username = "forgia_app";
+  app.password = "fixture-app-credential-32-bytes-long";
+  // Bypass the HTTP installation lock to exercise the SQL boundary itself.
+  await Promise.all(
+    Array.from({ length: 3 }, async () => {
+      const client = new pg.Client({ connectionString: app.href });
+      const id = randomUUID();
+      await client.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query(
+          `SELECT public.forgia_provision($1,'Concurrent','',$2,$3)`,
+          [id, loginVerifier(id, app.password), actor],
+        );
+        assert.equal(
+          (
+            await client.query(
+              "SELECT migration_state FROM public.forgia_organization WHERE id=$1",
+              [id],
+            )
+          ).rows[0].migration_state,
+          "ready",
+        );
+      } finally {
+        await client.query("ROLLBACK");
+        await client.end();
+      }
+    }),
+  );
   const ids = ["00000000-0000-4000-8000-000000000001", second];
   const schemas = [
     "organization_default",

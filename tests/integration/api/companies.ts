@@ -19,7 +19,8 @@ export async function verifyCompanies(input: {
     assert.equal(response.status(), status, await response.text());
     return response.json();
   };
-  const first = (await json(await admin.get("/api/identity"))).companyId;
+  const identity = await json(await admin.get("/api/identity"));
+  const first = identity.companyId;
   const createdDescription = "Descrizione dell'organizzazione di test";
   const company = await json(
     await admin.post("/api/companies", {
@@ -30,7 +31,11 @@ export async function verifyCompanies(input: {
     }),
     201,
   );
-  await verifyTenantRoles(process.env.FORGIA_TEST_DATABASE_URL!, company.id);
+  await verifyTenantRoles(
+    process.env.FORGIA_TEST_DATABASE_URL!,
+    company.id,
+    identity.user.id,
+  );
   const directory = async () =>
     (await json(await admin.get("/api/organizations"))).find(
       (row: { id: string }) => row.id === company.id,

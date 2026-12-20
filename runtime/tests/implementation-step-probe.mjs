@@ -1,7 +1,7 @@
 // Executed inside the disposable Compose worker under its normal supervisor identity.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   access,
   chmod,
@@ -13,6 +13,7 @@ import {
   stat,
 } from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { grantStep, removeStepTemp } from "file:///app/runtime/impl-sandbox.ts";
 import { resolveConfinedRepos } from "file:///app/runtime/repo-tools.ts";
 
@@ -47,8 +48,30 @@ async function step(sandboxId) {
   return { ...grant, temp, repo, sandboxId };
 }
 const orphan = process.argv.includes("orphan");
-const a = await step(orphan ? 3201 : 2201);
-const b = await step(orphan ? 3202 : 2202);
+const cancel = process.argv.includes("cancel");
+const offset = orphan ? 3200 : cancel ? 4200 : 2200;
+const a = await step(offset + 1);
+const b = await step(offset + 2);
+if (!orphan && !cancel) {
+  // Check the launcher itself before the supervisor's independent UID scan.
+  const run = (script) =>
+    spawnSync(a.agentLauncher, [...a.args, "/bin/sh", "-c", script], {
+      stdio: "ignore",
+      timeout: 5000,
+    }).status;
+  assert.equal(run("sleep 0.01 & wait"), 0);
+  assert.equal(run("exit 1"), 1);
+  assert.equal(
+    run("exit 125"),
+    1,
+    "an agent cannot request retirement by exit status",
+  );
+  assert.equal(
+    run("setsid sleep 2 &"),
+    125,
+    "agent success must be withheld while a detached descendant is alive",
+  );
+}
 for (const [self, other] of [
   [a, b],
   [b, a],
@@ -124,7 +147,7 @@ await mkdir(gate, { mode: 0o700 });
 await mkdir(join(gate, repoId), { mode: 0o755 });
 const input = {
   stepId,
-  sandboxId: orphan ? 2204 : 2203,
+  sandboxId: offset + 3,
   implementationId: sessionKey,
   sessionKey,
   sessionEpoch: 1,
@@ -167,8 +190,8 @@ if (orphan) {
   ]);
   console.log("Detached probe started");
 }
-async function dispatch(input) {
-  return fetch("http://impl-coordinator:4321/step", {
+async function dispatch(input, endpoint = "/step") {
+  return fetch("http://impl-coordinator:4321" + endpoint, {
     method: "POST",
     headers: {
       "content-type": "application/json",
@@ -179,6 +202,27 @@ async function dispatch(input) {
     body: JSON.stringify(input),
     signal: AbortSignal.timeout(35000),
   });
+}
+if (cancel) {
+  const repo = join(gate, repoId);
+  await chmod(repo, 0o2770);
+  const build = dispatch({
+    ...input,
+    role: "coder",
+    task: "fixture-live-build",
+  });
+  for (let i = 0; ; i++) {
+    if ((await readdir(repo)).includes("build-running")) break;
+    if (i >= 200) throw Error("Build did not start");
+    await delay(50);
+  }
+  console.log("Cancelling active build", gate);
+  const abort = await dispatch({}, "/abort/" + stepId);
+  assert.equal((await abort.json()).aborted, true);
+  assert.equal((await (await build).json()).code, "runtime-timeout");
+  // The retiring worker also terminates this in-container probe.
+  await delay(5000);
+  throw Error("Worker remained alive after launcher cancellation");
 }
 const response = await dispatch(input);
 const body = await response.json();

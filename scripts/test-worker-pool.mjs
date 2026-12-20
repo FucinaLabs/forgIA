@@ -207,29 +207,41 @@ try {
   ];
   const restarts = () =>
     Number(docker(["inspect", "--format", "{{.RestartCount}}", implWorkerId]));
-  const before = restarts();
-  const result = spawnSync("docker", [...probe, "orphan"], {
-    env,
-    timeout: 45000,
-    encoding: "utf8",
-  });
-  assert.ifError(result.error);
-  assert.match(result.stdout, /Detached probe started/);
-  assert.notEqual(
-    result.status,
-    0,
-    "a worker with a detached step process must not report success",
-  );
-  await until(() => restarts() > before);
-  await until(
-    () =>
-      docker([
-        "inspect",
-        "--format",
-        "{{.State.Health.Status}}",
-        implWorkerId,
-      ]) === "healthy",
-  );
+  for (const [mode, marker] of [
+    ["orphan", /Detached probe started/],
+    ["cancel", /Cancelling active build (\/workspaces\/[a-f0-9/-]+)/],
+  ]) {
+    const before = restarts();
+    const result = spawnSync("docker", [...probe, mode], {
+      env,
+      timeout: 45000,
+      encoding: "utf8",
+    });
+    assert.ifError(result.error);
+    assert.match(result.stdout, marker);
+    assert.notEqual(
+      result.status,
+      0,
+      "a worker with unverified cleanup must not report success",
+    );
+    await until(() => restarts() > before);
+    await until(
+      () =>
+        docker([
+          "inspect",
+          "--format",
+          "{{.State.Health.Status}}",
+          implWorkerId,
+        ]) === "healthy",
+    );
+    if (mode === "cancel") {
+      const gate = result.stdout.match(marker)[1];
+      assert.equal(
+        docker(["exec", implWorkerId, "stat", "-c", "%a", gate]),
+        "700",
+      );
+    }
+  }
   docker(probe);
   const secretStat = JSON.parse(
     docker([

@@ -126,6 +126,10 @@ export function implFixtureStream(
   }
   if (text.includes("fixture-quota"))
     return callTool(model, "ls", { path: "." });
+  if (text.includes('"task":"fixture-live-build"'))
+    return callTool(model, "bash", {
+      command: "printf ready > build-running && sleep 30",
+    });
   if (text.includes("/skill:implementa-coder")) {
     return callTool(model, "submit_implementation_report", {
       summary: "Modifica applicata nel workspace fixture.",

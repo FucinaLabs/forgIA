@@ -164,7 +164,10 @@ function checkOnExit(
       if (!agent.pid) resolve();
     });
     // Waiting for 'close' first could hang on an inherited pipe.
-    agent.once("exit", () => {
+    agent.once("exit", (code) => {
+      // Only a completed wait for all descendants permits worker reuse.
+      // Signals (including cancellation) bypass the launcher's final wait.
+      if (code !== 0 && code !== 1) retire();
       void assertStepStopped(sandboxId).then(resolve, retire);
     });
   });
@@ -216,7 +219,7 @@ async function handleStepRequest(
     if (guard.isStopped()) throw Error("aborted");
     const workerScript = new URL("impl-worker.ts", import.meta.url).pathname;
     const processChild = spawn(
-      "setpriv",
+      sandbox.agentLauncher,
       [...sandbox.args, process.execPath, workerScript],
       {
         stdio: ["pipe", "pipe", "ignore"],

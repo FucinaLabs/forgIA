@@ -48,6 +48,7 @@ export async function grantStep(input: ImplStepInput, temp: string) {
   await grant(gate, identity, 0o710);
   return {
     gate,
+    agentLauncher: "/usr/local/bin/forgia-step",
     args: [
       "--reuid=" + identity,
       "--regid=1000",
@@ -94,8 +95,8 @@ async function hasStepProcess(sandboxId: number) {
 }
 
 export async function assertStepStopped(sandboxId: number) {
-  // Allow init to reap short-lived children. Two samples reduce the chance
-  // of missing a process during turnover. This is not a per-step PID namespace.
+  // Independent check for processes with this UID outside the launcher's
+  // descendant tree. This is not a per-step PID namespace.
   await new Promise((resolve) => setTimeout(resolve, 30));
   for (let pass = 0; pass < 2; pass++) {
     if (await hasStepProcess(sandboxId)) throw Error("step-process-remains");

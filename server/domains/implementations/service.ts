@@ -44,6 +44,7 @@ import {
   authorizeProjectImplementationRead,
   authorizeProjectImplementationWrite,
   getImplementationDetail,
+  assertBranchAvailable,
   lockOwnerImplementation,
   readImplementationRow,
   resolveEffectiveSettings,
@@ -369,6 +370,16 @@ export async function createImplementation(
       );
       if (!ticketLink.rowCount)
         fail(409, "Il collegamento ticketing è cambiato. Aggiorna i dati.");
+      await assertBranchAvailable(
+        db,
+        {
+          id: implementationId,
+          project_id: projectId,
+          connection_id: input.connectionId,
+          external_ticket_id: ticket.id,
+        },
+        prepared.branchName,
+      );
       const filteredPolicy = await captureImplementationPolicy(
         db,
         { organizationId: prepared.orgId, projectId, implementationId },
@@ -810,6 +821,7 @@ export async function updateImplementationBranch(
         "Non è possibile rinominare il branch mentre è in corso o già pubblicato.",
       );
     }
+    await assertBranchAvailable(db, row, input.branchName);
     const pushedCount = (
       await db.query<{ cnt: number }>(
         "SELECT count(*)::int AS cnt FROM forgia_implementation_repo WHERE implementation_id = $1 AND push_state = 'pushed'",

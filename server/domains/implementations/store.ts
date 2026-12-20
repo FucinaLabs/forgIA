@@ -136,6 +136,32 @@ function assertImplementationRevision(actual: number, expected: number) {
   }
 }
 
+// Serialize the check and write under the same lockProjects transaction.
+// A deleted ticketing connection leaves a NULL link on existing implementations.
+export async function assertBranchAvailable(
+  db: pg.PoolClient,
+  ticket: Pick<
+    StoredImplementationRow,
+    "id" | "project_id" | "connection_id" | "external_ticket_id"
+  >,
+  branchName: string,
+) {
+  const conflict = await db.query(
+    `SELECT 1 FROM forgia_implementation
+WHERE project_id=$1 AND connection_id IS NOT DISTINCT FROM $2
+AND external_ticket_id=$3 AND branch_name=$4 AND id<>$5 LIMIT 1`,
+    [
+      ticket.project_id,
+      ticket.connection_id,
+      ticket.external_ticket_id,
+      branchName,
+      ticket.id,
+    ],
+  );
+  if (conflict.rowCount)
+    fail(409, "Questo branch è già in uso per lo stesso ticket.");
+}
+
 export async function lockOwnerImplementation(
   db: pg.PoolClient,
   actor: string,

@@ -39,6 +39,7 @@ import {
   recoverStaleImplementations,
 } from "../../../server/domains/implementations/scheduler";
 import {
+  updateImplementationBranch,
   cancelImplementation,
   followupImplementation,
   deleteImplementation,
@@ -520,6 +521,33 @@ async function main() {
       "UPDATE forgia_repository SET ai_exclusions=$2 WHERE id=$1",
       [repoId, JSON.stringify(["restricted.dat"])],
     );
+    const contenders = await Promise.all([
+      insertImpl(projectId, { state: "paused" }),
+      insertImpl(projectId, { state: "paused" }),
+    ]);
+    const branchName = "forgia/contested";
+    const rename = (id: string) =>
+      updateImplementationBranch(adminId, projectId, id, {
+        action: "updateBranch",
+        branchName,
+        revision: 0,
+      });
+    const attempts = await Promise.allSettled(contenders.map(rename));
+    assert.equal(
+      attempts.filter((result) => result.status === "fulfilled").length,
+      1,
+    );
+    const loser = attempts.findIndex(
+      (result) =>
+        result.status === "rejected" && result.reason.statusCode === 409,
+    );
+    assert.ok(loser >= 0);
+    await db.query(
+      "UPDATE forgia_implementation SET external_ticket_id='T-2' WHERE id=$1",
+      [contenders[loser]],
+    );
+    await rename(contenders[loser]!);
+
     await verifyLeaseFencing(db, projectId, repoId, async () => {
       const impl = await insertImpl(projectId);
       const { diffWs, diffRepoRow } = await prepareWorktree(
@@ -1149,6 +1177,15 @@ async function main() {
     } finally {
       client.release();
     }
+    await assert.rejects(
+      pushImplementation(adminId, projectId, pushFailImpl, {
+        action: "push",
+        revision: 0,
+        confirmed: true,
+        branchName,
+      }),
+      { statusCode: 409 },
+    );
     const pushFailResult = await pushImplementation(
       adminId,
       projectId,

@@ -30,14 +30,17 @@ export async function verifyImplementationPreparation(
       await client.query("BEGIN");
       await client.query("SELECT pg_advisory_xact_lock(50481501)");
       const branchName = "forgia/prepare-" + change;
-      const pending = admin.post(`/api/projects/${projectId}/implementations`, {
-        data: {
-          connectionId,
-          repositoryIds: [repositoryId],
-          ticketId: "1",
-          branchName,
-        },
-      });
+      const create = () =>
+        admin.post(`/api/projects/${projectId}/implementations`, {
+          data: {
+            connectionId,
+            repositoryIds: [repositoryId],
+            ticketId: "1",
+            branchName,
+          },
+        });
+      const pending = create();
+      const contender = change === "unchanged" ? create() : null;
       let blocked = false;
       for (let i = 0; i < 200; i++) {
         if (
@@ -77,7 +80,14 @@ export async function verifyImplementationPreparation(
         `preparation stopped before the final transaction (${result.status()})`,
       );
       if (change === "unchanged") {
-        assert.equal(result.status(), 200, await result.text());
+        const results = [result, await contender!].sort(
+          (a, b) => a.status() - b.status(),
+        );
+        assert.deepEqual(
+          results.map((r) => r.status()),
+          [200, 409],
+        );
+        assert.match(await results[1]!.text(), /branch .*ticket/);
         const row = await db.query(
           `SELECT i.execution_client_id, i.ai_exclusion_policy, j.owner_id
           FROM forgia_implementation i JOIN public.forgia_implementation_job j ON j.implementation_id=i.id

@@ -25,6 +25,7 @@ import {
   appendImplementationMessage,
   appendImplementationCheckpoint,
   getImplementationDetail,
+  assertBranchAvailable,
   lockOwnerImplementation,
   type StoredImplementationRepoRow,
 } from "./store";
@@ -134,6 +135,7 @@ export async function pushImplementation(
         "Non è possibile rinominare il branch dopo che un repository è già stato pubblicato.",
       );
     }
+    if (!hasAnyPushed) await assertBranchAvailable(db, row, branchName);
     await db.query(
       `UPDATE forgia_implementation
        SET state = 'pushing', current_phase = 'push', branch_name = $2,

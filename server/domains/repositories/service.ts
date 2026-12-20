@@ -134,21 +134,31 @@ async function acquire(
     const row = await stored(db, projectId, id);
     assertProjectRevision(row.revision, revision ?? -1);
     if (checkRunningInterview) await assertNoRunningInterview(db, projectId);
-    await db.query(
-      "DELETE FROM forgia_repository_activity WHERE repository_id=$1 AND expires_at<now()",
-      [id],
-    );
-    const lease = randomUUID();
-    const reserved = await db.query(
-      "INSERT INTO forgia_repository_activity(repository_id,lease_id,expires_at) VALUES($1,$2,now()+interval '90 seconds') ON CONFLICT DO NOTHING",
-      [id, lease],
-    );
-    if (!reserved.rowCount)
-      fail(409, "Il repository ha un’attività in corso. Riprova al termine.");
+    const lease = await reserveRepositoryActivity(db, id);
     return { row, company, lease, projectRevision: project.revision };
   });
 }
-async function release(id: string | undefined, lease: string | undefined) {
+export async function reserveRepositoryActivity(
+  db: pg.PoolClient,
+  id: string,
+  seconds = 90,
+) {
+  const lease = randomUUID();
+  const reserved = await db.query(
+    `INSERT INTO forgia_repository_activity(repository_id,lease_id,expires_at)
+     VALUES($1,$2,now()+make_interval(secs=>$3))
+     ON CONFLICT (repository_id) DO UPDATE SET lease_id=excluded.lease_id,expires_at=excluded.expires_at
+     WHERE forgia_repository_activity.expires_at<now()`,
+    [id, lease, seconds],
+  );
+  if (!reserved.rowCount)
+    fail(409, "Il repository ha un’attività in corso. Riprova al termine.");
+  return lease;
+}
+export async function releaseRepositoryActivity(
+  id: string | undefined,
+  lease: string | undefined,
+) {
   if (id && lease)
     await transaction((db) =>
       db.query(
@@ -240,7 +250,7 @@ export async function probeRepository(
     });
     return result;
   } finally {
-    await release(id, lock.lease);
+    await releaseRepositoryActivity(id, lock.lease);
   }
 }
 export async function saveRepository(
@@ -393,6 +403,14 @@ export async function saveRepository(
               branch,
             ],
           );
+        if (id && needsCopy) {
+          // Changing the URL or base branch invalidates prior clones even if
+          // the operator later restores the old settings. Rotation alone does not.
+          await db.query(
+            "UPDATE forgia_implementation_repo SET source_identity_hash=NULL WHERE repository_id=$1 AND source_identity_hash IS NOT NULL",
+            [id],
+          );
+        }
         if (copy?.checkoutUpdated) {
           await db.query(
             "UPDATE forgia_repository SET synced_at=now(),head_oid=$1 WHERE id=$2",
@@ -420,7 +438,7 @@ export async function saveRepository(
       fail(409, "Questo repository è già collegato a un progetto.");
     throw cause;
   } finally {
-    await release(id, lock.lease);
+    await releaseRepositoryActivity(id, lock.lease);
   }
 }
 export async function disconnectRepository(
@@ -582,7 +600,7 @@ export async function synchronizeRepository(
       throw error;
     }
   } finally {
-    await release(id, lock.lease);
+    await releaseRepositoryActivity(id, lock.lease);
   }
 }
 

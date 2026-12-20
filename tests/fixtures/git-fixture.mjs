@@ -33,6 +33,7 @@ for (const name of [
   "interview-browser",
   "jira-interview",
   "push-drops",
+  "new-destination",
 ])
   git(["clone", "--bare", work, `${root}/${name}.git`]);
 git(["config", "http.receivepack", "true"], `${root}/push-drops.git`);

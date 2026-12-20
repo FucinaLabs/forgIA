@@ -6,11 +6,12 @@ import {
   getRootDatabase,
   transaction,
 } from "../../lib/database";
-import { decryptValue } from "../../lib/encryption";
+import { decryptValue, repositoryIdentity } from "../../lib/encryption";
 import { fail } from "../../lib/security";
 import { defaultAi, interviewAi } from "../ai/service";
 import { captureExclusionPolicy } from "../repositories/exclusions";
 import { diffDigest } from "../repositories/git-diff";
+import { repositoryUrl } from "../repositories/url";
 import {
   cloneImplementationWorkspace,
   implementationWorkspacePath,
@@ -230,6 +231,7 @@ export async function createImplementation(
   // Step 3: Clone isolated workspace for every selected repository (outside DB transaction).
   const clonedRepos: {
     id: string;
+    identity: string;
     name: string;
     revision: number;
     baseBranch: string;
@@ -250,6 +252,7 @@ export async function createImplementation(
       });
       clonedRepos.push({
         id: target.id,
+        identity: repositoryIdentity(repositoryUrl(target.url).identity),
         name: target.name,
         revision: target.revision,
         baseBranch: target.baseBranch,
@@ -330,10 +333,13 @@ export async function createImplementation(
         ],
       );
       for (const repo of clonedRepos) {
-        await db.query(
+        const linked = await db.query(
           `INSERT INTO forgia_implementation_repo
-             (id, implementation_id, repository_id, repository_name, repository_revision, base_branch, base_commit, head_commit)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $7)`,
+             (id, implementation_id, repository_id, repository_name, repository_revision, base_branch, base_commit, head_commit, source_identity_hash)
+           SELECT $1, $2, r.id, $4, r.revision, r.reference_branch, $7, $7, k.identity_hash
+           FROM forgia_repository r JOIN public.forgia_repository_key k ON k.id = r.id
+           WHERE r.id=$3 AND r.project_id=$8 AND k.organization_id=$9
+             AND r.revision=$5 AND r.reference_branch=$6 AND k.identity_hash=$10`,
           [
             randomUUID(),
             implementationId,
@@ -342,8 +348,16 @@ export async function createImplementation(
             repo.revision,
             repo.baseBranch,
             repo.baseCommit,
+            projectId,
+            prepared.orgId,
+            repo.identity,
           ],
         );
+        if (!linked.rowCount)
+          fail(
+            409,
+            "Il repository è cambiato durante la clonazione. Ricarica il progetto.",
+          );
       }
       await appendImplementationMessage(db, {
         id: randomUUID(),

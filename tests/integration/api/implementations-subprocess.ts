@@ -4,7 +4,10 @@ import { randomUUID } from "node:crypto";
 import { access, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { closeDatabases, getRootDatabase } from "../../../server/lib/database";
-import { encryptValue } from "../../../server/lib/encryption";
+import {
+  encryptValue,
+  repositoryIdentity,
+} from "../../../server/lib/encryption";
 import {
   readEncryptedDiffArtifact,
   writeEncryptedDiffArtifact,
@@ -103,8 +106,8 @@ async function insertRepoRow(
   await db.query(
     `INSERT INTO forgia_implementation_repo(
        id, implementation_id, repository_id, repository_name, repository_revision,
-       base_branch, base_commit, push_state
-     ) VALUES ($1, $2, $3, $4, 0, 'main', $5, $6)`,
+       base_branch, base_commit, push_state, source_identity_hash
+     ) VALUES ($1, $2, $3, $4, 0, 'main', $5, $6,(SELECT identity_hash FROM public.forgia_repository_key WHERE id=$3))`,
     [
       rowId,
       implId,
@@ -184,7 +187,7 @@ async function main() {
     );
     await db.query(
       "INSERT INTO public.forgia_repository_key(id, organization_id, identity_hash) VALUES($1, $2, $3)",
-      [repoId, orgId, randomUUID()],
+      [repoId, orgId, repositoryIdentity("https://git-fixture:9443/public")],
     );
     await db.query(
       `INSERT INTO forgia_repository(id, project_id, name, url_encrypted, visibility, username, token_encrypted, reference_branch, revision)

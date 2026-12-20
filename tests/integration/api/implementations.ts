@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { encryptBytes } from "../../../server/lib/encryption";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -12,6 +12,38 @@ import type { APIRequestContext } from "@playwright/test";
 
 const execFileAsync = promisify(execFile);
 const DEFAULT_ORG_ID = "00000000-0000-4000-8000-000000000001";
+
+async function verifySourceUpgrade(db: pg.Pool, repoRowId: string) {
+  const migration = await readFile(
+    "server/database/migrations/062_implementation_repository_source.sql",
+    "utf8",
+  );
+  const client = await db.connect();
+  try {
+    await client.query("BEGIN");
+    // A session-local copy of the pre-upgrade columns, with current and stale revisions.
+    await client.query(
+      `CREATE TEMP TABLE forgia_implementation_repo ON COMMIT DROP AS
+       SELECT implementation_id, repository_id, base_branch, repository_revision + delta AS repository_revision
+       FROM public.forgia_implementation_repo CROSS JOIN generate_series(0,1) AS delta
+       WHERE id=$1`,
+      [repoRowId],
+    );
+    await client.query("SAVEPOINT interrupted");
+    await client.query(migration);
+    await client.query("ROLLBACK TO interrupted");
+    await client.query(migration);
+    const result = await client.query(
+      `SELECT source_identity_hash=k.identity_hash AS verified
+       FROM pg_temp.forgia_implementation_repo link
+       JOIN public.forgia_repository_key k ON k.id=link.repository_id
+       ORDER BY repository_revision`,
+    );
+    assert.deepEqual(result.rows, [{ verified: true }, { verified: null }]);
+  } finally {
+    await client.query("ROLLBACK").finally(() => client.release());
+  }
+}
 
 async function runImplementationsSubprocess(input: {
   databaseUrl: string;
@@ -249,10 +281,11 @@ export async function verifyImplementations(input: {
     await db.query(
       `INSERT INTO forgia_implementation_repo(
          id, implementation_id, repository_id, repository_name, repository_revision,
-         base_branch, base_commit, push_state
-       ) VALUES ($1, $2, $3, 'impl-reconcile-fixture', 0, 'main', $4, 'uncertain')`,
+         base_branch, base_commit, push_state, source_identity_hash
+       ) VALUES ($1, $2, $3, 'impl-reconcile-fixture', 0, 'main', $4, 'uncertain',(SELECT identity_hash FROM public.forgia_repository_key WHERE id=$3))`,
       [recRepoRowId, recImplId, repoCreated.id, realMainSha],
     );
+    await verifySourceUpgrade(db, recRepoRowId);
     const mismatchResp = await admin.post(
       `/api/projects/${project.id}/implementations/${recImplId}`,
       {
@@ -417,8 +450,8 @@ export async function verifyImplementations(input: {
     await db.query(
       `INSERT INTO forgia_implementation_repo(
          id, implementation_id, repository_id, repository_name, repository_revision,
-         base_branch, base_commit, push_state, diff_stats, has_diff_artifact
-       ) VALUES ($1, $2, $3, 'impl-push-drops-fixture', 0, 'main', $4, 'pending',$5,true)`,
+         base_branch, base_commit, push_state, diff_stats, has_diff_artifact,source_identity_hash
+       ) VALUES ($1, $2, $3, 'impl-push-drops-fixture', 0, 'main', $4, 'pending',$5,true,(SELECT identity_hash FROM public.forgia_repository_key WHERE id=$3))`,
       [dropRepoRowId, dropImplId, dropRepo.id, snapshot.base, stats],
     );
     const implementationUrl = `/api/projects/${project.id}/implementations/${dropImplId}`;
@@ -427,10 +460,58 @@ export async function verifyImplementations(input: {
       implementationUrl + "/diff?repositoryId=" + dropRepo.id,
     );
     assert.equal((await preview.json()).diff, snapshot.diff);
+    // Keep the ID and worktree intact while changing the repository source.
+    const requestApproval = () =>
+      admin.post(implementationUrl, {
+        data: { action: "push", revision: 0, confirmed: true },
+      });
+    await db.query(
+      "UPDATE forgia_repository SET reference_branch='develop',revision=revision+1 WHERE id=$1",
+      [dropRepo.id],
+    );
+    const moved = await requestApproval();
+    assert.equal(moved.status(), 409, await moved.text());
+    await db.query(
+      "UPDATE forgia_repository SET reference_branch='main',revision=revision+1 WHERE id=$1",
+      [dropRepo.id],
+    );
+    const repoApi = `/api/projects/${project.id}/repositories/${dropRepo.id}`;
+    const editRepo = async (revision: number, name: string, token: string) => {
+      const response = await admin.put(repoApi, {
+        data: {
+          name: "impl-push-drops-fixture",
+          url: `https://git-fixture:9443/${name}.git`,
+          visibility: "private",
+          username: "oauth2",
+          token,
+          credentialMode: "saved",
+          referenceBranch: "main",
+          revision,
+        },
+      });
+      assert.equal(response.status(), 200, await response.text());
+      const current = await db.query<{
+        revision: number;
+        token_encrypted: Buffer;
+      }>("SELECT revision,token_encrypted FROM forgia_repository WHERE id=$1", [
+        dropRepo.id,
+      ]);
+      assert.ok(current.rows[0]?.token_encrypted);
+      assert.equal(current.rows[0].revision, revision + 1);
+      return current.rows[0].revision;
+    };
+    const credentialRevision = await editRepo(
+      2,
+      "push-drops",
+      "synthetic-first",
+    );
+    const rotated = await editRepo(
+      credentialRevision,
+      "push-drops",
+      "synthetic-second",
+    );
     writeFixture(workFile, "after review\n");
-    const changed = await admin.post(implementationUrl, {
-      data: { action: "push", revision: 0, confirmed: true },
-    });
+    const changed = await requestApproval();
     assert.equal(changed.status(), 200, await changed.text());
     const blocked = await changed.json();
     assert.equal(blocked.state, "ready_for_review");
@@ -464,6 +545,7 @@ export async function verifyImplementations(input: {
     assert.equal(dropPushResp.status(), 200, await dropPushResp.text());
     const dropPushBody = (await dropPushResp.json()) as {
       state: string;
+      revision: number;
       pendingPush: { commitSha: string; repositoryId: string } | null;
     };
     assert.equal(dropPushBody.state, "uncertain");
@@ -480,6 +562,62 @@ export async function verifyImplementations(input: {
     ).rows[0];
     assert.equal(dropRepoAfter?.push_state, "uncertain");
     assert.equal(dropRepoAfter?.last_error_code, "git-push-uncertain");
+    assert.equal(
+      (
+        await db.query(
+          "SELECT 1 FROM forgia_repository_activity WHERE repository_id=$1",
+          [dropRepo.id],
+        )
+      ).rowCount,
+      0,
+    );
+    const cleared = await admin.post(implementationUrl, {
+      data: {
+        action: "reconcile",
+        revision: dropPushBody.revision,
+        repositoryId: dropRepo.id,
+        outcome: "notPushed",
+      },
+    });
+    assert.equal(cleared.status(), 200, await cleared.text());
+    const nextRevision = (await cleared.json()).revision;
+    const retry = () =>
+      admin.post(implementationUrl, {
+        data: { action: "push", confirmed: true, revision: nextRevision },
+      });
+    const movedRevision = await editRepo(
+      rotated,
+      "new-destination",
+      "synthetic-third",
+    );
+    assert.equal((await retry()).status(), 409);
+    const restored = await editRepo(
+      movedRevision,
+      "push-drops",
+      "synthetic-fourth",
+    );
+    assert.equal((await retry()).status(), 409);
+    const disconnected = await admin.delete(repoApi, {
+      data: { revision: restored },
+    });
+    assert.equal(disconnected.status(), 200, await disconnected.text());
+    const reconnected = await admin.post(
+      `/api/projects/${project.id}/repositories`,
+      {
+        data: {
+          name: "relinked",
+          url: "https://git-fixture:9443/push-drops.git",
+          visibility: "public",
+          username: "",
+          token: "",
+          credentialMode: "temporary",
+          referenceBranch: "main",
+        },
+      },
+    );
+    assert.equal(reconnected.status(), 200, await reconnected.text());
+    assert.notEqual((await reconnected.json()).id, dropRepo.id);
+    assert.equal((await retry()).status(), 409);
   } finally {
     await db.query("DELETE FROM forgia_project WHERE client_id=$1", [
       client.id,

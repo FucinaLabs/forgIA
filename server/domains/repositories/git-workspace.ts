@@ -555,6 +555,7 @@ export async function verifyRemoteBranch(params: {
 }
 
 export async function pushWorkspaceBranch(params: {
+  authorize: () => Promise<boolean>;
   implementationId: string;
   repositoryId: string;
   workspaceDir: string;
@@ -584,6 +585,9 @@ export async function pushWorkspaceBranch(params: {
     });
     if (existing) {
       return { outcome: "refused", errorCode: "git-branch-exists" };
+    }
+    if (!(await params.authorize())) {
+      return { outcome: "refused", errorCode: "git-push-failed" };
     }
   } catch (error) {
     recordDiagnostic({

@@ -54,6 +54,7 @@ test("publication creates only the authorized ref even if another writer wins af
   const commitSha = local("rev-parse", "HEAD");
   const push = (branchName: string) =>
     pushWorkspaceBranch({
+      authorize: async () => branchName !== "revoked",
       implementationId,
       repositoryId,
       workspaceDir,
@@ -88,6 +89,10 @@ exec git -c protocol.file.allow=always "$@"
   process.env.PATH = `${root}:${previous.PATH}`;
   assert.deepEqual(await push("created"), { outcome: "pushed" });
   assert.equal(remoteGit("rev-parse", "created"), commitSha);
+  assert.deepEqual(await push("revoked"), {
+    outcome: "refused",
+    errorCode: "git-push-failed",
+  });
   assert.deepEqual(await push("lost"), {
     outcome: "uncertain",
     errorCode: "git-push-uncertain",

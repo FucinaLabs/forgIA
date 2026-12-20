@@ -1,9 +1,17 @@
 import { randomUUID } from "node:crypto";
-import type pg from "pg";
+import type { PoolClient } from "pg";
 import { getDatabase, transaction } from "../../lib/database";
-import { decryptValue } from "../../lib/encryption";
+import { recordDiagnostic } from "../audit/diagnostics";
+import {
+  publicationSources,
+  publicationCredentials,
+} from "./publication-source";
+import {
+  reserveRepositoryActivity,
+  releaseRepositoryActivity,
+} from "../repositories/service";
 import { fail } from "../../lib/security";
-import { lockProjects, projectAudit } from "../projects/policy";
+import { projectAudit } from "../projects/policy";
 import {
   implementationWorkspacePath,
   pushWorkspaceBranch,
@@ -14,54 +22,10 @@ import {
   appendImplementationMessage,
   getImplementationDetail,
   lockOwnerImplementation,
-  readImplementationRow,
   type StoredImplementationRepoRow,
 } from "./store";
 import { emitImplementationEvent } from "./events";
 import type { ImplementationCommand } from "../../../shared/schemas/implementations";
-
-async function resolveGitCredentialsForRepo(
-  db: pg.PoolClient,
-  orgId: string,
-  repositoryId: string,
-  transient?: { username: string; token: string },
-) {
-  const repo = (
-    await db.query<{
-      url_encrypted: Buffer;
-      visibility: "public" | "private";
-      username: string;
-      token_encrypted: Buffer | null;
-    }>(
-      "SELECT url_encrypted, visibility, username, token_encrypted FROM forgia_repository WHERE id = $1",
-      [repositoryId],
-    )
-  ).rows[0];
-  if (!repo) fail(404, "Repository non più collegato al progetto.");
-  const url = decryptValue(
-    repo.url_encrypted,
-    "git-url",
-    `${orgId}:${repositoryId}`,
-  );
-  if (repo.token_encrypted) {
-    const token = decryptValue(
-      repo.token_encrypted,
-      "git-token",
-      `${orgId}:${repositoryId}`,
-    );
-    return { url, username: repo.username, token };
-  }
-  if (transient) {
-    return { url, username: transient.username, token: transient.token };
-  }
-  if (repo.visibility === "private") {
-    fail(
-      422,
-      "Inserisci un token Git temporaneo per il repository privato privo di credenziali salvate.",
-    );
-  }
-  return { url, username: "", token: "" };
-}
 
 async function markPushUncertain(
   database: ReturnType<typeof getDatabase>,
@@ -137,6 +101,7 @@ export async function pushImplementation(
     if (!targets.length) {
       fail(409, "Tutti i repository sono già stati pubblicati.");
     }
+    await publicationSources(db, orgId, projectId, implementationId, targets);
     const branchName = input.branchName ?? row.branch_name;
     const hasAnyPushed = repos.some((repo) => repo.push_state === "pushed");
     if (hasAnyPushed && branchName !== row.branch_name) {
@@ -209,6 +174,20 @@ export async function pushImplementation(
     }, database);
   }
 
+  let expectedRevision = initial.row.revision + 1;
+  async function lockActivePush(db: PoolClient) {
+    const { row } = await lockOwnerImplementation(
+      db,
+      actor,
+      projectId,
+      implementationId,
+      expectedRevision,
+    );
+    if (row.state !== "pushing" || row.branch_name !== initial.branchName)
+      fail(409, "L’operazione di push non è più attiva.");
+    return row;
+  }
+
   for (const target of initial.targets) {
     if (!prepared.commits || !target.repository_id) break;
     const commitSha = prepared.commits.get(target.id)!;
@@ -219,26 +198,24 @@ export async function pushImplementation(
       target.repository_id,
     );
     let pendingWritten = false;
+    let lease: string | undefined;
     try {
       const creds = await transaction(async (db) => {
-        await lockProjects(db);
-        const current = await readImplementationRow(
-          db,
-          actor,
-          projectId,
-          implementationId,
-          { forUpdate: true, requireOwner: true },
-        );
-        if (current.state !== "pushing") {
+        const current = await lockActivePush(db);
+        if (current.pending_push) {
           fail(409, "L’operazione di push non è più attiva.");
         }
         const transient = tokenMap.get(target.repository_id!);
-        const resolved = await resolveGitCredentialsForRepo(
+        const resolved = await publicationCredentials(
           db,
           initial.orgId,
-          target.repository_id!,
+          projectId,
+          implementationId,
+          target,
           transient,
         );
+        // Covers discovery (30 s) and the bounded single-ref push (120 s).
+        lease = await reserveRepositoryActivity(db, target.repository_id!, 180);
         await db.query(
           `UPDATE forgia_implementation
            SET pending_push = $2::jsonb, updated_at = now()
@@ -273,6 +250,28 @@ export async function pushImplementation(
         token: creds.token,
         branchName: initial.branchName,
         commitSha,
+        authorize: () =>
+          transaction(async (db) => {
+            const current = await lockActivePush(db);
+            if (
+              current.pending_push?.commitSha !== commitSha ||
+              current.pending_push.repositoryId !== target.repository_id ||
+              current.pending_push.branchName !== initial.branchName
+            )
+              return false;
+            await publicationSources(
+              db,
+              initial.orgId,
+              projectId,
+              implementationId,
+              [target],
+            );
+            const renewed = await db.query(
+              "UPDATE forgia_repository_activity SET expires_at=clock_timestamp()+interval '150 seconds' WHERE repository_id=$1 AND lease_id=$2 AND expires_at>clock_timestamp()",
+              [target.repository_id, lease],
+            );
+            return renewed.rowCount === 1;
+          }, database),
       });
 
       if (outcome.outcome === "pushed") {
@@ -299,6 +298,7 @@ export async function pushImplementation(
             content: `Branch ${initial.branchName} pubblicato su ${target.repository_name} (${commitSha.slice(0, 10)}).`,
           });
         }, database);
+        expectedRevision += 1;
       } else if (outcome.outcome === "uncertain") {
         anyUncertain = true;
         await markPushUncertain(
@@ -380,6 +380,22 @@ export async function pushImplementation(
         }, database);
       }
       break;
+    } finally {
+      if (lease)
+        await releaseRepositoryActivity(target.repository_id, lease).catch(() =>
+          recordDiagnostic({
+            source: "server",
+            kind: "handled",
+            event: "git-impl-lease-release-failed",
+            referenceId: implementationId,
+            operation: {
+              area: "git",
+              name: "git.impl.release",
+              targetType: "repository",
+              targetId: target.repository_id!,
+            },
+          }),
+        );
     }
   }
 
@@ -498,10 +514,12 @@ export async function reconcileImplementationPush(
     }
     const creds =
       input.outcome === "pushed"
-        ? await resolveGitCredentialsForRepo(
+        ? await publicationCredentials(
             db,
             orgId,
-            input.repositoryId,
+            projectId,
+            implementationId,
+            repoRow,
             input.gitToken,
           )
         : null;
@@ -522,8 +540,12 @@ export async function reconcileImplementationPush(
         "Il branch non risulta presente sul repository remoto. Verifica prima di riconciliare come pubblicato.",
       );
     }
-    const expectedCommit = context.row.pending_push?.commitSha;
-    if (expectedCommit && verifiedCommit !== expectedCommit) {
+    const pending = context.row.pending_push;
+    if (
+      !pending ||
+      pending.branchName !== context.row.branch_name ||
+      verifiedCommit !== pending.commitSha
+    ) {
       fail(
         409,
         "Il commit presente sul branch remoto non corrisponde al push in sospeso. Verifica manualmente il repository remoto.",
@@ -540,6 +562,9 @@ export async function reconcileImplementationPush(
       input.revision,
     );
     if (input.outcome === "pushed") {
+      await publicationSources(db, context.orgId, projectId, implementationId, [
+        context.repoRow,
+      ]);
       await db.query(
         `UPDATE forgia_implementation_repo
          SET push_state = 'pushed', pushed_branch = $2, pushed_commit = $3,

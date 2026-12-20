@@ -56,6 +56,7 @@ export function configureOrganizationMigrations(
     "055_schema_integrity_and_cleanup_indexes.sql",
     "058_implementations.sql",
     "060_implementation_unlimited_retention.sql",
+    "062_implementation_repository_source.sql",
   ]);
   expectedBusinessMigrations = companyNames.size;
   const installationNames = new Set([

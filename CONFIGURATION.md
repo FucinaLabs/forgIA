@@ -172,6 +172,8 @@ The full patch and its Git tree are captured together. Approving a push checks t
 
 Publishing is blocked for missing or stale review data, changes to excluded paths, binary content, unsupported modes, invalid text or patches over 2 MiB per repository. Send a follow-up to refresh the review after correcting the cause. Existing unpublished workspaces from earlier versions also require a new review. Preserve both the working copies and their separate Git metadata when backing up. AI file exclusions do not restrict arbitrary shell commands.
 
+The destination is bound to the original repository link, project, organization, source branch and registered URL identity. Rotating a token on the same link preserves that binding. Changing the source or reconnecting requires a new implementation. Migration 062 can recover a historical binding only if the stored repository revision and branch still match. If it cannot, retain the original workspace for manual review. For a pending push, check the original remote and commit before any reconciliation. Do not retry an uncertain publication automatically.
+
 ## SMTP
 
 | Variable        | Default | Purpose                                                     |

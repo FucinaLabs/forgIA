@@ -13,6 +13,18 @@ services:
       - pi-token:/run/secrets
       - ./scripts/runtime-secret.mjs:/runtime-secret.mjs:ro
     command: ["node", "/runtime-secret.mjs"]
+  migrator:
+    image: forgia:local
+    pull_policy: never
+    restart: "no"
+    command: ["node", ".output/server/scripts/migrate.mjs"]
+    healthcheck:
+      disable: true
+    environment:
+      DATABASE_URL: postgresql://forgia:${FORGIA_DB_PASSWORD:?Impostare il segreto nel file .env}@database:5432/forgia
+    depends_on:
+      database:
+        condition: service_healthy
   forgia:
     build: .
     image: forgia:local
@@ -99,6 +111,8 @@ services:
     mem_limit: ${FORGIA_APP_MEMORY_MB:-2048}m
     cpus: ${FORGIA_APP_CPUS:-2}
     depends_on:
+      migrator:
+        condition: service_completed_successfully
       runtime-secret:
         condition: service_completed_successfully
       pi-coordinator:

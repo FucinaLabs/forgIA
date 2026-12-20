@@ -4,10 +4,7 @@ import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import type pg from "pg";
 import type { APIRequestContext, APIResponse } from "@playwright/test";
-import {
-  configureOrganizationMigrations,
-  verifyOrganizationSchemas,
-} from "../../../server/domains/organizations/schema";
+import { upgradeDatabase } from "../../../server/lib/upgrade";
 export async function verifyCompanies(input: {
   db: pg.Pool;
   admin: APIRequestContext;
@@ -303,16 +300,55 @@ export async function verifyCompanies(input: {
   const names = (await readdir("server/database/migrations")).filter((name) =>
     name.endsWith(".sql"),
   );
-  configureOrganizationMigrations(
-    await Promise.all(
-      names.map(async (name) => ({
-        name,
-        sql: await readFile(`server/database/migrations/${name}`, "utf8"),
-      })),
-    ),
+  const scripts = await Promise.all(
+    names.map(async (name) => ({
+      name,
+      sql: await readFile(`server/database/migrations/${name}`, "utf8"),
+    })),
   );
-  await verifyOrganizationSchemas();
-  await verifyOrganizationSchemas();
+  const schemaRow = (
+    await db.query(
+      "SELECT schema_name FROM public.forgia_organization WHERE id=$1",
+      [company.id],
+    )
+  ).rows[0];
+  const ledger = '"' + schemaRow.schema_name + '".forgia_migration';
+  const original = (
+    await db.query(
+      "SELECT checksum FROM " + ledger + " WHERE name='029_fixed_roles.sql'",
+    )
+  ).rows[0].checksum;
+  await db.query(
+    "UPDATE " +
+      ledger +
+      " SET checksum='damaged' WHERE name='029_fixed_roles.sql'",
+  );
+  await assert.rejects(upgradeDatabase(db, scripts), /incomplete/);
+  assert.equal(
+    (
+      await db.query(
+        "SELECT migration_state FROM public.forgia_organization WHERE id=$1",
+        [company.id],
+      )
+    ).rows[0].migration_state,
+    "failed",
+  );
+  await db.query(
+    "UPDATE " + ledger + " SET checksum=$1 WHERE name='029_fixed_roles.sql'",
+    [original],
+  );
+  await Promise.all([
+    upgradeDatabase(db, scripts),
+    upgradeDatabase(db, scripts),
+  ]);
+  assert.equal(
+    (
+      await db.query(
+        "SELECT count(*)::int AS n FROM public.forgia_organization WHERE migration_state<>'ready'",
+      )
+    ).rows[0].n,
+    0,
+  );
   assert.equal(
     (await admin.get(`/api/clients/${client.id}`, { headers })).status(),
     200,

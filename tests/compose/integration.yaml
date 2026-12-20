@@ -1,5 +1,17 @@
 # Ambiente isolato e temporaneo. Nessuna rete o credenziale della vera installazione.
 services:
+  migrator:
+    image: forgia:identity-test
+    pull_policy: never
+    restart: "no"
+    command: ["node", ".output/server/scripts/migrate.mjs"]
+    healthcheck:
+      disable: true
+    environment:
+      DATABASE_URL: postgresql://forgia:integration-only@database:5432/forgia_test
+    depends_on:
+      database:
+        condition: service_healthy
   forgia:
     build: .
     mem_limit: 2048m
@@ -27,6 +39,8 @@ services:
     volumes:
       - ./.data/git-test:/git-test:ro
     depends_on:
+      migrator:
+        condition: service_completed_successfully
       git-fixture:
         condition: service_healthy
       database:

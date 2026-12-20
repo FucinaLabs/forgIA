@@ -4,6 +4,8 @@
 # Con proxy Coolify locale (forgia-workspace/compose.override.yaml):
 #   docker compose -f compose.yaml -f ../forgia-workspace/compose.override.yaml -f compose.dev.yaml up
 services:
+  migrator:
+    build: .
   forgia:
     image: forgia-dev:local
     build:

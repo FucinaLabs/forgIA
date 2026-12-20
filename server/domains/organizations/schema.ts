@@ -1,10 +1,8 @@
 import { createHash } from "node:crypto";
-import { migrate } from "../../lib/migrations";
-import { getOrganizationDatabase } from "../../lib/database";
 import type pg from "pg";
-import { getRootDatabase } from "../../lib/database";
 
 export const defaultOrganizationId = "00000000-0000-4000-8000-000000000001";
+let version = "";
 let expectedBusinessMigrations = 0;
 let businessMigrations: { name: string; sql: string }[] = [];
 export function configureOrganizationMigrations(
@@ -84,6 +82,7 @@ export function configureOrganizationMigrations(
     "063_implementation_step_identity.sql",
     "065_implementation_step_cleanup.sql",
     "068_organization_directory.sql",
+    "070_upgrade_state.sql",
   ]);
   if (
     migrations.some(
@@ -103,6 +102,22 @@ export function configureOrganizationMigrations(
         : m.sql
       ).replaceAll('REFERENCES "user"(id)', 'REFERENCES public."user"(id)'),
     }));
+  if (
+    businessMigrations.length !== companyNames.size ||
+    migrations.length !== companyNames.size + installationNames.size ||
+    new Set(migrations.map((m) => m.name)).size !== migrations.length
+  )
+    throw new Error("Incomplete migration set");
+  version = createHash("sha256")
+    .update(
+      JSON.stringify(
+        [...migrations]
+          .sort((a, b) => a.name.localeCompare(b.name))
+          .map((m) => [m.name, m.sql]),
+      ),
+    )
+    .digest("hex");
+  return { business: businessMigrations, version };
 }
 export async function initializeOrganization(
   client: pg.PoolClient,
@@ -143,16 +158,8 @@ export async function initializeOrganization(
     [name, description],
   );
   await client.query("SET LOCAL search_path TO public");
-}
-export async function verifyOrganizationSchemas() {
-  const companies = (
-    await getRootDatabase().query<{ id: string; schema_name: string }>(
-      "SELECT id,schema_name FROM public.forgia_organization WHERE schema_name <> 'organization_default'",
-    )
-  ).rows;
-  for (const company of companies)
-    await migrate(
-      getOrganizationDatabase(company.id, company.schema_name),
-      businessMigrations,
-    );
+  await client.query(
+    "UPDATE public.forgia_organization SET schema_version=$2,migration_state='ready' WHERE id=$1",
+    [id, version],
+  );
 }

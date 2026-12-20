@@ -65,6 +65,7 @@ export async function createOrganization(
   });
   const actor = await requireInstallationAdmin(event);
   return installationCommand(event, async (client) => {
+    await client.query("SELECT pg_advisory_xact_lock_shared(50481514)");
     const id = randomUUID(),
       schema = `organization_${id.replaceAll("-", "")}`;
     await client.query(

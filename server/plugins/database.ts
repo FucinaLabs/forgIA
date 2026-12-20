@@ -3,16 +3,13 @@ import {
   evictIdleOrganizationPools,
   getRootDatabase,
 } from "../lib/database";
-import {
-  configureOrganizationMigrations,
-  verifyOrganizationSchemas,
-} from "../domains/organizations/schema";
+import { configureOrganizationMigrations } from "../domains/organizations/schema";
 import { reencryptRotatedRecords } from "../domains/organizations/reencrypt";
 import {
   cleanupAuditLogs,
   getMonitorSettings,
 } from "../domains/audit/monitor-settings";
-import { migrate } from "../lib/migrations";
+
 import { cleanupExpiredInterviews } from "../domains/interviews/attachments";
 import { cleanupImplementations } from "../domains/implementations/cleanup";
 import { cleanupRepositoryCheckouts } from "../domains/repositories/cleanup";
@@ -35,8 +32,12 @@ export default defineNitroPlugin(async (nitro) => {
       sql: (await storage.getItem<string>(name)) || "",
     })),
   );
-  configureOrganizationMigrations(migrations);
-  await migrate(getRootDatabase(), migrations);
+  const { version } = configureOrganizationMigrations(migrations);
+  const pending = await getRootDatabase().query(
+    "SELECT 1 FROM public.forgia_organization WHERE schema_version IS DISTINCT FROM $1 OR migration_state<>'ready' LIMIT 1",
+    [version],
+  );
+  if (pending.rowCount) throw new Error("Incomplete database upgrade");
   try {
     await encryptLegacyDiagnostics(getRootDatabase());
   } catch (error) {
@@ -47,22 +48,6 @@ export default defineNitroPlugin(async (nitro) => {
       operation: {
         area: "database",
         name: "startup.encrypt-legacy-diagnostics",
-      },
-      error,
-      organizationId: null,
-    });
-    throw error;
-  }
-  try {
-    await verifyOrganizationSchemas();
-  } catch (error) {
-    recordDiagnostic({
-      source: "server",
-      kind: "unexpected",
-      event: "startup-organization-schemas-failed",
-      operation: {
-        area: "database",
-        name: "startup.verify-organization-schemas",
       },
       error,
       organizationId: null,

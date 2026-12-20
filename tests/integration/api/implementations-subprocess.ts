@@ -81,11 +81,30 @@ async function initializeQueueFixture() {
   );
 }
 
-async function verifyExecutionUpgrade() {
-  const migration = await readFile(
-    "server/database/migrations/066_implementation_execution_access.sql",
-    "utf8",
+async function assertRecoveryIndex(pool: ReturnType<typeof getRootDatabase>) {
+  const index = await pool.query(
+    `SELECT indisvalid, indisready, indpred IS NOT NULL AS partial
+     FROM pg_index WHERE indrelid='forgia_implementation'::regclass
+       AND indexrelid=to_regclass('forgia_implementation_recovery_idx')`,
   );
+  assert.deepEqual(
+    index.rows,
+    [{ indisvalid: true, indisready: true, partial: true }],
+    "missing recovery index in tenant",
+  );
+}
+
+async function verifyExecutionUpgrade() {
+  const [migration, recovery] = await Promise.all([
+    readFile(
+      "server/database/migrations/066_implementation_execution_access.sql",
+      "utf8",
+    ),
+    readFile(
+      "server/database/migrations/067_implementation_recovery_index.sql",
+      "utf8",
+    ),
+  ]);
   const client = await db.connect();
   try {
     await client.query("BEGIN");
@@ -93,15 +112,25 @@ async function verifyExecutionUpgrade() {
     await client.query(`SET LOCAL search_path=pg_temp;
    CREATE TEMP TABLE forgia_ai_connection(owner_id text,provider text,revision integer);
    CREATE TEMP TABLE forgia_project(id uuid,client_id uuid);
-   CREATE TEMP TABLE forgia_implementation(project_id uuid,owner_id text,state text);
+   CREATE TEMP TABLE forgia_implementation(project_id uuid,owner_id text,state text, updated_at timestamptz DEFAULT now());
    INSERT INTO forgia_project VALUES(gen_random_uuid(),gen_random_uuid());
    INSERT INTO forgia_ai_connection VALUES('a','openai',3),('b','openai',3);
-   INSERT INTO forgia_implementation SELECT p.id,t.owner,t.state
+   INSERT INTO forgia_implementation(project_id,owner_id,state) SELECT p.id,t.owner,t.state
    FROM forgia_project p CROSS JOIN (VALUES('a','queued'),('b','running'),('c','paused')) t(owner,state);
    SAVEPOINT interrupted`);
     await client.query(migration);
+    await client.query(recovery);
     await client.query("ROLLBACK TO interrupted");
+    assert.equal(
+      (
+        await client.query(
+          "SELECT to_regclass('pg_temp.forgia_implementation_recovery_idx') AS idx",
+        )
+      ).rows[0].idx,
+      null,
+    );
     await client.query(migration);
+    await client.query(recovery);
     const grants = await client.query(`
      SELECT i.state,i.execution_client_id=p.client_id AS bound,
        i.execution_connections->>'openai'=c.connection_instance::text||':3' AS pinned
@@ -664,6 +693,7 @@ async function main() {
       );
     }, db);
     const otherDb = getOrganizationDatabase(otherOrg, otherSchema);
+    await assertRecoveryIndex(otherDb);
     await otherDb.query(
       "INSERT INTO forgia_client(id,name) VALUES($1,'Other client')",
       [clientId],
@@ -1367,6 +1397,7 @@ if (process.argv[2] === "--execute") {
   }
 } else {
   await initializeQueueFixture();
+  await assertRecoveryIndex(db);
   await verifyExecutionUpgrade();
   await verifyDatabaseDisconnects();
   await main();

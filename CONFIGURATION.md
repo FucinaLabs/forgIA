@@ -10,6 +10,8 @@ docker compose up --build -d --wait
 
 Services may be recreated. Do not treat this as a zero-downtime update or restart during active work. `.env` interpolation configures Compose; variables are forwarded only to the services that need them.
 
+During an upgrade, migration 067 builds a partial index for implementation recovery in each organization. Allow time to scan existing implementation history. Writes to that table can wait for the migration to commit.
+
 ## Secrets
 
 | Variable                 | Default  | Purpose                                                                                                    |

@@ -31,6 +31,7 @@ interface StreamChannel {
 }
 const active = new Set<AbortController>();
 const sessionsInUse = new Set<string>();
+const jobsInUse = new Set<string>();
 const sessionMaintenance = createSessionMaintenance(
   process.env.FORGIA_SESSIONS_DIR,
   sessionsInUse,
@@ -120,6 +121,7 @@ function ensureStreamChannel(jobId: string): StreamChannel {
   if (channel) return channel;
   if (streams.size >= MAX_STREAM_CHANNELS) {
     for (const [candidateId, candidate] of streams) {
+      if (jobsInUse.has(candidateId)) continue;
       if (candidate.closed || candidate.listeners.size === 0) {
         streams.delete(candidateId);
         stages.delete(candidateId);
@@ -376,8 +378,16 @@ async function handleRequest(
       send(400, { error: "input-invalid" });
       return;
     }
-    turn = parsed.data;
     metrics.turnsTotal += 1;
+    // Reserve the stream ID before entering the queue. A rejected request
+    // must not publish a terminal event or release the original reservation.
+    const id = parsed.data.jobId;
+    if (id && (jobsInUse.has(id) || streams.get(id)?.closed)) {
+      metrics.turnsBusy += 1;
+      return send(429, { error: "runtime-busy", code: "runtime-busy" });
+    }
+    if (id) jobsInUse.add(id);
+    turn = parsed.data;
     if (turn.sessionKey) {
       if (
         sessionsInUse.has(turn.sessionKey) ||
@@ -474,11 +484,10 @@ async function handleRequest(
     if (reservedSession && turn?.sessionKey)
       sessionsInUse.delete(turn.sessionKey);
     if (turn?.jobId) {
-      const key = turn.jobId;
-      if (ranTurn) {
-        const expiry = setTimeout(() => stages.delete(key), 60000);
-        expiry.unref();
-      } else stages.delete(key);
+      jobsInUse.delete(turn.jobId);
+      // The channel's expiry owns terminal progress. A second unscoped
+      // timer could clear the progress of a later owner after eviction.
+      if (!ranTurn) stages.delete(turn.jobId);
     }
     if (active.delete(controller)) pumpQueue();
   }

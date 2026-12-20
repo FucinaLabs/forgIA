@@ -229,7 +229,6 @@ async function handleStepPost(
   if (!isJsonPost(request, send)) return;
   const controller = new AbortController();
   let stepInput: ImplStepInput | undefined;
-  let reservedSession = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   attachAbortOnClose(request, response, () => controller.abort());
   try {
@@ -245,13 +244,14 @@ async function handleStepPost(
       Math.min(stepInput.timeoutMs ?? stepTimeout, stepTimeout),
     );
     if (
+      active.has(stepInput.stepId) ||
+      streams.get(stepInput.stepId)?.closed ||
       sessionsInUse.has(stepInput.sessionKey) ||
       sessionMaintenance.isCleaning(stepInput.sessionKey)
     ) {
       return send(429, { error: "runtime-busy", code: "runtime-busy" });
     }
     sessionsInUse.add(stepInput.sessionKey);
-    reservedSession = true;
     active.set(stepInput.stepId, controller);
     const result = await runImplStep(
       stepInput,
@@ -267,9 +267,10 @@ async function handleStepPost(
     send(mapped.status, mapped.body);
   } finally {
     if (timer) clearTimeout(timer);
-    if (stepInput) {
+    // A duplicate may have parsed the same ID without acquiring it.
+    if (stepInput && active.get(stepInput.stepId) === controller) {
       active.delete(stepInput.stepId);
-      if (reservedSession) sessionsInUse.delete(stepInput.sessionKey);
+      sessionsInUse.delete(stepInput.sessionKey);
     }
   }
 }

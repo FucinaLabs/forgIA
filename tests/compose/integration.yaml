@@ -26,13 +26,13 @@ services:
       FORGIA_BOOTSTRAP_TOKEN: integration-only-bootstrap-token-32-characters
     volumes:
       - ./.data/git-test:/git-test:ro
-      - ./.data/git-test-repos:/var/lib/forgia/repos
     depends_on:
       git-fixture:
         condition: service_healthy
       database:
         condition: service_healthy
   git-fixture:
+    pull_policy: never
     image: forgia:identity-test
     mem_limit: 512m
     cpus: 1

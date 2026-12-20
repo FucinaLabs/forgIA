@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { execFile, execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { integrationExec } from "../../support/integration-container";
 import type pg from "pg";
 import type { APIRequestContext } from "@playwright/test";
 
@@ -191,26 +192,14 @@ export async function verifyImplementations(input: {
     );
     assert.equal(repoResp.status(), 200, await repoResp.text());
     const repoCreated = (await repoResp.json()) as { id: string };
-    const realMainSha = execFileSync(
-      "docker",
-      [
-        "compose",
-        "--project-directory",
-        ".",
-        "-p",
-        "forgia-identity-test",
-        "-f",
-        "tests/compose/integration.yaml",
-        "exec",
-        "-T",
-        "git-fixture",
-        "git",
-        "--git-dir=/tmp/git-fixtures/public.git",
-        "rev-parse",
-        "main",
-      ],
-      { encoding: "utf8" },
-    ).trim();
+    const realMainSha = integrationExec("git-fixture", [
+      "git",
+      "--git-dir=/tmp/git-fixtures/public.git",
+      "rev-parse",
+      "main",
+    ])
+      .toString("utf8")
+      .trim();
     assert.match(realMainSha, /^[a-f0-9]{40,64}$/);
     const wrongSha =
       realMainSha === "0".repeat(realMainSha.length)
@@ -329,41 +318,29 @@ export async function verifyImplementations(input: {
     const dropImplId = randomUUID();
     const dropRepoRowId = randomUUID();
     const branchDrop = `forgia/push-drop-${dropImplId.slice(0, 8)}`;
-    const wsSetup = execFileSync(
-      "docker",
+    const wsSetup = integrationExec("forgia", [
+      "node",
+      "--input-type=module",
+      "-e",
       [
-        "compose",
-        "--project-directory",
-        ".",
-        "-p",
-        "forgia-identity-test",
-        "-f",
-        "tests/compose/integration.yaml",
-        "exec",
-        "-T",
-        "forgia",
-        "node",
-        "--input-type=module",
-        "-e",
-        [
-          "import { mkdirSync, writeFileSync } from 'node:fs';",
-          "import { execFileSync } from 'node:child_process';",
-          `const ws = '/var/lib/forgia/impl-workspaces/${DEFAULT_ORG_ID}/${project.id}/${dropImplId}/${dropRepo.id}';`,
-          `const gd = '/var/lib/forgia/files/impl-git/${DEFAULT_ORG_ID}/${project.id}/${dropImplId}/${dropRepo.id}';`,
-          "mkdirSync(ws, { recursive: true });",
-          "mkdirSync(gd, { recursive: true, mode: 0o700 });",
-          "const env = { ...process.env, GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.test', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.test' };",
-          "execFileSync('git', ['--git-dir', gd, '--work-tree', ws, 'init', '-b', 'main'], { env });",
-          "writeFileSync(ws + '/f.txt', 'v1\\n');",
-          "execFileSync('git', ['--git-dir', gd, '--work-tree', ws, 'add', 'f.txt'], { env });",
-          "execFileSync('git', ['--git-dir', gd, '--work-tree', ws, 'commit', '-m', 'init'], { env });",
-          "const base = execFileSync('git', ['--git-dir', gd, '--work-tree', ws, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();",
-          "writeFileSync(ws + '/f.txt', 'v2\\n');",
-          "console.log(base);",
-        ].join(" "),
-      ],
-      { encoding: "utf8" },
-    ).trim();
+        "import { mkdirSync, writeFileSync } from 'node:fs';",
+        "import { execFileSync } from 'node:child_process';",
+        `const ws = '/var/lib/forgia/impl-workspaces/${DEFAULT_ORG_ID}/${project.id}/${dropImplId}/${dropRepo.id}';`,
+        `const gd = '/var/lib/forgia/files/impl-git/${DEFAULT_ORG_ID}/${project.id}/${dropImplId}/${dropRepo.id}';`,
+        "mkdirSync(ws, { recursive: true });",
+        "mkdirSync(gd, { recursive: true, mode: 0o700 });",
+        "const env = { ...process.env, GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.test', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.test' };",
+        "execFileSync('git', ['--git-dir', gd, '--work-tree', ws, 'init', '-b', 'main'], { env });",
+        "writeFileSync(ws + '/f.txt', 'v1\\n');",
+        "execFileSync('git', ['--git-dir', gd, '--work-tree', ws, 'add', 'f.txt'], { env });",
+        "execFileSync('git', ['--git-dir', gd, '--work-tree', ws, 'commit', '-m', 'init'], { env });",
+        "const base = execFileSync('git', ['--git-dir', gd, '--work-tree', ws, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();",
+        "writeFileSync(ws + '/f.txt', 'v2\\n');",
+        "console.log(base);",
+      ].join(" "),
+    ])
+      .toString("utf8")
+      .trim();
     assert.match(wsSetup, /^[a-f0-9]{40,64}$/);
     await db.query(
       `INSERT INTO forgia_implementation(

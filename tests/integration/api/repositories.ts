@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { integrationExec } from "../../support/integration-container";
 import {
   gitFailureReason,
   gitFailureMessages,
@@ -163,12 +162,17 @@ export async function verifyRepositories(
   assert.equal(probe.defaultBranch, "main");
   const defaultCompanyId = "00000000-0000-4000-8000-000000000001";
   const checkoutDir = (repoId: string) =>
-    join(".data/git-test-repos", defaultCompanyId, id, repoId);
+    join("/var/lib/forgia/repos", defaultCompanyId, id, repoId);
   const copy = async (repoId: string) => {
-    const dir = checkoutDir(repoId);
-    if (!existsSync(dir)) return undefined;
-    assert.equal(existsSync(join(dir, ".git")), false);
-    return readFileSync(join(dir, "README.md"));
+    return integrationExec("forgia", [
+      "node",
+      "-e",
+      `const fs = require("node:fs");
+       const dir = process.argv[1];
+       require("node:assert/strict").equal(fs.existsSync(dir + "/.git"), false);
+       process.stdout.write(fs.readFileSync(dir + "/README.md"));`,
+      checkoutDir(repoId),
+    ]);
   };
   const failedInput = {
     ...input,
@@ -282,16 +286,27 @@ export async function verifyRepositories(
   assert.match(connected.headOid!, /^[a-f0-9]{40,64}$/);
   assert.ok(connected.syncedAt);
   const policyFile = join(checkoutDir(publicRepo.id), ".forgiaignore");
-  const originalPolicyFile = readFileSync(policyFile);
+  const originalPolicyFile = integrationExec("forgia", ["cat", policyFile]);
+  const writePolicy = (content: string | Buffer) =>
+    integrationExec(
+      "forgia",
+      [
+        "node",
+        "-e",
+        "const fs = require('node:fs'); fs.writeFileSync(process.argv[1], fs.readFileSync(0))",
+        policyFile,
+      ],
+      content,
+    );
   try {
-    writeFileSync(policyFile, "!fixture-sensitive/\n");
+    writePolicy("!fixture-sensitive/\n");
     assert.equal(
       (await admin.post(interview, { data: interviewInput })).status(),
       422,
       "An invalid repository policy fails closed",
     );
   } finally {
-    writeFileSync(policyFile, originalPolicyFile);
+    writePolicy(originalPolicyFile);
   }
   const preview = await json(
     await admin.post(interview, { data: interviewInput }),
@@ -354,27 +369,13 @@ export async function verifyRepositories(
   assert.equal(firstSync.headOid, connected.headOid);
   assert.deepEqual(await copy(publicRepo.id), firstCopy);
   assert.equal((await sync(publicRepo.id)).updated, false);
-  execFileSync(
-    "docker",
-    [
-      "compose",
-      "--project-directory",
-      ".",
-      "-p",
-      "forgia-identity-test",
-      "-f",
-      "tests/compose/integration.yaml",
-      "exec",
-      "-T",
-      "git-fixture",
-      "git",
-      "--git-dir=/tmp/git-fixtures/public.git",
-      "fetch",
-      "/tmp/git-work",
-      "main:main",
-    ],
-    { stdio: "ignore" },
-  );
+  integrationExec("git-fixture", [
+    "git",
+    "--git-dir=/tmp/git-fixtures/public.git",
+    "fetch",
+    "/tmp/git-work",
+    "main:main",
+  ]);
   const nextSync = await sync(publicRepo.id);
   assert.equal(nextSync.updated, true);
   assert.notEqual(nextSync.headOid, firstSync.headOid);
@@ -671,7 +672,7 @@ export async function verifyRepositories(
     ).rowCount,
     0,
   );
-  assert.equal(existsSync(checkoutDir(publicRepo.id)), false);
+  integrationExec("forgia", ["test", "!", "-e", checkoutDir(publicRepo.id)]);
   const again = await admin.post(
     `/api/projects/${otherProject.id}/repositories`,
     { headers, data: input },

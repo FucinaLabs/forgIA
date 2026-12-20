@@ -1,11 +1,13 @@
-import { mkdirSync, chmodSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, chmodSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+const project = `forgia-identity-test-${randomUUID()}`;
 const compose = [
   "compose",
   "--project-directory",
   ".",
   "-p",
-  "forgia-identity-test",
+  project,
   "-f",
   "tests/compose/integration.yaml",
 ];
@@ -16,9 +18,6 @@ function command(executable, args, env = process.env) {
 }
 try {
   mkdirSync(".data/git-test", { recursive: true });
-  rmSync(".data/git-test-repos", { recursive: true, force: true });
-  mkdirSync(".data/git-test-repos", { recursive: true });
-  chmodSync(".data/git-test-repos", 0o777);
   writeFileSync(
     ".data/git-test/pi-runtime-token",
     "runtime-http-only-fixture-token-32-characters",
@@ -48,7 +47,6 @@ try {
   if (certificate.status !== 0)
     throw new Error("Generazione certificato Git di test fallita");
   chmodSync(".data/git-test/key.pem", 0o644);
-  command("docker", [...compose, "down", "--remove-orphans"]);
   command("docker", [
     ...compose,
     "up",
@@ -63,6 +61,7 @@ try {
     ["--import", "tsx", "--test", "tests/integration/identity.test.ts"],
     {
       ...process.env,
+      FORGIA_TEST_PROJECT: project,
       FORGIA_TEST_URL: `http://127.0.0.1:${process.env.FORGIA_TEST_PORT || 4317}`,
       FORGIA_TEST_DATABASE_URL: `postgresql://forgia:integration-only@127.0.0.1:${process.env.FORGIA_TEST_DB_PORT || 4318}/forgia_test`,
     },

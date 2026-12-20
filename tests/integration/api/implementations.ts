@@ -243,6 +243,31 @@ export async function verifyImplementations(input: {
       );
       return reader;
     };
+    // Both identities can read the project. Restoring the administrator
+    // must still terminate the subscription opened as the member.
+    const impersonationStart = await admin.post("/api/impersonation/start", {
+      data: { targetId: input.memberId },
+    });
+    assert.equal(
+      impersonationStart.status(),
+      200,
+      await impersonationStart.text(),
+    );
+    let impersonated;
+    try {
+      impersonated = await openStream(admin);
+    } finally {
+      const restored = await admin.post("/api/impersonation/stop", {
+        data: {},
+      });
+      assert.equal(restored.status(), 200, await restored.text());
+    }
+    assert.equal(
+      (await impersonated.read()).done,
+      true,
+      "a stream cannot follow an identity change",
+    );
+
     const stream = await openStream();
     const authorized = await openStream(admin);
     await db.query(

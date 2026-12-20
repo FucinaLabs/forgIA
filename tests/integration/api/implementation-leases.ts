@@ -1,3 +1,4 @@
+import { pinExecutionAccess } from "../../../server/domains/implementations/execution-access";
 import { cleanupRetiredSteps } from "../../../server/domains/implementations/step-workspace";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -728,6 +729,68 @@ export async function verifyLeaseFencing(
       () => policy([]),
       true,
     );
+    // Use a dedicated synthetic owner so the database cascades run while
+    // an actual scheduler process is blocked on the step response.
+    const removed = crypto.randomUUID();
+    const deleting = await create();
+    await db.query(
+      'INSERT INTO public."user"(id,name,email,"twoFactorEnabled") VALUES($1,$2,$3,true)',
+      [removed, "Temporary owner", removed + "@fixture.test"],
+    );
+    await db.query(
+      "INSERT INTO public.forgia_organization_member(organization_id,person_id,is_admin) VALUES($1,$2,false) ON CONFLICT DO NOTHING",
+      [org, removed],
+    );
+    await db.query(
+      "INSERT INTO forgia_project_person(project_id,person_id,direct,is_project_admin) VALUES($1,$2,true,true)",
+      [projectId, removed],
+    );
+    await db.query(
+      "INSERT INTO forgia_ai_connection(owner_id,provider,credential_encrypted,model) VALUES($1,'openai',$2,'gpt-test')",
+      [
+        removed,
+        encryptValue(
+          JSON.stringify({ type: "api_key", apiKey: "fixture" }),
+          "ai-credential",
+          removed + ":openai",
+        ),
+      ],
+    );
+    await db.query("UPDATE forgia_implementation SET owner_id=$1 WHERE id=$2", [
+      removed,
+      deleting.impl,
+    ]);
+    await db.query(
+      "UPDATE public.forgia_implementation_job SET owner_id=$1 WHERE id=$2",
+      [removed, deleting.job],
+    );
+    await pinExecutionAccess(db, projectId, deleting.impl);
+    const orphaned = await run();
+    await db.query('DELETE FROM public."user" WHERE id=$1', [removed]);
+    complete(orphaned, "result after owner deletion");
+    await orphaned.done;
+    const cleanup = await db.query(
+      `
+      SELECT clean_workspace,clean_session,clean_artifacts,
+      EXISTS(SELECT 1 FROM public.forgia_implementation_job WHERE id=$2) AS job,
+      EXISTS(SELECT 1 FROM forgia_implementation WHERE id=$1) AS implementation,
+      EXISTS(SELECT 1 FROM forgia_implementation_checkpoint WHERE implementation_id=$1) AS checkpoint,
+      EXISTS(SELECT 1 FROM forgia_implementation_message WHERE implementation_id=$1) AS message
+      FROM forgia_implementation_cleanup WHERE implementation_id=$1`,
+      [deleting.impl, deleting.job],
+    );
+    assert.deepEqual(cleanup.rows, [
+      {
+        clean_workspace: true,
+        clean_session: true,
+        clean_artifacts: true,
+        job: false,
+        implementation: false,
+        checkpoint: false,
+        message: false,
+      },
+    ]);
+
     const queued = await create();
     await db.query(
       "UPDATE forgia_ai_connection SET revision=revision+1 WHERE owner_id=$1 AND provider='openai'",

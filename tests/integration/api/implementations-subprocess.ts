@@ -80,6 +80,50 @@ async function initializeQueueFixture() {
   );
 }
 
+async function verifyExecutionUpgrade() {
+  const migration = await readFile(
+    "server/database/migrations/066_implementation_execution_access.sql",
+    "utf8",
+  );
+  const client = await db.connect();
+  try {
+    await client.query("BEGIN");
+    // Expose only temporary pre-upgrade tables in this session.
+    await client.query(`SET LOCAL search_path=pg_temp;
+   CREATE TEMP TABLE forgia_ai_connection(owner_id text,provider text,revision integer);
+   CREATE TEMP TABLE forgia_project(id uuid,client_id uuid);
+   CREATE TEMP TABLE forgia_implementation(project_id uuid,owner_id text,state text);
+   INSERT INTO forgia_project VALUES(gen_random_uuid(),gen_random_uuid());
+   INSERT INTO forgia_ai_connection VALUES('a','openai',3),('b','openai',3);
+   INSERT INTO forgia_implementation SELECT p.id,t.owner,t.state
+   FROM forgia_project p CROSS JOIN (VALUES('a','queued'),('b','running'),('c','paused')) t(owner,state);
+   SAVEPOINT interrupted`);
+    await client.query(migration);
+    await client.query("ROLLBACK TO interrupted");
+    await client.query(migration);
+    const grants = await client.query(`
+     SELECT i.state,i.execution_client_id=p.client_id AS bound,
+       i.execution_connections->>'openai'=c.connection_instance::text||':3' AS pinned
+     FROM forgia_implementation i JOIN forgia_project p ON p.id=i.project_id
+     LEFT JOIN forgia_ai_connection c ON c.owner_id=i.owner_id ORDER BY i.owner_id`);
+    assert.deepEqual(grants.rows, [
+      { state: "queued", bound: true, pinned: true },
+      { state: "running", bound: true, pinned: true },
+      { state: "paused", bound: null, pinned: null },
+    ]);
+    assert.equal(
+      (
+        await client.query(
+          "SELECT count(DISTINCT connection_instance)::int AS identities FROM forgia_ai_connection",
+        )
+      ).rows[0].identities,
+      2,
+    );
+  } finally {
+    await client.query("ROLLBACK").finally(() => client.release());
+  }
+}
+
 async function claimInAnotherProcess(workers = 1, orgLimit = 2, userLimit = 2) {
   const { stdout } = await promisify(execFile)(
     process.execPath,
@@ -1187,6 +1231,7 @@ if (process.argv[2] === "--execute") {
   }
 } else {
   await initializeQueueFixture();
+  await verifyExecutionUpgrade();
   await verifyDatabaseDisconnects();
   await main();
 }

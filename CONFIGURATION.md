@@ -75,9 +75,26 @@ Verify migration checksums, tenant membership and data, repository identities, s
 
 Reconcile external operations since the backup instant, including any interrupted ticket write or push. Verify destination, branch and exact SHA on the remote or compare ticket IDs and contents before allowing a retry. A restored database may predate a successful remote write. Leave ambiguous operations paused for manual reconciliation. Only after these checks should one installation regain access to the integrations, scheduler and users.
 
+### Offline organization export and restore
+
+Run `node scripts/tenant-archive.mjs export <uuid> <new-archive>` from the checked-out release with dependencies installed. Stop all replicas, workers and other database clients. Rejecting concurrent clients is a safety check, not a way to prevent new connections. Block external traffic and further connections for the entire operation. Use a protected operating system account and an independent full backup.
+
+Set the following environment variables only in the maintenance process.
+
+- `FORGIA_MAINTENANCE_URL` supplies the database administrator connection. Keep it out of the web environment.
+- `FORGIA_OFFLINE_CONFIRM` must equal the organization UUID.
+- `FORGIA_ARCHIVE_KEY` is an independent, randomly generated 64-character hexadecimal key. Save it separately. The archive uses AES-256-GCM. Keep the original application keys and key IDs separately too.
+- `FORGIA_OFFLINE_ROOT` must contain the directories `files`, `repos`, `workspaces`, `pi-sessions` and `impl-sessions` corresponding to the five persistent data volumes. Use a single filesystem for staging and restore. Reject symbolic links and special files. Keep the archive outside this tree.
+
+The export includes business records, memberships, scoped diagnostic, metric and audit events, repository keys, jobs, files, protected Git objects and identified runtime sessions. Shared authentication credentials, login sessions, temporary steps, installation audit, preview sessions and external services remain installation-scoped. End impersonation before exporting. A partial archive from a failed export is unusable.
+
+Use `restore` in place of `export` with a separate offline PostgreSQL cluster initialized by the same release. The destination must have matching account IDs, emails and installation administrator status for referenced identities. For an additional organization supply the destination administrator ID in `FORGIA_RESTORE_ADMIN` and the destination application credential in `FORGIA_DB_APP_PASSWORD`. Restore the bootstrap organization before its initial setup. Existing organizations, files and conflicting shared rows cause a failure. Verify ownership and permissions before attaching volumes to services. Pending invitations are revoked. Unfinished jobs are cancelled and implementations paused. Reconcile interrupted publications and ticket writes manually. Verify application decryption and Git integrity before allowing access. After a crash, inspect committed rows, staged directories and destination files before retrying.
+
+Use `retire` only for permanent removal of an additional organization after a successful recovery rehearsal. It requires a **new** archive path. The operation writes and verifies the encrypted export, drops the local schema and login, deletes scoped shared rows, commits and then removes local files. PostgreSQL dependencies outside the schema block retirement. Ensure the volume directories are the actual offline data during retirement. A crash after commit may require manual cleanup of remaining files. The bootstrap organization is required by initial setup and account registration. Shared accounts, installation audit, pre-existing backups and external Git or ticketing resources remain intact.
+
 ### Isolated restore test
 
-With the project Node version, dependencies installed via `npm ci`, local Docker, Git and tar, run `npm run test:restore`. The test uses synthetic keys, temporary directories and two successive PostgreSQL 17 containers on random loopback ports. It checks recovery across two organizations, rejects incorrect keys and a mismatched workspace, and repeats stale job recovery. It never uses the active Compose volumes or a real Git or ticketing service. This test exercises storage and recovery logic. Rehearse your own recovery plan separately, including role grants, key rotation, authentication and remote reconciliation.
+With the project Node version, dependencies installed via `npm ci`, local Docker, Git and tar, run `npm run test:restore`. The test uses synthetic keys, temporary directories and disposable PostgreSQL 17 containers on random loopback ports. It checks recovery across two organizations, rejects incorrect keys and a mismatched workspace, and repeats stale job recovery. It also exercises encrypted export, retirement with dependency checks and selective restore into a separate cluster. It never uses the active Compose volumes or a real Git or ticketing service. This test exercises storage and recovery logic. Rehearse your own recovery plan separately, including role grants, key rotation, authentication and remote reconciliation.
 
 ## Application and access
 

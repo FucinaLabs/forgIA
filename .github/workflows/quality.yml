@@ -53,6 +53,7 @@ jobs:
       - run: npm run test:integration
         env:
           COMPOSE_PROGRESS: plain
+      - run: npm run test:restore
 
   worker-pool:
     name: AI worker pool suite

@@ -26,7 +26,7 @@
     "test:runtime": "npm --prefix runtime run check && npm --prefix runtime test",
     "test:integration": "node scripts/test-integration.mjs",
     "test:pool": "node scripts/test-worker-pool.mjs",
-    "test:restore": "node --import tsx tests/operations/restore.mjs",
+    "test:restore": "node --import tsx tests/operations/restore.mjs && node --import tsx tests/operations/selective.mjs",
     "hooks:install": "git config core.hooksPath .githooks",
     "release:preflight": "npm run check && npm run build && npm run test:integration && npm run test:pool",
     "check": "npm run format:check && npm run typecheck && npm run check:unused && npm run check:architecture && npm run check:design-system && npm run test:guards && npm run test:unit && npm run test:runtime"

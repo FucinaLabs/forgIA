@@ -71,9 +71,8 @@ export async function verifyLeaseFencing(
   const address = server.address();
   assert.ok(address && typeof address !== "string");
   const url = "http://127.0.0.1:" + address.port;
-  const run = async () => {
-    const step = waiting.promise;
-    const done = promisify(execFile)(
+  const execute = () =>
+    promisify(execFile)(
       process.execPath,
       ["--import", "tsx", process.argv[1]!, "--execute"],
       {
@@ -86,6 +85,9 @@ export async function verifyLeaseFencing(
         },
       },
     );
+  const run = async () => {
+    const step = waiting.promise;
+    const done = execute();
     const first = await Promise.race([
       step,
       done.then(() => {
@@ -421,6 +423,188 @@ export async function verifyLeaseFencing(
     assert.equal(failed.state, "paused");
     assert.equal(failed.last_error_code, "worker-failed");
     assert.equal(failed.job_state, "failed");
+    // The owner retains organization membership but loses project management.
+    await db.query('UPDATE public."user" SET "isAdmin"=false WHERE id=$1', [
+      admin,
+    ]);
+    await db.query(
+      "UPDATE public.forgia_organization_member SET is_admin=false WHERE person_id=$1 AND organization_id=$2",
+      [admin, org],
+    );
+    const verifyRevocation = async (
+      revoke: (fixture: Fixture) => Promise<unknown>,
+      restore: () => Promise<unknown>,
+      duringCoder = false,
+    ) => {
+      const revoked = await create();
+      const held = await run();
+      const step = duringCoder ? await delegate(held, held.done) : held;
+      const before = await state(revoked.impl);
+      try {
+        await revoke(revoked);
+        const runningLease = (
+          await db.query<JobLease>(
+            "SELECT * FROM public.forgia_implementation_job WHERE id=$1",
+            [revoked.job],
+          )
+        ).rows[0]!;
+        await assert.rejects(
+          renewLease(
+            { ...runningLease, access: { pool: db, provider: "openai" } },
+            signal,
+          ),
+          /access-revoked/,
+        );
+        if (duringCoder) {
+          await writeFile(stagedFile(step), "late result");
+          submit(step);
+        } else complete(step, "result after access revocation");
+        await Promise.race([
+          held.done,
+          waiting.promise.then(() => {
+            throw Error("unexpected step after revocation");
+          }),
+        ]);
+        const denied = await state(revoked.impl);
+        assert.equal(
+          denied.latest_summary,
+          before.latest_summary,
+          "a revoked owner cannot commit a worker result",
+        );
+        assert.equal(denied.job_state, "failed");
+        assert.equal(denied.state, "paused");
+        assert.equal(denied.last_error_code, "access-revoked");
+        assert.equal(denied.messages, before.messages);
+        assert.deepEqual(denied.usage, before.usage);
+        assert.equal(
+          (
+            await db.query(
+              "SELECT workspace_generation FROM forgia_implementation_repo WHERE id=$1",
+              [revoked.link],
+            )
+          ).rows[0].workspace_generation,
+          null,
+        );
+      } finally {
+        await restore();
+      }
+    };
+    const grant = (active: boolean) =>
+      db.query(
+        "UPDATE forgia_project_person SET is_project_admin=$3 WHERE project_id=$1 AND person_id=$2",
+        [projectId, admin, active],
+      );
+    await verifyRevocation(
+      () => grant(false),
+      () => grant(true),
+    );
+    await verifyRevocation(
+      () =>
+        db.query(
+          "DELETE FROM public.forgia_organization_member WHERE organization_id=$1 AND person_id=$2",
+          [org, admin],
+        ),
+      () =>
+        db.query(
+          "INSERT INTO public.forgia_organization_member(organization_id,person_id,is_admin) VALUES($1,$2,false)",
+          [org, admin],
+        ),
+    );
+    const mfa = (active: boolean) =>
+      db.query('UPDATE public."user" SET "twoFactorEnabled"=$2 WHERE id=$1', [
+        admin,
+        active,
+      ]);
+    await verifyRevocation(
+      () => mfa(false),
+      () => mfa(true),
+    );
+    await verifyRevocation(
+      () =>
+        db.query("UPDATE forgia_project SET archived_at=now() WHERE id=$1", [
+          projectId,
+        ]),
+      () =>
+        db.query("UPDATE forgia_project SET archived_at=NULL WHERE id=$1", [
+          projectId,
+        ]),
+    );
+    const original = (
+      await db.query("SELECT client_id FROM forgia_project WHERE id=$1", [
+        projectId,
+      ])
+    ).rows[0].client_id;
+    const target = crypto.randomUUID();
+    await db.query(
+      "INSERT INTO forgia_client(id,name) VALUES($1,'Transfer target')",
+      [target],
+    );
+    const transfer = (id: string) =>
+      db.query("UPDATE forgia_project SET client_id=$2 WHERE id=$1", [
+        projectId,
+        id,
+      ]);
+    await verifyRevocation(
+      () => transfer(target),
+      () => transfer(original),
+    );
+    await db.query("DELETE FROM forgia_client WHERE id=$1", [target]);
+    await verifyRevocation(
+      (fixture) =>
+        db.query(
+          "UPDATE forgia_implementation_repo SET source_identity_hash=NULL WHERE id=$1",
+          [fixture.link],
+        ),
+      async () => undefined,
+    );
+    // Reconnect at the same revision, after dispatch to a coder.
+    await verifyRevocation(
+      async () => {
+        const removed = await db.query(
+          "DELETE FROM forgia_ai_connection WHERE owner_id=$1 AND provider='openai' RETURNING credential_encrypted,model,revision",
+          [admin],
+        );
+        const oldConnection = removed.rows[0];
+        await db.query(
+          "INSERT INTO forgia_ai_connection(owner_id,provider,credential_encrypted,model,revision) VALUES($1,'openai',$2,$3,$4)",
+          [
+            admin,
+            oldConnection.credential_encrypted,
+            oldConnection.model,
+            oldConnection.revision,
+          ],
+        );
+      },
+      async () => undefined,
+      true,
+    );
+    const queued = await create();
+    await db.query(
+      "UPDATE forgia_ai_connection SET revision=revision+1 WHERE owner_id=$1 AND provider='openai'",
+      [admin],
+    );
+    const done = execute();
+    const unexpected = await Promise.race([
+      done.then(() => null),
+      waiting.promise,
+    ]);
+    if (unexpected) {
+      complete(unexpected, "must never dispatch");
+      await done;
+      assert.fail("a connection change while queued must prevent dispatch");
+    }
+    const blocked = await state(queued.impl);
+    assert.equal(blocked.last_error_code, "access-revoked");
+    assert.equal(blocked.job_state, "failed");
+    assert.equal(blocked.state, "paused");
+    assert.equal(blocked.messages, "0");
+    await db.query('UPDATE public."user" SET "isAdmin"=true WHERE id=$1', [
+      admin,
+    ]);
+    await db.query(
+      "UPDATE public.forgia_organization_member SET is_admin=true WHERE person_id=$1 AND organization_id=$2",
+      [admin, org],
+    );
   } finally {
     server.closeAllConnections();
     server.close();

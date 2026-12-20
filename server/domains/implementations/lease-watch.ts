@@ -1,3 +1,4 @@
+import { AccessRevoked } from "./execution-access";
 import { LeaseInterrupted, renewLease, type JobLease } from "./lease";
 
 const heartbeatMs = 20_000;
@@ -23,7 +24,8 @@ export function watchLease(job: JobLease, deadline: Date) {
     try {
       await renewLease(job, signal);
     } catch (error) {
-      if (error instanceof LeaseInterrupted) controller.abort(error);
+      if (error instanceof LeaseInterrupted || error instanceof AccessRevoked)
+        controller.abort(error);
       else unavailable();
     } finally {
       clearTimeout(timer);

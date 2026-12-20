@@ -2251,6 +2251,7 @@
   "Il diff è cambiato. Ricarica l’implementazione.": "The diff changed. Reload the implementation.",
   "Il repository è cambiato durante la clonazione. Ricarica il progetto.": "The repository changed during cloning. Reload the project.",
   "La destinazione Git non corrisponde alla clonazione. Verifica il repository prima di pubblicare.": "The Git destination does not match the clone. Check the repository before publishing.",
+  "Accesso o configurazione cambiati. Verifica progetto, repository e provider prima di riprendere.": "Access or configuration changed. Check the project, repositories and provider before resuming.",
   "Il diff è incompleto o il workspace è cambiato. Invia un follow-up per generare una nuova revisione.": "The diff is incomplete or the workspace has changed. Send a follow-up to generate a new review.",
   "Pubblicazione bloccata. Verifica file binari, esclusioni e dimensione del diff, poi invia un follow-up.": "Publishing is blocked. Check binary files, exclusions and diff size, then send a follow-up.",
   "Branch condiviso": "Shared branch",

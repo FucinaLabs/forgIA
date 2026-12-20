@@ -1,4 +1,9 @@
 import type pg from "pg";
+import {
+  assertExecutionAccess,
+  lockExecutionAccess,
+  type ExecutionAccess,
+} from "./execution-access";
 import { getRootDatabase, transaction } from "../../lib/database";
 import type { StoredImplementationRow } from "./store";
 
@@ -10,6 +15,7 @@ export interface JobLease {
   owner_id: string;
   lease_token: string;
   signal?: AbortSignal;
+  access?: ExecutionAccess;
 }
 
 export const leaseSeconds = 90;
@@ -84,6 +90,7 @@ export async function withJobLease<T>(
   const timeout = options.finish?.code === "runtime-timeout";
   return transaction(async (db) => {
     job.signal?.throwIfAborted();
+    if (job.access) await lockExecutionAccess(db);
     const row = (
       await db.query<StoredImplementationRow>(
         "SELECT * FROM forgia_implementation WHERE id=$1 AND project_id=$2 AND owner_id=$3 FOR UPDATE",
@@ -95,6 +102,7 @@ export async function withJobLease<T>(
       throw new LeaseInterrupted("lease-lost");
     await assertLive(db, job, timeout);
     job.signal?.throwIfAborted();
+    if (job.access) await assertExecutionAccess(db, job, job.access);
     const result = await work(db, row);
     job.signal?.throwIfAborted();
     await assertLive(db, job, timeout);
@@ -117,6 +125,10 @@ export async function withJobLease<T>(
 export async function renewLease(job: JobLease, signal: AbortSignal) {
   await transaction(async (db) => {
     await db.query("SET LOCAL statement_timeout = '5s'");
+    if (job.access) {
+      await lockExecutionAccess(db);
+      await assertExecutionAccess(db, job, job.access);
+    }
     await lockJob(db, job);
     signal.throwIfAborted();
     await assertLive(db, job);
@@ -128,7 +140,7 @@ export async function renewLease(job: JobLease, signal: AbortSignal) {
     );
     if (!result.rowCount) throw new LeaseInterrupted("lease-expired");
     signal.throwIfAborted();
-  }, getRootDatabase());
+  }, job.access?.pool ?? getRootDatabase());
 }
 
 // cancelImplementation already committed the user-visible state with its

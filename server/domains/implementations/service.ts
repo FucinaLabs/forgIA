@@ -1,3 +1,4 @@
+import { pinExecutionAccess } from "./execution-access";
 import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import {
@@ -59,6 +60,7 @@ async function enqueueJob(
     resumeFromSeq?: number;
   },
 ) {
+  await pinExecutionAccess(db, params.projectId, params.implementationId);
   const queued = await db.query(
     `INSERT INTO public.forgia_implementation_job
        (id, organization_id, project_id, implementation_id, owner_id, kind, state, deadline_at, timeout_ms, resume_from_seq)

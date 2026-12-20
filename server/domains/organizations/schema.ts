@@ -58,6 +58,7 @@ export function configureOrganizationMigrations(
     "060_implementation_unlimited_retention.sql",
     "062_implementation_repository_source.sql",
     "064_implementation_workspace_versions.sql",
+    "066_implementation_execution_access.sql",
   ]);
   expectedBusinessMigrations = companyNames.size;
   const installationNames = new Set([

@@ -26,6 +26,7 @@ import {
   leaseSeconds,
   type JobLease,
 } from "./lease";
+import { AccessRevoked, type ExecutionAccess } from "./execution-access";
 import { watchLease } from "./lease-watch";
 import { recoverExpiredLeases } from "./lease-recovery";
 export { recoverExpiredLeases };
@@ -871,8 +872,9 @@ export async function executeClaimedJob(claim: ClaimedJob): Promise<void> {
     claim.schema_name,
   );
   const cfg = getConfig().implementation;
-  const watch = watchLease(claim, claim.deadline_at);
-  const job = { ...claim, signal: watch.signal };
+  const access: ExecutionAccess = { pool: orgDb };
+  const watch = watchLease({ ...claim, access }, claim.deadline_at);
+  const job = { ...claim, access, signal: watch.signal };
   let started = false;
   try {
     const initial = await withJobLease(
@@ -959,6 +961,8 @@ export async function executeClaimedJob(claim: ClaimedJob): Promise<void> {
         5000,
         job.deadline_at.getTime() - Date.now(),
       );
+      access.provider = roleAiSelection(currentRow, nextRole).provider;
+      await withJobLease(orgDb, job, async () => undefined);
       const stepInput = await buildStepInput({
         orgDb,
         job,
@@ -1046,14 +1050,16 @@ async function interruptAttempt(
       return;
   }
   const code =
-    error instanceof LeaseInterrupted
-      ? error.reason
-      : error instanceof ImplRuntimeError
-        ? error.code
-        : error instanceof Error &&
-            (error as { statusCode?: number }).statusCode === 409
-          ? "provider-auth"
-          : "worker-failed";
+    error instanceof AccessRevoked
+      ? "access-revoked"
+      : error instanceof LeaseInterrupted
+        ? error.reason
+        : error instanceof ImplRuntimeError
+          ? error.code
+          : error instanceof Error &&
+              (error as { statusCode?: number }).statusCode === 409
+            ? "provider-auth"
+            : "worker-failed";
   recordDiagnostic({
     source: "server",
     kind: "handled",

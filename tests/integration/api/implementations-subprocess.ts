@@ -1,3 +1,4 @@
+import { pinExecutionAccess } from "../../../server/domains/implementations/execution-access";
 import assert from "node:assert/strict";
 import { verifyLeaseFencing } from "./implementation-leases";
 import { execFile, spawnSync } from "node:child_process";
@@ -67,7 +68,7 @@ async function initializeQueueFixture() {
   configureOrganizationMigrations(migrations);
   await migrate(db, migrations);
   await db.query(
-    'INSERT INTO public."user"(id,name,email,"isAdmin") VALUES($1,$2,$3,true)',
+    'INSERT INTO public."user"(id,name,email,"isAdmin","twoFactorEnabled") VALUES($1,$2,$3,true,true)',
     [adminId, "Queue fixture", "queue@fixture.test"],
   );
   await db.query(
@@ -389,6 +390,7 @@ async function main() {
           }),
         ],
       );
+      await pinExecutionAccess(db, projectId, impl);
       return {
         impl,
         job: await insertJob(projectId, impl),

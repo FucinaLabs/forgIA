@@ -424,6 +424,8 @@ const implementationErrorMessages = {
 
 export function implementationErrorMessage(code: unknown): string {
   switch (code) {
+    case "access-revoked":
+      return "Accesso o configurazione cambiati. Verifica progetto, repository e provider prima di riprendere.";
     case "provider-auth":
     case "credential-required":
       return implementationErrorMessages.authentication;

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
-  getOrganizationDatabase,
-  getRootDatabase,
+  getSchedulerOrganization,
+  getSchedulerDatabase,
   transaction,
 } from "../../lib/database";
 import { appendImplementationMessage } from "./store";
@@ -13,7 +13,7 @@ interface ExpiredJob extends JobLease {
 }
 
 async function recoverAttempt(job: ExpiredJob) {
-  const pool = getOrganizationDatabase(job.organization_id, job.schema_name);
+  const pool = getSchedulerOrganization(job.organization_id, job.schema_name);
   const result = await transaction(async (db) => {
     const row = (
       await db.query<{ state: string; cycle_count: number }>(
@@ -97,7 +97,7 @@ async function recoverAttempt(job: ExpiredJob) {
 }
 
 export async function recoverExpiredLeases() {
-  const expired = await getRootDatabase().query<ExpiredJob>(`
+  const expired = await getSchedulerDatabase().query<ExpiredJob>(`
   SELECT j.id,j.lease_token,j.organization_id,j.project_id,j.implementation_id,j.owner_id,o.schema_name
   FROM public.forgia_implementation_job j JOIN public.forgia_organization o ON o.id=j.organization_id
   WHERE j.state='running' AND j.lease_expires_at<=now()

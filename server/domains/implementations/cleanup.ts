@@ -1,8 +1,8 @@
 import { cleanupRetiredSteps } from "./step-workspace";
 import type { PoolClient } from "pg";
 import {
-  getOrganizationDatabase,
-  getRootDatabase,
+  getSchedulerOrganization,
+  getSchedulerDatabase,
   transaction,
 } from "../../lib/database";
 import { removeImplementationWorkspace } from "../repositories/git-workspace";
@@ -136,7 +136,7 @@ async function cleanupOrganizationImplementations(org: {
   id: string;
   schema_name: string;
 }): Promise<void> {
-  const db = getOrganizationDatabase(org.id, org.schema_name);
+  const db = getSchedulerOrganization(org.id, org.schema_name);
   // Mark expired workspaces ONLY for published implementations ('pushed').
   // Unpublished implementations (including paused, failed, cancelled) keep workspace
   // and checkpoints until explicit publication or deletion.
@@ -199,7 +199,7 @@ export async function cleanupImplementations(): Promise<void> {
     }),
   );
   const orgs = (
-    await getRootDatabase().query<{ id: string; schema_name: string }>(
+    await getSchedulerDatabase().query<{ id: string; schema_name: string }>(
       "SELECT id, schema_name FROM public.forgia_organization ORDER BY id",
     )
   ).rows;

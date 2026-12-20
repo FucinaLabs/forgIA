@@ -451,10 +451,12 @@ async function verifyDatabaseDisconnects() {
     getLockDatabase(),
   ];
   for (const pool of pools) {
+    const idle = await pool.connect();
     const removed = new Promise<void>((resolve) =>
-      pool.once("remove", () => resolve()),
+      idle.once("end", () => resolve()),
     );
-    await pool.query("SET idle_session_timeout = '150ms'");
+    await idle.query("SET idle_session_timeout = '150ms'");
+    idle.release();
     await removed;
     const fresh = await pool.query("SELECT current_database() AS name");
     assert.equal(fresh.rows[0].name, "forgia_queue_test");
@@ -1057,10 +1059,17 @@ async function main() {
     });
     await evictIdleOrganizationPools(-1);
     const idleTenant = getOrganizationDatabase(otherOrg, otherSchema);
-    assert.equal(idleTenant.totalCount, 0);
+    const connections = async () =>
+      (
+        await db.query(
+          "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname=current_database() AND application_name=$1",
+          ["forgia:" + otherOrg],
+        )
+      ).rows[0].n;
+    assert.equal(await connections(), 0);
     await recoverStaleImplementations(true);
     assert.equal(
-      idleTenant.totalCount,
+      await connections(),
       0,
       "idle sweep opened a tenant connection",
     );

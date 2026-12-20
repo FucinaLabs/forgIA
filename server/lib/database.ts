@@ -1,3 +1,4 @@
+import { ConnectionBudget } from "./connection-budget";
 import pg from "pg";
 import { getContext } from "unctx";
 import type { H3Event } from "h3";
@@ -12,6 +13,7 @@ function createPool(
 ) {
   const instance = new pg.Pool({
     connectionString: getConfig().databaseUrl,
+    connectionTimeoutMillis: 5000,
     ...options,
   });
   // pg adds the client to idle pool errors. Never serialize the error or
@@ -36,48 +38,52 @@ function createPool(
 export function getRootDatabase() {
   return (pool ??= createPool("installation", {
     options: "-c search_path=public",
-    max: 10,
+    max: 8,
   }));
 }
 
-const companyPools = new Map<string, { pool: pg.Pool; lastUsedAt: number }>();
-export function getOrganizationDatabase(id: string, schema: string) {
+const organizations = new ConnectionBudget(
+  Number(process.env.FORGIA_DB_ORG_CONNECTIONS ?? 30),
+);
+const background = new ConnectionBudget(3);
+let scheduler: pg.Pool | undefined;
+export function getSchedulerDatabase() {
+  return (scheduler ??= createPool("installation", {
+    max: 3,
+    options: "-c search_path=public",
+  }));
+}
+function scopedDatabase(id: string, schema: string, budget: ConnectionBudget) {
   if (!/^organization_[a-z0-9_]+$/.test(schema) || !/^[a-f0-9-]{36}$/.test(id))
     throw new Error("Invalid company database scope");
-  let entry = companyPools.get(id);
-  if (!entry) {
-    entry = {
-      pool: createPool("organization", {
-        max: 5,
-        idleTimeoutMillis: 30000,
-        options: `-c search_path=${schema}${schema === "organization_default" ? ",public" : ""} -c forgia.organization_id=${id}`,
-      }),
-      lastUsedAt: Date.now(),
-    };
-    companyPools.set(id, entry);
-  } else {
-    entry.lastUsedAt = Date.now();
-  }
-  return entry.pool;
+  return budget.scope(id + ":" + schema, () =>
+    createPool("organization", {
+      max: 1,
+      application_name: "forgia:" + id,
+      idleTimeoutMillis: 30000,
+      options: `-c search_path=${schema}${schema === "organization_default" ? ",public" : ""} -c forgia.organization_id=${id}`,
+    }),
+  );
 }
-
-export async function evictIdleOrganizationPools(
-  maxIdleMs = 30 * 60 * 1000,
-): Promise<number> {
-  const cutoff = Date.now() - maxIdleMs;
-  const victims: pg.Pool[] = [];
-  for (const [id, entry] of companyPools) {
-    if (
-      entry.lastUsedAt < cutoff &&
-      entry.pool.totalCount === entry.pool.idleCount &&
-      entry.pool.waitingCount === 0
-    ) {
-      companyPools.delete(id);
-      victims.push(entry.pool);
-    }
-  }
-  await Promise.all(victims.map((value) => value.end().catch(() => undefined)));
-  return victims.length;
+export function getOrganizationDatabase(id: string, schema: string) {
+  return scopedDatabase(id, schema, organizations);
+}
+export function getSchedulerOrganization(id: string, schema: string) {
+  return scopedDatabase(id, schema, background);
+}
+export async function evictIdleOrganizationPools(maxIdleMs = 30000) {
+  const counts = await Promise.all([
+    organizations.evict(maxIdleMs),
+    background.evict(maxIdleMs),
+  ]);
+  console.info(
+    JSON.stringify({
+      event: "database-budget",
+      organizations: organizations.stats(),
+      background: background.stats(),
+    }),
+  );
+  return counts[0] + counts[1];
 }
 export function getDatabase() {
   const event = getContext<{ event: H3Event }>("nitro-app").tryUse()?.event;
@@ -99,7 +105,9 @@ export async function closeDatabases() {
   await Promise.all([
     pool?.end(),
     lockPool?.end(),
-    ...[...companyPools.values()].map((value) => value.pool.end()),
+    scheduler?.end(),
+    organizations.close(),
+    background.close(),
   ]);
 }
 

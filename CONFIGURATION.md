@@ -17,6 +17,7 @@ During an upgrade, migration 067 builds a partial index for implementation recov
 | Variable                 | Default  | Purpose                                                                                                    |
 | ------------------------ | -------- | ---------------------------------------------------------------------------------------------------------- |
 | `FORGIA_DB_PASSWORD`     | Required | PostgreSQL password; use hex to avoid URL-escaping issues in the generated connection URL.                 |
+| `FORGIA_DB_ORG_CONNECTIONS` | `30` | Physical tenant connections per web process (1–500). Reserve 16 more per process for auth, scheduler and locks, plus migration and operational headroom. |
 | `BETTER_AUTH_SECRET`     | Required | Session protection and encryption of authentication factors and saved credentials. At least 32 characters. |
 | `FORGIA_BOOTSTRAP_TOKEN` | Required | At least 32 characters; enter in the first-administrator setup screen.                                     |
 | `FORGIA_PI_TOKEN`        | Required | At least 32 hexadecimal characters; internal coordinator/worker authentication.                            |

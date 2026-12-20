@@ -6,8 +6,8 @@ import type pg from "pg";
 import { getConfig } from "../../lib/config";
 import { defaultOrganizationId } from "../organizations/schema";
 import {
-  getOrganizationDatabase,
-  getRootDatabase,
+  getSchedulerOrganization,
+  getSchedulerDatabase,
   transaction,
 } from "../../lib/database";
 import { listEnabledOrganizationKnowledge } from "../organizations/knowledge";
@@ -191,7 +191,7 @@ export async function recoverStaleImplementations(
   const now = Date.now();
   if (!force && now - lastStaleSweepAt < 60_000) return;
   lastStaleSweepAt = now;
-  const root = getRootDatabase();
+  const root = getSchedulerDatabase();
   const orgs = (
     await root.query<SweepOrganization>(
       "SELECT id, schema_name FROM public.forgia_organization ORDER BY id",
@@ -204,7 +204,7 @@ export async function recoverStaleImplementations(
   }
   for (const org of candidates) {
     try {
-      const orgDb = getOrganizationDatabase(org.id, org.schema_name);
+      const orgDb = getSchedulerOrganization(org.id, org.schema_name);
       const stalePush = await transaction(recoverStalePushes, orgDb);
       for (const row of stalePush) {
         emitImplementationEvent(org.id, row.id, {
@@ -268,7 +268,7 @@ export async function recoverStaleImplementations(
 export async function claimNextFairJob(): Promise<ClaimedJob | null> {
   const cfg = getConfig().implementation;
   if (activeJobs.size >= cfg.workers) return null;
-  const root = getRootDatabase();
+  const root = getSchedulerDatabase();
   const leaseToken = randomUUID();
   return transaction(async (db) => {
     // SKIP LOCKED protects a single candidate, not the aggregate budgets.
@@ -396,7 +396,7 @@ async function relayStepStream(
 }
 
 async function applyStepOutcome(params: {
-  orgDb: ReturnType<typeof getOrganizationDatabase>;
+  orgDb: ReturnType<typeof getSchedulerOrganization>;
   job: ClaimedJob;
   repos: StoredImplementationRepoRow[];
   currentRow: StoredImplementationRow;
@@ -697,7 +697,7 @@ async function applyStepOutcome(params: {
 }
 
 async function buildStepInput(params: {
-  orgDb: ReturnType<typeof getOrganizationDatabase>;
+  orgDb: ReturnType<typeof getSchedulerOrganization>;
   job: ClaimedJob;
   currentRow: StoredImplementationRow;
   repos: StoredImplementationRepoRow[];
@@ -891,7 +891,7 @@ async function dispatchStep(
 }
 
 export async function executeClaimedJob(claim: ClaimedJob): Promise<void> {
-  const orgDb = getOrganizationDatabase(
+  const orgDb = getSchedulerOrganization(
     claim.organization_id,
     claim.schema_name,
   );

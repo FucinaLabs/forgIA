@@ -4,7 +4,7 @@ import {
   lockExecutionAccess,
   type ExecutionAccess,
 } from "./execution-access";
-import { getRootDatabase, transaction } from "../../lib/database";
+import { getSchedulerDatabase, transaction } from "../../lib/database";
 import type { StoredImplementationRow } from "./store";
 
 export interface JobLease {
@@ -140,13 +140,13 @@ export async function renewLease(job: JobLease, signal: AbortSignal) {
     );
     if (!result.rowCount) throw new LeaseInterrupted("lease-expired");
     signal.throwIfAborted();
-  }, job.access?.pool ?? getRootDatabase());
+  }, job.access?.pool ?? getSchedulerDatabase());
 }
 
 // cancelImplementation already committed the user-visible state with its
 // cancel request. Acknowledge only that exact attempt.
 export async function acknowledgeCancellation(job: JobLease) {
-  await getRootDatabase().query(
+  await getSchedulerDatabase().query(
     `UPDATE public.forgia_implementation_job
  SET state='cancelled',error_code='cancelled',lease_token=NULL,lease_expires_at=NULL,
  finished_at=clock_timestamp(),updated_at=clock_timestamp()

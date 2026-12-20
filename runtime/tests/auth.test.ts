@@ -51,6 +51,106 @@ const fake = async (...args: Parameters<typeof memoryRuntime>) => {
   });
   return context;
 };
+test("compatible model discovery keeps valid IDs in order despite malformed neighbors and duplicates", async (t) => {
+  const auth = createAuthService(fake);
+  t.after(() => auth.stop());
+  const choices = [
+    {
+      data: [
+        null,
+        { id: "first" },
+        { id: "a".repeat(201) },
+        42,
+        { id: "first" },
+        { id: "second" },
+      ],
+    },
+    {
+      models: [null, { name: "local" }, { id: "local" }, { name: "alternate" }],
+    },
+    {
+      data: [
+        ...Array.from({ length: 501 }, () => ({ id: "same" })),
+        { id: "last" },
+      ],
+    },
+    {
+      data: Array.from({ length: 505 }, (_, index) => ({ id: String(index) })),
+    },
+  ];
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json(choices.shift()),
+  );
+  const ids = async () => {
+    const result = await auth.request({
+      action: "models",
+      provider: "openai-compatible",
+      apiKey: "",
+      baseUrl: "https://fixture.invalid/v1",
+    });
+    assert.ok(result && "models" in result && result.models);
+    return result.models.map((model) => model.id);
+  };
+  assert.deepEqual(await ids(), ["first", "second"]);
+  assert.deepEqual(await ids(), ["local", "alternate"]);
+  assert.deepEqual(await ids(), ["same", "last"]);
+  assert.deepEqual(
+    await ids(),
+    Array.from({ length: 500 }, (_, index) => String(index)),
+  );
+});
+
+test("model discovery respects the auth transport limit even for multibyte IDs", async (t) => {
+  const auth = createAuthService(fake);
+  t.after(() => auth.stop());
+  const data = Array.from({ length: 500 }, (_, index) => ({
+    id: String(index) + "界".repeat(178),
+  }));
+  t.mock.method(globalThis, "fetch", async () => Response.json({ data }));
+  const result = await auth.request({
+    action: "models",
+    provider: "openai-compatible",
+    apiKey: "",
+    baseUrl: "https://fixture.invalid/v1",
+  });
+  assert.ok(result && "models" in result && result.models);
+  assert.ok(Buffer.byteLength(JSON.stringify(result)) <= 96 * 1024);
+  assert.ok(result.models.length > 0);
+  assert.deepEqual(
+    result.models.map((model) => model.id),
+    data.slice(0, result.models.length).map((item) => item.id),
+  );
+});
+
+test("a failed compatible discovery releases the response stream", async (t) => {
+  const auth = createAuthService(fake);
+  t.after(() => auth.stop());
+  let released = false;
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async () =>
+      new Response(
+        new ReadableStream({
+          cancel() {
+            released = true;
+          },
+        }),
+        { status: 503 },
+      ),
+  );
+  assert.deepEqual(
+    await auth.request({
+      action: "models",
+      provider: "openai-compatible",
+      apiKey: "",
+      baseUrl: "https://fixture.invalid/v1",
+    }),
+    { models: [] },
+  );
+  assert.equal(released, true);
+});
+
 test("OAuth login prompts, secret result, cancellation and rotated credentials", async () => {
   const auth = createAuthService(fake);
   try {

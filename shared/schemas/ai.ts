@@ -47,7 +47,13 @@ const aiModelSchema = z.strictObject({
   name: z.string().min(1).max(240),
   supportsImages: z.boolean().optional(),
 });
-export const aiModelsSchema = z.array(aiModelSchema).max(500);
+export const aiCatalogLimits = {
+  models: 500,
+  responseBytes: 96 * 1024,
+} as const;
+export const aiModelsSchema = z
+  .array(aiModelSchema)
+  .max(aiCatalogLimits.models);
 export interface AiConnection {
   provider: AiProvider;
   baseUrl?: string;

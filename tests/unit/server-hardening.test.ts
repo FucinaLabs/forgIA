@@ -141,6 +141,42 @@ test("aiRuntime redacts nested OAuth access and refresh credentials in diagnosti
   );
   assert.ok(!decoded.includes("opaque-oauth-access-secret"));
   assert.ok(!decoded.includes("opaque-oauth-refresh-secret"));
+
+  // SyntaxError messages can contain fragments of a newly issued credential
+  // that was never present in the request and cannot be redacted by value.
+  writes.length = 0;
+  globalThis.fetch = async () => new Response("fixtureXYZ");
+  await assert.rejects(aiRuntime({ action: "poll", id: crypto.randomUUID() }), {
+    statusCode: 502,
+  });
+  await new Promise((done) => setImmediate(done));
+  const malformed = writes.find((item) => item[2] === "ai-connection-failed");
+  assert.ok(malformed);
+  const diagnostic = decryptValue(
+    malformed[3] as Buffer,
+    "diagnostic",
+    "installation",
+  );
+  assert.ok(!diagnostic.includes("fixtureXYZ"));
+  assert.match(diagnostic, /invalid-response/);
+
+  let cancelled = false;
+  globalThis.fetch = async () =>
+    new Response(
+      new ReadableStream({
+        cancel() {
+          cancelled = true;
+        },
+      }),
+      { status: 503 },
+    );
+  await assert.rejects(
+    aiRuntime({ action: "cancel", id: crypto.randomUUID() }, true),
+    { statusCode: 502 },
+  );
+  assert.equal(cancelled, true);
+  await new Promise((done) => setImmediate(done));
+  assert.ok(writes.some((item) => item[2] === "ai-cleanup-failed"));
 });
 
 test("jiraCredential refreshes OAuth token in an independent committed transaction", async (t) => {

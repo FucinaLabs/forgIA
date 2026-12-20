@@ -1,4 +1,4 @@
-import { DEFAULT_AI_EXCLUSIONS } from "../../../shared/schemas/ai-exclusions";
+import type { AiExclusionsView } from "../../../shared/schemas/ai-exclusions";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -428,6 +428,16 @@ export async function verifyImplementations(input: {
     );
     assert.equal(dropRepoResp.status(), 200, await dropRepoResp.text());
     const dropRepo = (await dropRepoResp.json()) as { id: string };
+    const exclusions = await admin.get(
+      `/api/projects/${project.id}/repositories/${dropRepo.id}/ai-exclusions`,
+    );
+    assert.equal(exclusions.status(), 200, await exclusions.text());
+    const policy = (await exclusions.json()) as AiExclusionsView;
+    const capturedRules = [
+      ...policy.inherited.flatMap((group) => group.rules),
+      ...policy.rules,
+    ];
+    assert.ok(capturedRules.includes("fixture-sensitive/"));
     const dropImplId = randomUUID();
     const dropRepoRowId = randomUUID();
     const branchDrop = `forgia/push-drop-${dropImplId.slice(0, 8)}`;
@@ -529,14 +539,7 @@ export async function verifyImplementations(input: {
           repositories: [
             {
               id: dropRepo.id,
-              rules: [
-                ...DEFAULT_AI_EXCLUSIONS,
-                ...(
-                  await db.query(
-                    "SELECT rules FROM forgia_ai_exclusions WHERE id=1",
-                  )
-                ).rows[0].rules,
-              ],
+              rules: capturedRules,
             },
           ],
         }),

@@ -34,9 +34,33 @@ During an upgrade, migration 067 builds a partial index for implementation recov
 | `FORGIA_SESSION_KEY_ID`  | `k1`     | Active key identifier written into new `FGENC3` session files.                                             |
 | `FORGIA_SESSION_PREVIOUS_KEYS` | Empty | Optional JSON map `{ "<keyId>": "<secret>" }` of previous read-only session keys during rotation.      |
 
-Use distinct random values. Back up the database together with `BETTER_AUTH_SECRET`, all configured `FORGIA_*_KEY*` variables, the `forgia-files` volume (encrypted logos and interview attachments), and `FORGIA_SESSION_ENCRYPTION_KEY` alongside `pi-sessions`. New writes use the versioned `FGK1` (HKDF-SHA256 + AES-256-GCM) and `FGENC3` formats; legacy `v1`/SMTP/`FGENC1`/`FGENC2` payloads remain readable and DB rows are gradually re-encrypted hourly under the active `keyId`. Keep `FORGIA_REPOSITORY_HMAC_KEY` stable unless you also plan to rebuild `forgia_repository_key.identity_hash`. Changing the database password in `.env` does not change the password of an already initialized PostgreSQL volume.
+Use distinct random values. See [Backup and recovery](#backup-and-recovery) for the complete backup set. New writes use the versioned `FGK1` (HKDF-SHA256 + AES-256-GCM) and `FGENC3` formats; legacy `v1`/SMTP/`FGENC1`/`FGENC2` payloads remain readable and DB rows are gradually re-encrypted hourly under the active `keyId`. Keep `FORGIA_REPOSITORY_HMAC_KEY` stable unless you also plan to rebuild `forgia_repository_key.identity_hash`. Changing the database password in `.env` does not change the password of an already initialized PostgreSQL volume.
 
 A one-shot service initializes `FORGIA_PI_TOKEN` in a dedicated volume, mounted read-only by the runtime services. It rejects a value different from the one already initialized. Restore the original value if startup reports a mismatch; this is not an automatic rotation mechanism. Never delete existing data volumes to fix a configuration error.
+
+## Backup and recovery
+
+Take the database, files and configuration at the same recovery point. Unpublished work may exist only on this host. Secure backups as sensitive data, including repository contents. Keep decryption keys in a separately protected store with the same recovery point identifier.
+
+### Capture a consistent backup
+
+1. Block new requests and scheduled work on every replica. Let active operations finish, record unresolved external actions and stop application, coordinator and worker processes before copying state. Keep PostgreSQL available for a logical dump. Disabling the implementation scheduler alone leaves other writers active.
+2. Save the exact app version, Compose configuration, project name, custom mounts, key IDs and access to secrets. Preserve `BETTER_AUTH_SECRET`, every configured encryption key and previous key map, `FORGIA_REPOSITORY_HMAC_KEY`, session keys and their IDs, and the runtime authentication configuration. Preserve the matching `pi-token` volume or initialize a fresh volume with the matching token. Protect any database role credentials separately.
+3. Dump the entire PostgreSQL database with `pg_dump -Fc`. Include all schemas, views, migration records, sequences, jobs and checkpoints. Record the required roles, ownership and grants separately. Preserve the installation-wide step identity sequence. Copying a live PostgreSQL data directory can produce an inconsistent backup.
+4. Archive `forgia-files` (including attachments, logos, implementation artifacts and protected `impl-git` metadata), `impl-workspaces` including all selected generations, `pi-sessions`, `impl-sessions` and `pi-repos`. Preserve numeric ownership, modes and links. Keep the same in-container paths. `impl-steps` is temporary scratch space. Never import an unfinished step as an accepted workspace.
+5. Record checksums and a protected manifest of the database dump, volumes, versions and key references. Verify that every item belongs to the same backup before re-enabling writers.
+
+### Restore in isolation
+
+Restore to a separate network and empty volumes. Keep clients, outbound integration traffic and old workers disconnected. Restore roles and the full dump into a fresh database using `pg_restore --exit-on-error --single-transaction`. Recreate the mounts and keys before starting the matching application version. Keep `FORGIA_IMPL_SCHEDULER_ENABLED=false` on all web replicas during inspection.
+
+Verify migration checksums, tenant membership and data, repository identities, selected workspace generations and their protected Git objects. Decrypt a sample of each data type with the corresponding key versions. Compare stored patch digests, trees and commit IDs with the restored files. Stop on any mismatch. Avoid reusing a step identity that could still exist on the old host.
+
+Reconcile external operations since the backup instant, including any interrupted ticket write or push. Verify destination, branch and exact SHA on the remote or compare ticket IDs and contents before allowing a retry. A restored database may predate a successful remote write. Leave ambiguous operations paused for manual reconciliation. Only after these checks should one installation regain access to the integrations, scheduler and users.
+
+### Isolated restore test
+
+With the project Node version, dependencies installed via `npm ci`, local Docker, Git and tar, run `npm run test:restore`. The test uses synthetic keys, temporary directories and two successive PostgreSQL 17 containers on random loopback ports. It checks recovery across two organizations, rejects incorrect keys and a mismatched workspace, and repeats stale job recovery. It never uses the active Compose volumes or a real Git or ticketing service. This test exercises storage and recovery logic. Rehearse your own recovery plan separately, including role grants, key rotation, authentication and remote reconciliation.
 
 ## Application and access
 

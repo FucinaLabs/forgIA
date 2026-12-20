@@ -83,6 +83,7 @@ export function configureOrganizationMigrations(
     "065_implementation_step_cleanup.sql",
     "068_organization_directory.sql",
     "070_upgrade_state.sql",
+    "071_global_queue_summary.sql",
   ]);
   if (
     migrations.some(

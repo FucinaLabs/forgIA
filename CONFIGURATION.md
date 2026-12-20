@@ -1,6 +1,6 @@
 # ForgIA configuration
 
-Copy [.env.example](.env.example) to `.env`. Docker Compose reads this file automatically. Only the four secrets require values on a fresh localhost installation; the remaining settings have defaults. The application is built inside Docker.
+Copy [.env.example](.env.example) to `.env`. Docker Compose reads this file automatically. Only the seven secrets require values on a fresh localhost installation; the remaining settings have defaults. The application is built inside Docker.
 
 After editing runtime settings, wait for active turns to finish and run:
 
@@ -10,13 +10,29 @@ docker compose up --build -d --wait
 
 Services may be recreated. Do not treat this as a zero-downtime update or restart during active work. `.env` interpolation configures Compose; variables are forwarded only to the services that need them.
 
-During an upgrade, migration 067 builds a partial index for implementation recovery in each organization. Allow time to scan existing implementation history. Writes to that table can wait for the migration to commit.
+## PostgreSQL 17
+
+This development release requires a fresh database and a fresh set of volumes. Keep any earlier installation offline and separate. Generate a new environment with `node scripts/configure.mjs` or enter independent hexadecimal passwords in the template. Preserve all seven secrets. Changing an environment value alone does not rotate existing PostgreSQL logins.
+
+Only the PostgreSQL entrypoint bootstraps roles. The one-shot migrator assumes the non-login owner role. The web service receives the application and scheduler credentials. Tenant passwords are derived from the application password and organization UUID. A database login for one organization cannot access another schema. The web process remains a trusted boundary because it can derive all tenant logins.
+
+Before subsequent upgrades stop the old application and workers on **every replica** after draining operations. Take a consistent backup. Run `docker compose up --build -d --wait`. The migrator coordinates two sessions, checks installed SQL checksums and commits by schema. The web service checks readiness before serving traffic. Inspect failures with `docker compose logs migrator` and the following query from an administrative session.
+
+```sql
+SELECT id, migration_state, migration_ms, schema_version
+FROM public.forgia_organization ORDER BY migration_state, id;
+```
+
+Correct the underlying problem and rerun the same migration image. Never edit a deployed migration or force the ready flag. Large indexes can block writes until commit. Keep a reserve for maintenance and recovery outside the web budgets. Each replica has a separate connection budget. The periodic `database-budget` diagnostic reports open and busy connections, queue depth, rejected requests and accumulated wait time in milliseconds.
 
 ## Secrets
 
 | Variable                 | Default  | Purpose                                                                                                    |
 | ------------------------ | -------- | ---------------------------------------------------------------------------------------------------------- |
 | `FORGIA_DB_PASSWORD`     | Required | PostgreSQL password; use hex to avoid URL-escaping issues in the generated connection URL.                 |
+| `FORGIA_DB_APP_PASSWORD` | Required | Separate application password and key for tenant login derivation. Back up securely. |
+| `FORGIA_DB_MIGRATOR_PASSWORD` | Required | Migration login. Never supplied to the web process. |
+| `FORGIA_DB_SCHEDULER_PASSWORD` | Required | Job scheduler login. |
 | `FORGIA_DB_ORG_CONNECTIONS` | `30` | Physical tenant connections per web process (1–500). Reserve 16 more per process for auth, scheduler and locks, plus migration and operational headroom. |
 | `BETTER_AUTH_SECRET`     | Required | Session protection and encryption of authentication factors and saved credentials. At least 32 characters. |
 | `FORGIA_BOOTSTRAP_TOKEN` | Required | At least 32 characters; enter in the first-administrator setup screen.                                     |

@@ -8,7 +8,8 @@ services:
     healthcheck:
       disable: true
     environment:
-      DATABASE_URL: postgresql://forgia:integration-only@database:5432/forgia_test
+      DATABASE_URL: postgresql://forgia_migrator:fixture-migrator-credential-32-bytes-long@database:5432/forgia_test
+      FORGIA_DB_APP_PASSWORD: fixture-app-credential-32-bytes-long
     depends_on:
       database:
         condition: service_healthy
@@ -33,7 +34,8 @@ services:
       PORT: "3000"
       NITRO_HOST: 0.0.0.0
       FORGIA_URL: http://127.0.0.1:${FORGIA_TEST_PORT:-4317}
-      DATABASE_URL: postgresql://forgia:integration-only@database:5432/forgia_test
+      DATABASE_URL: postgresql://forgia_app:fixture-app-credential-32-bytes-long@database:5432/forgia_test
+      FORGIA_DB_SCHEDULER_PASSWORD: fixture-scheduler-credential-32-bytes-long
       BETTER_AUTH_SECRET: integration-only-auth-secret-32-characters-minimum
       FORGIA_BOOTSTRAP_TOKEN: integration-only-bootstrap-token-32-characters
     volumes:
@@ -74,10 +76,15 @@ services:
     image: postgres:17-bookworm@sha256:1eff563f6c868b9b433566e9f3cf6e5c79fbd3b95bf70ec7277d376cdbfc50d7
     environment:
       POSTGRES_DB: forgia_test
+      FORGIA_DB_APP_PASSWORD: fixture-app-credential-32-bytes-long
+      FORGIA_DB_MIGRATOR_PASSWORD: fixture-migrator-credential-32-bytes-long
+      FORGIA_DB_SCHEDULER_PASSWORD: fixture-scheduler-credential-32-bytes-long
       POSTGRES_USER: forgia
       POSTGRES_PASSWORD: integration-only
     ports:
       - "127.0.0.1:${FORGIA_TEST_DB_PORT:-4318}:5432"
+    volumes:
+      - ./scripts/bootstrap.sql:/docker-entrypoint-initdb.d/10-access.sql:ro
     tmpfs:
       - /var/lib/postgresql/data
     healthcheck:

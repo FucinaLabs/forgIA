@@ -9,7 +9,7 @@ import {
   type FileHandle,
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { getRootDatabase } from "../../lib/database";
+import { getSchedulerDatabase } from "../../lib/database";
 import { getConfig } from "../../lib/config";
 import { assertUuid } from "../../lib/file-storage";
 import { implementationWorkspacePath } from "../repositories/git-workspace";
@@ -276,7 +276,7 @@ export async function discardStep(job: StepLocation, stepId: string) {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
-  await getRootDatabase().query(
+  await getSchedulerDatabase().query(
     "DELETE FROM public.forgia_implementation_step_cleanup WHERE step_id=$1 AND organization_id=$2 AND project_id=$3",
     [stepId, job.organization_id, job.project_id],
   );
@@ -285,7 +285,7 @@ export async function discardStep(job: StepLocation, stepId: string) {
 // Reclaim only a retired step. A crash can leave a private directory even
 // when the job has already been deleted. Never scan or infer paths from disk.
 export async function cleanupRetiredSteps() {
-  const tasks = await getRootDatabase().query<
+  const tasks = await getSchedulerDatabase().query<
     StepLocation & { step_id: string }
   >(`
   WITH due AS (

@@ -15,8 +15,9 @@ test(
     await once(offline, "listening");
     const address = offline.address();
     assert.ok(address && typeof address !== "string");
+    process.env.FORGIA_DB_SCHEDULER_PASSWORD = "fixture";
     process.env.DATABASE_URL =
-      "postgresql://fixture:fixture@127.0.0.1:" +
+      "postgresql://forgia_app:fixture@127.0.0.1:" +
       address.port +
       "/forgia_queue_test";
     process.env.BETTER_AUTH_SECRET = "auth-lease-fixture-00000000000000000000";

@@ -62,7 +62,7 @@ async function assertQueueCapacity(
 ) {
   const cfg = getConfig().implementation;
   const result = await db.query<{ full: boolean }>(
-    `SELECT count(*) >= $4
+    `SELECT public.forgia_outstanding_count() >= $4
        OR count(*) FILTER (WHERE organization_id=$1) >= $5
        OR count(*) FILTER (WHERE organization_id=$1 AND project_id=$2) >= $6
        OR count(*) FILTER (WHERE organization_id=$1 AND owner_id=$3) >= $7 AS full

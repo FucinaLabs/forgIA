@@ -21,7 +21,8 @@ services:
     healthcheck:
       disable: true
     environment:
-      DATABASE_URL: postgresql://forgia:${FORGIA_DB_PASSWORD:?Impostare il segreto nel file .env}@database:5432/forgia
+      DATABASE_URL: postgresql://forgia_migrator:${FORGIA_DB_MIGRATOR_PASSWORD:?Impostare il segreto nel file .env}@database:5432/forgia
+      FORGIA_DB_APP_PASSWORD: ${FORGIA_DB_APP_PASSWORD:?Impostare il segreto nel file .env}
     depends_on:
       database:
         condition: service_healthy
@@ -49,7 +50,8 @@ services:
       NUXT_PUBLIC_BRAND_EMBER: ${FORGIA_BRAND_EMBER:-#e64819}
       FORGIA_JIRA_CLIENT_ID: ${FORGIA_JIRA_CLIENT_ID:-}
       FORGIA_JIRA_CLIENT_SECRET: ${FORGIA_JIRA_CLIENT_SECRET:-}
-      DATABASE_URL: postgresql://forgia:${FORGIA_DB_PASSWORD:?Impostare il segreto nel file .env}@database:5432/forgia
+      DATABASE_URL: postgresql://forgia_app:${FORGIA_DB_APP_PASSWORD:?Impostare il segreto nel file .env}@database:5432/forgia
+      FORGIA_DB_SCHEDULER_PASSWORD: ${FORGIA_DB_SCHEDULER_PASSWORD:?Impostare il segreto nel file .env}
       FORGIA_DB_ORG_CONNECTIONS: ${FORGIA_DB_ORG_CONNECTIONS:-30}
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Impostare il segreto nel file .env}
       FORGIA_ENCRYPTION_KEY: ${FORGIA_ENCRYPTION_KEY:-}
@@ -363,12 +365,16 @@ services:
         max-file: "5"
     environment:
       POSTGRES_DB: forgia
-      POSTGRES_USER: forgia
+      FORGIA_DB_APP_PASSWORD: ${FORGIA_DB_APP_PASSWORD:?Impostare il segreto nel file .env}
+      FORGIA_DB_MIGRATOR_PASSWORD: ${FORGIA_DB_MIGRATOR_PASSWORD:?Impostare il segreto nel file .env}
+      FORGIA_DB_SCHEDULER_PASSWORD: ${FORGIA_DB_SCHEDULER_PASSWORD:?Impostare il segreto nel file .env}
+      POSTGRES_USER: forgia_admin
       POSTGRES_PASSWORD: ${FORGIA_DB_PASSWORD:?Impostare il segreto nel file .env}
     volumes:
       - database:/var/lib/postgresql/data
+      - ./scripts/bootstrap.sql:/docker-entrypoint-initdb.d/10-access.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U forgia -d forgia"]
+      test: ["CMD-SHELL", "pg_isready -U forgia_admin -d forgia"]
       interval: 5s
       timeout: 5s
       retries: 12

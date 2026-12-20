@@ -1,6 +1,6 @@
 import { currentSession } from "../../lib/identity";
 import { z } from "zod";
-import { transaction } from "../../lib/database";
+import { identityTransaction } from "../../lib/database";
 import { credentials, insertPerson, preparePerson } from "../../lib/people";
 import {
   audit,
@@ -23,7 +23,7 @@ export default defineEventHandler(async (event) => {
   const person = "email" in input ? await preparePerson(input) : null;
   const session = await currentSession(event);
   let created = false;
-  await transaction(async (client) => {
+  await identityTransaction(event.context.organization.id, async (client) => {
     await client.query("SELECT pg_advisory_xact_lock(50481501)");
     const invite = (
       await client.query(

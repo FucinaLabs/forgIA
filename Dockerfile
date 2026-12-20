@@ -27,8 +27,8 @@ RUN mkdir -p /var/lib/forgia/repos /var/lib/forgia/files /var/lib/forgia/impl-wo
 RUN install -d -o node -g node -m 0711 /var/lib/forgia/impl-steps
 COPY --from=build --chown=node:node /app/.output ./.output
 
-COPY scripts/migrate.mjs ./.output/server/scripts/
-COPY server/lib/migrations.ts server/lib/upgrade.ts ./.output/server/server/lib/
+COPY scripts/migrate.mjs scripts/privileges.sql ./.output/server/scripts/
+COPY server/lib/tenant-login.ts server/lib/migrations.ts server/lib/upgrade.ts ./.output/server/server/lib/
 COPY server/domains/organizations/schema.ts ./.output/server/server/domains/organizations/
 COPY server/database/migrations ./.output/server/server/database/migrations/
 USER node

@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import {
   getRootDatabase,
+  configureConnectionResolver,
   getOrganizationDatabase,
   closeDatabases,
   transaction,
@@ -72,6 +73,7 @@ export async function restoreFixture(mode, databaseName) {
   const org = "00000000-0000-4000-8000-000000000001",
     owner = "restore-fixture-admin";
   const secret = process.env.SESSION_KEY;
+  configureConnectionResolver((url) => url);
   getContext("nitro-app").set({
     event: {
       context: {

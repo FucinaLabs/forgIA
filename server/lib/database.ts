@@ -1,4 +1,5 @@
 import { ConnectionBudget } from "./connection-budget";
+import { tenantLogin } from "./tenant-login";
 import pg from "pg";
 import { getContext } from "unctx";
 import type { H3Event } from "h3";
@@ -7,6 +8,27 @@ import { getConfig } from "./config";
 let pool: pg.Pool | undefined;
 let lockPool: pg.Pool | undefined;
 
+type ConnectionResolver = (base: string, tenant: string | null) => string;
+let resolveLogin: ConnectionResolver = (base, tenant) => {
+  const url = new URL(base);
+  if (url.username !== "forgia_app" || !url.password)
+    throw new Error("Restricted database role required");
+  const { user, password } =
+    tenant === null
+      ? {
+          user: "forgia_scheduler",
+          password: process.env.FORGIA_DB_SCHEDULER_PASSWORD,
+        }
+      : tenantLogin(tenant, decodeURIComponent(url.password));
+  if (!password) throw new Error("Database password missing");
+  url.username = user;
+  url.password = password;
+  return url.href;
+};
+export function configureConnectionResolver(resolve: ConnectionResolver) {
+  if (pool || scheduler) throw new Error("Database already initialized");
+  resolveLogin = resolve;
+}
 function createPool(
   scope: "installation" | "organization" | "lock",
   options: pg.PoolConfig,
@@ -49,6 +71,7 @@ const background = new ConnectionBudget(3);
 let scheduler: pg.Pool | undefined;
 export function getSchedulerDatabase() {
   return (scheduler ??= createPool("installation", {
+    connectionString: resolveLogin(getConfig().databaseUrl, null),
     max: 3,
     options: "-c search_path=public",
   }));
@@ -58,6 +81,7 @@ function scopedDatabase(id: string, schema: string, budget: ConnectionBudget) {
     throw new Error("Invalid company database scope");
   return budget.scope(id + ":" + schema, () =>
     createPool("organization", {
+      connectionString: resolveLogin(getConfig().databaseUrl, id),
       max: 1,
       application_name: "forgia:" + id,
       idleTimeoutMillis: 30000,
@@ -140,4 +164,19 @@ export async function currentOrganizationId(
   ).rows[0];
   if (!row?.id) throw new Error("Missing organization id");
   return row.id;
+}
+
+// Global account changes and tenant membership must commit atomically.
+export async function identityTransaction<T>(
+  id: string,
+  work: (db: pg.PoolClient) => Promise<T>,
+) {
+  return transaction(async (client) => {
+    const scope = await client.query(
+      "SELECT set_config('search_path',quote_ident(schema_name),true),set_config('forgia.organization_id',id::text,true) FROM public.forgia_organization WHERE id=$1",
+      [id],
+    );
+    if (scope.rowCount !== 1) throw new Error("Unknown organization");
+    return work(client);
+  }, getRootDatabase());
 }

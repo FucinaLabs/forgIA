@@ -28,7 +28,7 @@ async function runKeyRotationAndStorageSubprocess(input: {
     import { access, mkdir, utimes, writeFile } from "node:fs/promises";
     import { join } from "node:path";
     import {getContext} from "unctx";
-    import { closeDatabases, getOrganizationDatabase } from "./server/lib/database.ts";
+    import { configureConnectionResolver,closeDatabases, getOrganizationDatabase } from "./server/lib/database.ts";
     import { decryptValue } from "./server/lib/encryption.ts";
     import { decryptSmtp } from "./server/lib/smtp.ts";
     import { reencryptRotatedRecords } from "./server/domains/organizations/reencrypt.ts";
@@ -41,6 +41,7 @@ async function runKeyRotationAndStorageSubprocess(input: {
     const oldKey = process.env.TEST_OLD_KEY;
     const filesDir = process.env.FORGIA_FILES_DIR;
     getContext("nitro-app").set({event:{context:{organization:{id:orgId,schema_name:"organization_default"}}}});
+    configureConnectionResolver(url=>url);
     const db=getOrganizationDatabase(orgId,"organization_default");
 
     function encryptK1Knowledge(text, projectId, knowledgeId) {

@@ -34,7 +34,7 @@ async function setupFixture() {
   const tokenFile = join(dir, "token");
   await writeFile(tokenFile, "fixture-runtime-token-".repeat(3));
   const overrides = {
-    DATABASE_URL: "postgresql://unused.test/unused",
+    DATABASE_URL: "postgresql://forgia_app:fixture@unused.test/unused",
     BETTER_AUTH_SECRET: "x".repeat(32),
     FORGIA_BOOTSTRAP_TOKEN: "x".repeat(32),
     FORGIA_URL: "http://localhost:3000",

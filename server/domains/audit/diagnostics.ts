@@ -240,41 +240,6 @@ function getDiagnosticLoggingStatus(): DiagnosticLoggingStatus {
 const diagnosticScope = (organizationId: string | null) =>
   organizationId || "installation";
 
-export async function encryptLegacyDiagnostics(database: pg.Pool) {
-  const client = await database.connect();
-  try {
-    await client.query("BEGIN");
-    await client.query("SELECT pg_advisory_xact_lock(50481502)");
-    const old = await client.query<{ id: string; details: unknown }>(
-      "SELECT id::text, details FROM public.forgia_diagnostic WHERE details_encrypted IS NULL FOR UPDATE",
-    );
-    for (const row of old.rows)
-      await client.query(
-        "UPDATE public.forgia_diagnostic SET details_encrypted=$2,details='{}'::jsonb WHERE id=$1",
-        [
-          row.id,
-          encryptValue(
-            JSON.stringify(row.details),
-            "diagnostic",
-            diagnosticScope(null),
-          ),
-        ],
-      );
-    await client.query(
-      "ALTER TABLE public.forgia_diagnostic VALIDATE CONSTRAINT diagnostic_no_plaintext",
-    );
-    await client.query(
-      "ALTER TABLE public.forgia_diagnostic ALTER COLUMN details_encrypted SET NOT NULL",
-    );
-    await client.query("COMMIT");
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
-  } finally {
-    client.release();
-  }
-}
-
 export async function cleanupDiagnostics(
   database: pg.Pool,
   retentionDays: number | null = 30,

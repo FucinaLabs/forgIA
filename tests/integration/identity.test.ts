@@ -1,4 +1,4 @@
-import { encryptValue, decryptValue } from "../../server/lib/encryption";
+import { encryptValue } from "../../server/lib/encryption";
 import { verifyClientPhotos } from "../support/client-photos";
 import { verifyFixedRoles } from "./api/fixed-roles";
 import { verifyAuthzRuntimeMatrix } from "./api/authz-matrix";
@@ -27,10 +27,7 @@ import pg from "pg";
 import { getMigrations } from "better-auth/db/migration";
 import { getAuth } from "../../server/lib/auth";
 import { migrate } from "../../server/lib/migrations";
-import {
-  cleanupDiagnostics,
-  encryptLegacyDiagnostics,
-} from "../../server/domains/audit/diagnostics";
+import { cleanupDiagnostics } from "../../server/domains/audit/diagnostics";
 import { createBrowserDiagnostics } from "../support/browser-diagnostics";
 import {
   verifyAccessBrowser,
@@ -366,38 +363,18 @@ test(
             "authenticated",
           );
           assert.equal((await admin.get("/api/admin/overview")).status(), 200);
-          const legacyReference = randomUUID();
-          await db.query(
-            "ALTER TABLE public.forgia_diagnostic ALTER COLUMN details_encrypted DROP NOT NULL",
-          );
-          await db.query(
-            "ALTER TABLE public.forgia_diagnostic DROP CONSTRAINT diagnostic_no_plaintext",
-          );
-          await db.query(
-            "INSERT INTO public.forgia_diagnostic(source,reference_id,event,details) VALUES('server',$1,'legacy',$2::jsonb)",
-            [legacyReference, JSON.stringify({ status: 501 })],
-          );
-          await db.query(
-            "ALTER TABLE public.forgia_diagnostic ADD CONSTRAINT diagnostic_no_plaintext CHECK (details = '{}'::jsonb) NOT VALID",
-          );
-          await encryptLegacyDiagnostics(db);
-          const legacy = (
-            await db.query(
-              "SELECT details, details_encrypted, organization_id FROM public.forgia_diagnostic WHERE reference_id=$1",
-              [legacyReference],
-            )
-          ).rows[0];
-          assert.deepEqual(legacy.details, {});
-          assert.equal(legacy.organization_id, null);
-          assert.deepEqual(
-            JSON.parse(
-              decryptValue(
-                legacy.details_encrypted,
-                "diagnostic",
-                "installation",
-              ),
+          await assert.rejects(
+            db.query(
+              "INSERT INTO public.forgia_diagnostic(source,event,details) VALUES('server','plaintext','{}')",
             ),
-            { status: 501 },
+            { code: "23502" },
+          );
+          await assert.rejects(
+            db.query(
+              "INSERT INTO public.forgia_diagnostic(source,event,details,details_encrypted) VALUES('server','plaintext',$1,$2)",
+              [JSON.stringify({ status: 501 }), Buffer.from("invalid")],
+            ),
+            { code: "23514" },
           );
           const diagnosticReference = randomUUID();
           await db.query(

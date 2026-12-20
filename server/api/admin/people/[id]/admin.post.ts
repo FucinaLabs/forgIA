@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { transaction } from "../../../../lib/database";
+import { transaction, getRootDatabase } from "../../../../lib/database";
 import { requireInstallationAdmin } from "../../../../lib/identity";
 import { auditInstallation, body, fail } from "../../../../lib/security";
 
@@ -43,6 +43,6 @@ export default defineEventHandler(async (event) => {
       input.isAdmin ? "admin.granted" : "admin.revoked",
       id,
     );
-  });
+  }, getRootDatabase());
   return { updated: true };
 });

@@ -1,3 +1,4 @@
+import { verifyTenantRoles } from "../tenant-roles";
 import { randomUUID } from "node:crypto";
 import { encryptValue } from "../../../server/lib/encryption";
 import assert from "node:assert/strict";
@@ -29,6 +30,7 @@ export async function verifyCompanies(input: {
     }),
     201,
   );
+  await verifyTenantRoles(process.env.FORGIA_TEST_DATABASE_URL!, company.id);
   const directory = async () =>
     (await json(await admin.get("/api/organizations"))).find(
       (row: { id: string }) => row.id === company.id,

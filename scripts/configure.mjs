@@ -26,7 +26,8 @@ try {
   const secret = randomBytes(48).toString("base64url");
   const piToken = randomBytes(32).toString("hex");
   const bootstrap = randomBytes(32).toString("base64url");
-  const content = `FORGIA_URL=${url.origin}\nFORGIA_TRUST_PROXY=${values["trust-proxy"]}\nFORGIA_DB_PASSWORD=${password}\nBETTER_AUTH_SECRET=${secret}\nFORGIA_BOOTSTRAP_TOKEN=${bootstrap}\nFORGIA_PI_TOKEN=${piToken}\nFORGIA_AI_WORKERS=2\nDATABASE_URL=postgresql://forgia:${password}@127.0.0.1:54329/forgia\n`;
+  const appPassword = randomBytes(32).toString("hex");
+  const content = `FORGIA_URL=${url.origin}\nFORGIA_TRUST_PROXY=${values["trust-proxy"]}\nFORGIA_DB_PASSWORD=${password}\nFORGIA_DB_APP_PASSWORD=${appPassword}\nFORGIA_DB_MIGRATOR_PASSWORD=${randomBytes(32).toString("hex")}\nFORGIA_DB_SCHEDULER_PASSWORD=${randomBytes(32).toString("hex")}\nBETTER_AUTH_SECRET=${secret}\nFORGIA_BOOTSTRAP_TOKEN=${bootstrap}\nFORGIA_PI_TOKEN=${piToken}\nFORGIA_AI_WORKERS=2\nDATABASE_URL=postgresql://forgia_app:${appPassword}@127.0.0.1:54329/forgia\n`;
   await writeFile(".env", content, { mode: 0o600, flag: "wx" });
   await mkdir(".data", { recursive: true, mode: 0o700 });
   await writeFile(".data/bootstrap-token.txt", bootstrap + "\n", {

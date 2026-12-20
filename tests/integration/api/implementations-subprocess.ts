@@ -13,6 +13,7 @@ import {
   evictIdleOrganizationPools,
   getRootDatabase,
   getLockDatabase,
+  configureConnectionResolver,
   getOrganizationDatabase,
   transaction,
 } from "../../../server/lib/database";
@@ -60,6 +61,7 @@ const orgId = process.env.TEST_ORG_ID!;
 const adminId = process.env.TEST_ADMIN_ID!;
 const filesDir = process.env.FORGIA_FILES_DIR!;
 process.env.FORGIA_REPOS_DIR = join(filesDir, "synced-repos");
+configureConnectionResolver((url) => url);
 getContext("nitro-app").set({
   event: {
     context: {

@@ -4,7 +4,7 @@ import type {
   RoleAssignments,
   RoleAssignmentsInput,
 } from "../../../shared/types/assignments";
-import { transaction } from "../../lib/database";
+import { transaction, identityTransaction } from "../../lib/database";
 import { auditInstallation, fail } from "../../lib/security";
 
 async function assertAdmin(db: pg.PoolClient, actorId: string) {
@@ -102,7 +102,7 @@ export function saveRoleAssignments(
   personId: string,
   input: RoleAssignmentsInput,
 ) {
-  return transaction(async (db) => {
+  return identityTransaction(companyId, async (db) => {
     await db.query("SELECT pg_advisory_xact_lock(50481501)");
     const actor = await assertAdmin(db, actorId);
     const current = await snapshot(db, companyId, personId);

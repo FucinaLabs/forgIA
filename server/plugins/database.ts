@@ -16,7 +16,6 @@ import { cleanupRepositoryCheckouts } from "../domains/repositories/cleanup";
 import { cleanupRolePreviews } from "../domains/access/impersonation";
 import {
   cleanupDiagnostics,
-  encryptLegacyDiagnostics,
   recordDiagnostic,
   runWithDiagnosticOperation,
 } from "../domains/audit/diagnostics";
@@ -38,22 +37,11 @@ export default defineNitroPlugin(async (nitro) => {
     [version],
   );
   if (pending.rowCount) throw new Error("Incomplete database upgrade");
-  try {
-    await encryptLegacyDiagnostics(getRootDatabase());
-  } catch (error) {
-    recordDiagnostic({
-      source: "server",
-      kind: "unexpected",
-      event: "startup-diagnostic-encryption-failed",
-      operation: {
-        area: "database",
-        name: "startup.encrypt-legacy-diagnostics",
-      },
-      error,
-      organizationId: null,
-    });
-    throw error;
-  }
+  const roles = await getRootDatabase().query(
+    "SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolname='forgia_app' AND NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolbypassrls)",
+  );
+  if (!roles.rowCount)
+    throw new Error("Unexpected application database privileges");
   let cleanupRunning = false;
   const cleanup = setInterval(
     () => {

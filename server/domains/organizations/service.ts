@@ -3,7 +3,8 @@ import type { H3Event } from "h3";
 import { getRootDatabase, transaction } from "../../lib/database";
 import { requireInstallationAdmin } from "../../lib/identity";
 import { auditInstallation, fail } from "../../lib/security";
-import { initializeOrganization } from "./schema";
+import { loginVerifier } from "../../lib/tenant-login";
+import { getConfig } from "../../lib/config";
 
 import { setDiagnosticOperation } from "../audit/diagnostics";
 
@@ -65,14 +66,17 @@ export async function createOrganization(
   });
   const actor = await requireInstallationAdmin(event);
   return installationCommand(event, async (client) => {
-    await client.query("SELECT pg_advisory_xact_lock_shared(50481514)");
-    const id = randomUUID(),
-      schema = `organization_${id.replaceAll("-", "")}`;
-    await client.query(
-      "INSERT INTO public.forgia_organization(id,schema_name) VALUES($1,$2)",
-      [id, schema],
+    const id = randomUUID();
+    const secret = decodeURIComponent(
+      new URL(getConfig().databaseUrl).password,
     );
-    await initializeOrganization(client, id, schema, name, description);
+    await client.query("SELECT public.forgia_provision($1,$2,$3,$4,$5)", [
+      id,
+      name,
+      description,
+      loginVerifier(id, secret),
+      actor.id,
+    ]);
     await auditInstallation(client, actor.id, "company.created", id);
     return { id };
   });

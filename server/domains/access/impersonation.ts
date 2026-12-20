@@ -1,4 +1,8 @@
-import { getRootDatabase, transaction } from "../../lib/database";
+import {
+  getRootDatabase,
+  transaction,
+  identityTransaction,
+} from "../../lib/database";
 import { auditInstallation, fail } from "../../lib/security";
 import { randomUUID } from "node:crypto";
 import { systemRoleCatalog } from "../../../shared/access/system-roles";
@@ -204,7 +208,7 @@ export async function startPreview(input: {
   targetId: string;
   companyId: string;
 }) {
-  return transaction(async (db) => {
+  return identityTransaction(input.companyId, async (db) => {
     await db.query("SELECT pg_advisory_xact_lock(50481501)");
     const actor = (
       await db.query<{ isAdmin: boolean; isInstallationAdmin: boolean }>(

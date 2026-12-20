@@ -4,7 +4,7 @@ import type {
 } from "../../../shared/schemas/pagination";
 import type pg from "pg";
 import { getConfig } from "../../lib/config";
-import { getRootDatabase, transaction } from "../../lib/database";
+import { getDatabase, transaction } from "../../lib/database";
 import { fail } from "../../lib/security";
 import {
   assertProjectCapability,
@@ -386,9 +386,9 @@ async function loadJobsForImplementations(
 ): Promise<Map<string, ImplementationActiveJob>> {
   const map = new Map<string, ImplementationActiveJob>();
   if (!implementationIds.length) return map;
-  const root = getRootDatabase();
+  const tenant = getDatabase();
   const rows = (
-    await root.query<{
+    await tenant.query<{
       id: string;
       implementation_id: string;
       kind: ImplementationActiveJob["kind"];
@@ -406,10 +406,7 @@ async function loadJobsForImplementations(
       queue_length: number | null;
     }>(
       `WITH queued AS (
-         SELECT id, row_number() OVER (ORDER BY priority DESC, created_at ASC) AS pos,
-                count(*) OVER () AS total
-         FROM public.forgia_implementation_job
-         WHERE state = 'queued'
+         SELECT id,pos,total FROM public.forgia_queue_positions
        ), ranked AS (
          SELECT j.*, q.pos AS queue_position, q.total AS queue_length,
                 row_number() OVER (

@@ -3,13 +3,19 @@ import { migrate, applyScripts } from "./migrations.ts";
 import { configureOrganizationMigrations } from "../domains/organizations/schema.ts";
 
 type Script = { name: string; sql: string };
-export async function upgradeDatabase(pool: pg.Pool, scripts: Script[]) {
+export async function upgradeDatabase(
+  pool: pg.Pool,
+  scripts: Script[],
+  prepare?: (client: pg.PoolClient) => Promise<void>,
+  authorize?: (client: pg.PoolClient, id: string) => Promise<void>,
+) {
   const { installation, business, version } =
     configureOrganizationMigrations(scripts);
   const coordinator = await pool.connect();
   try {
     await coordinator.query("SELECT pg_advisory_lock(50481514)");
     await migrate(pool, installation);
+    await prepare?.(coordinator);
     await coordinator.query(
       "UPDATE public.forgia_organization SET migration_state='pending' WHERE schema_version IS DISTINCT FROM $1",
       [version],
@@ -42,6 +48,7 @@ export async function upgradeDatabase(pool: pg.Pool, scripts: Script[]) {
             {
               await client.query(`SET LOCAL search_path TO "${schema}"`);
               await applyScripts(client, business);
+              await authorize?.(client, org.id);
             }
             await client.query(
               "UPDATE public.forgia_organization SET migration_state='ready',schema_version=$2,migration_ms=$3 WHERE id=$1",

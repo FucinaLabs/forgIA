@@ -31,6 +31,7 @@ import { createConfinedRepoTools, resolveConfinedRepos } from "./repo-tools.ts";
 import { createImplWriteTools, normalizeWorkspaceModes } from "./impl-tools.ts";
 import { ProviderMessageError, workerFailure } from "./errors.ts";
 import {
+  implementationLimits,
   implementationReviewSchema,
   implementationSupervisorDecisionSchema,
 } from "../shared/schemas/implementations.ts";
@@ -178,7 +179,8 @@ function createRoleTool(
       parameters: Type.Object({ plan: Type.String() }),
       async execute(_id, params) {
         const plan = String((params as { plan?: unknown }).plan ?? "").trim();
-        if (!plan || plan.length > 32_000) throw new Error("query-invalid");
+        if (!plan || plan.length > implementationLimits.maxPlanLength)
+          throw new Error("query-invalid");
         sink.submittedPlan = plan;
         return {
           content: [
@@ -281,7 +283,9 @@ function finalizeRoleOutput(
     });
   }
   if (role === "planner") {
-    const plan = sink.submittedPlan || lastAssistantText.slice(0, 32_000);
+    const plan =
+      sink.submittedPlan ||
+      lastAssistantText.slice(0, implementationLimits.maxPlanLength);
     if (!plan.trim()) throw new Error("reply-missing");
     return implStepOutputSchema.parse({
       role: "planner",

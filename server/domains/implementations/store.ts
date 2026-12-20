@@ -21,7 +21,10 @@ import type {
   ImplementationRole,
   ImplementationSummary,
 } from "../../../shared/schemas/implementations";
-import { implementationRoleSchema } from "../../../shared/schemas/implementations";
+import {
+  implementationRoleSchema,
+  implementationLimits,
+} from "../../../shared/schemas/implementations";
 import type { InterviewExclusionPolicy } from "../../../shared/schemas/ai-exclusions";
 
 export interface StoredImplementationRow {
@@ -300,7 +303,7 @@ export async function appendImplementationMessage(
       input.role,
       input.cycle,
       input.kind,
-      input.content.slice(0, 32_000),
+      input.content.slice(0, implementationLimits.maxMessageLength),
       JSON.stringify(input.metadata ?? {}),
     ],
   );

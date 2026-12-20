@@ -89,7 +89,10 @@ type ImplementationMessageKind = z.infer<
   typeof implementationMessageKindSchema
 >;
 
+// Every persisted message must be valid in the next agent's history.
+const maxMessageLength = 32_000;
 export const implementationLimits = {
+  maxMessageLength,
   maxRepositories: 20,
   maxBranchLength: 120,
   minTimeoutMs: 60_000,
@@ -106,7 +109,7 @@ export const implementationLimits = {
   defaultArtifactPushedDays: 0,
   defaultArtifactUnpushedDays: 0,
   maxFollowupLength: 12_000,
-  maxPlanLength: 32_000,
+  maxPlanLength: maxMessageLength,
   maxSummaryLength: 16_000,
   maxFindings: 40,
   maxDiffBytesPerRepo: 2 * 1024 * 1024,
@@ -801,7 +804,7 @@ export const implStepInputSchema = z.strictObject({
   repositories: z.array(implWorkspaceRepoSchema).min(1).max(20),
   task: z.string().max(16_000),
   context: z.strictObject({
-    latestPlan: z.string().max(32_000).optional(),
+    latestPlan: z.string().max(implementationLimits.maxPlanLength).optional(),
     latestReview: implementationReviewSchema.optional(),
     diffSummary: z.string().max(64_000).optional(),
     userFollowups: z.array(z.string().max(12_000)).max(50),
@@ -818,7 +821,7 @@ export const implStepInputSchema = z.strictObject({
           ]),
           cycle: z.number().int().min(0),
           kind: z.string().max(40),
-          content: z.string().max(16_000),
+          content: z.string().max(implementationLimits.maxMessageLength),
         }),
       )
       .max(80),
@@ -837,7 +840,7 @@ export const implStepOutputSchema = z.discriminatedUnion("role", [
   }),
   z.strictObject({
     role: z.literal("planner"),
-    plan: z.string().trim().min(1).max(32_000),
+    plan: z.string().trim().min(1).max(implementationLimits.maxPlanLength),
     skillVersion: z.string().regex(/^[a-f0-9]{64}$/),
     usage: interviewUsageSchema.optional(),
   }),

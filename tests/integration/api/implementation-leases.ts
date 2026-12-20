@@ -106,7 +106,7 @@ export async function verifyLeaseFencing(
   const delegate = async (
     step: Step,
     done: Promise<unknown>,
-    targetRole: "coder" | "reviewer" = "coder",
+    targetRole: "coder" | "reviewer" | "planner" = "coder",
   ) => {
     const incoming = waiting.promise;
     step.response.end(
@@ -163,6 +163,27 @@ export async function verifyLeaseFencing(
     );
   };
   try {
+    for (const length of [16_001, 32_000]) {
+      const fixture = await create();
+      const supervisor = await run();
+      const planner = await delegate(supervisor, supervisor.done, "planner");
+      const next = waiting.promise;
+      const plan = "p".repeat(length);
+      planner.response.end(
+        JSON.stringify({ role: "planner", plan, skillVersion: "a".repeat(64) }),
+      );
+      const resumed = await Promise.race([
+        next,
+        supervisor.done.then(() => {
+          throw Error("valid plan blocked the supervisor");
+        }),
+      ]);
+      complete(resumed, "planned");
+      await supervisor.done;
+      assert.equal(resumed.input.context.latestPlan, plan);
+      assert.equal(resumed.input.context.history.at(-1)?.content, plan);
+      assert.equal((await state(fixture.impl)).state, "ready_for_review");
+    }
     const doc = {
       title: "Context",
       category: "other" as const,

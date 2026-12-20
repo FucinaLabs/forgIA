@@ -40,6 +40,7 @@ import {
 import {
   captureDiffSnapshots,
   verifyReviewTrees,
+  verifyCompletion,
   lockReviewEvidence,
 } from "./review";
 import { emitImplementationEvent } from "./events";
@@ -673,6 +674,7 @@ async function applyStepOutcome(params: {
             code: capped ? "max-cycles-reached" : undefined,
           }
         : undefined;
+  if (finish?.state === "completed") await verifyCompletion(orgDb, job, repos);
   currentRow = await withJobLease(
     orgDb,
     job,
@@ -1094,6 +1096,7 @@ export async function executeClaimedJob(claim: ClaimedJob): Promise<void> {
     }
 
     // Safety cap reached on supervisor steps.
+    await verifyCompletion(orgDb, job, initial.repos);
     await withJobLease(
       orgDb,
       job,

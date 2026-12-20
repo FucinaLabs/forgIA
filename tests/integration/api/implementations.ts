@@ -487,6 +487,7 @@ export async function verifyImplementations(input: {
         "const git=(...args)=>execFileSync('git',['--git-dir',gd,'--work-tree',ws,...args],{env,encoding:'utf8'});",
         "git('add','f.txt'); const tree=git('write-tree').trim();",
         "const diff=git('diff','--full-index',base,tree);",
+        "git('diff','--check',base,tree);",
         "console.log(JSON.stringify({base,tree,diff}));",
       ].join(" "),
     ])
@@ -666,9 +667,32 @@ export async function verifyImplementations(input: {
     assert.equal(blocked.repositories[0].diffStats, null);
     writeFixture(workFile, "v2\n");
     // A new review restores eligibility. Replaying the previous revision must still fail.
+    const check = {
+      jobId: randomUUID(),
+      repositoryId: dropRepo.id,
+      baseCommit: snapshot.base,
+      tree: snapshot.tree,
+      diffDigest: stats.diffDigest,
+      kind: "git-diff-check",
+      mode: "report",
+      status: "passed",
+      exitCode: 0,
+      startedAt: new Date().toISOString(),
+      durationMs: 1,
+    };
     await db.query(
       "UPDATE forgia_implementation_repo SET diff_stats=$2,has_diff_artifact=true WHERE id=$1",
-      [dropRepoRowId, stats],
+      [dropRepoRowId, { ...stats, patchCheck: check }],
+    );
+    // The summary is not enough until a matching checkpoint exists.
+    const noProof = await admin.post(implementationUrl, {
+      data: { action: "push", revision: blocked.revision, confirmed: true },
+    });
+    assert.equal(noProof.status(), 409);
+    await db.query(
+      `INSERT INTO forgia_implementation_checkpoint (id,implementation_id,job_id,seq,phase,status,payload)
+       VALUES(gen_random_uuid(),$1,$2,1,'verify','completed',$3::jsonb)`,
+      [dropImplId, check.jobId, JSON.stringify({ checks: [check] })],
     );
     assert.equal(
       (
@@ -700,6 +724,16 @@ export async function verifyImplementations(input: {
         /^[a-f0-9]{40,64}$/.test(dropPushBody.pendingPush.commitSha),
     );
     assert.equal(dropPushBody.pendingPush.repositoryId, dropRepo.id);
+    const binding = (
+      await db.query(
+        "SELECT payload FROM forgia_implementation_checkpoint WHERE implementation_id=$1 AND job_id=$2 AND phase='snapshot'",
+        [dropImplId, check.jobId],
+      )
+    ).rows[0].payload;
+    assert.deepEqual(binding, {
+      commitSha: dropPushBody.pendingPush.commitSha,
+      check,
+    });
     const dropRepoAfter = (
       await db.query<{ push_state: string; last_error_code: string }>(
         "SELECT push_state, last_error_code FROM forgia_implementation_repo WHERE id=$1",

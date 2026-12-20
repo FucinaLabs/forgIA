@@ -83,6 +83,14 @@ function readBoundedInt(
   return value;
 }
 
+function patchCheckMode(): "off" | "report" | "required" {
+  const mode = process.env.FORGIA_IMPL_PATCH_CHECK?.trim() || "report";
+  if (mode === "off" || mode === "report" || mode === "required") return mode;
+  throw new Error(
+    "FORGIA_IMPL_PATCH_CHECK deve essere off, report o required.",
+  );
+}
+
 function readConfig() {
   const url = new URL(process.env.FORGIA_URL || "http://localhost:3000");
   const secret = process.env.BETTER_AUTH_SECRET || "";
@@ -169,6 +177,7 @@ function readConfig() {
         process.env.FORGIA_IMPL_WORKSPACES_DIR ||
         "/var/lib/forgia/impl-workspaces",
       workers: readBoundedInt("FORGIA_IMPL_WORKERS", 1, 1, 32),
+      patchCheck: patchCheckMode(),
       maxConcurrentPerOrg: readBoundedInt(
         "FORGIA_IMPL_MAX_CONCURRENT_PER_ORG",
         2,

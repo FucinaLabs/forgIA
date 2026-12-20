@@ -336,11 +336,32 @@ const implementationDiffFileStatSchema = z.strictObject({
   status: z.enum(["added", "modified", "deleted", "renamed", "other"]),
 });
 
+const gitObjectId = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
+const patchCheckSchema = z.strictObject({
+  kind: z.literal("git-diff-check"),
+  mode: z.enum(["off", "report", "required"]),
+  status: z.enum([
+    "passed",
+    "failed",
+    "skipped",
+    "unavailable",
+    "timeout",
+    "cancelled",
+  ]),
+  jobId: z.uuid(),
+  repositoryId: z.uuid(),
+  baseCommit: gitObjectId,
+  tree: gitObjectId,
+  diffDigest: z.string().regex(/^[a-f0-9]{64}$/),
+  startedAt: z.iso.datetime(),
+  durationMs: z.number().int().nonnegative(),
+  exitCode: z.number().int().nullable(),
+});
+export type ImplementationPatchCheck = z.infer<typeof patchCheckSchema>;
+
 const implementationDiffStatsSchema = z.strictObject({
-  reviewTree: z
-    .string()
-    .regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/)
-    .optional(),
+  reviewTree: gitObjectId.optional(),
+  patchCheck: patchCheckSchema.optional(),
   diffDigest: z
     .string()
     .regex(/^[a-f0-9]{64}$/)
@@ -454,6 +475,8 @@ export function implementationErrorMessage(code: unknown): string {
       return implementationErrorMessages.gitPushFailed;
     case "review-invalid":
       return "Il diff è incompleto o il workspace è cambiato. Invia un follow-up per generare una nuova revisione.";
+    case "patch-check-failed":
+      return "Controllo Git obbligatorio non superato. Verifica gli spazi e i marcatori di conflitto nel diff. Invia un follow-up per ripetere il controllo.";
     case "git-branch-exists":
       return implementationErrorMessages.gitBranchExists;
     case "git-push-uncertain":

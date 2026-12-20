@@ -487,6 +487,51 @@ export async function verifyLeaseFencing(
       }
     }
 
+    // A positive supervisor response cannot substitute for an enforced check.
+    for (const [mode, clean, blocked] of [
+      ["required", false, true],
+      ["required", true, false],
+      ["report", false, false],
+      ["off", false, false],
+    ] as const) {
+      const fixture = await create();
+      await writeFile(
+        join(fixture.workspace, "a.txt"),
+        clean ? "ok\n" : "private-fixture-value   \n",
+      );
+      const held = await run({ FORGIA_IMPL_PATCH_CHECK: mode });
+      complete(held, "all tests passed");
+      await held.done;
+      const finished = await state(fixture.impl);
+      assert.equal(finished.state, blocked ? "paused" : "ready_for_review");
+      assert.equal(finished.job_state, blocked ? "failed" : "completed");
+      if (blocked) {
+        assert.equal(finished.last_error_code, "patch-check-failed");
+        assert.equal(finished.latest_summary, null);
+      }
+      const evidence = (
+        await db.query(
+          `SELECT r.diff_stats, r.base_commit, c.payload FROM forgia_implementation_repo r
+         JOIN forgia_implementation_checkpoint c ON c.implementation_id=r.implementation_id
+         WHERE r.id=$1 AND c.phase='verify' AND c.job_id=$2`,
+          [fixture.link, fixture.job],
+        )
+      ).rows[0];
+      const check = evidence.diff_stats.patchCheck;
+      assert.equal(
+        check.status,
+        mode === "off" ? "skipped" : clean ? "passed" : "failed",
+      );
+      assert.equal(check.exitCode, mode === "off" ? null : clean ? 0 : 2);
+      assert.equal(check.jobId, fixture.job);
+      assert.equal(check.repositoryId, repoId);
+      assert.equal(check.tree, evidence.diff_stats.reviewTree);
+      assert.equal(check.baseCommit, evidence.base_commit);
+      assert.equal(check.diffDigest, evidence.diff_stats.diffDigest);
+      assert.deepEqual(evidence.payload.checks, [check]);
+      assert.doesNotMatch(JSON.stringify(check), /private-fixture-value/);
+    }
+
     const oversized = await create();
     await Promise.race([
       execute({ FORGIA_IMPL_MAX_COPY_ENTRIES: "1" }),

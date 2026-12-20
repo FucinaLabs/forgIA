@@ -1,9 +1,30 @@
 import type {
   ImplementationDetail,
   ImplementationMessageRecord,
+  ImplementationPatchCheck,
   ImplementationRepoRecord,
   ImplementationSummary,
 } from "#shared/schemas/implementations";
+
+export function patchCheckLabel(
+  status: ImplementationPatchCheck["status"],
+  tx: (key: string) => string,
+) {
+  switch (status) {
+    case "passed":
+      return tx("Controllo patch Git superato");
+    case "failed":
+      return tx("Controllo patch Git fallito");
+    case "skipped":
+      return tx("Controllo patch Git non eseguito");
+    case "unavailable":
+      return tx("Controllo patch Git non disponibile");
+    case "cancelled":
+      return tx("Controllo patch Git annullato");
+    case "timeout":
+      return tx("Tempo scaduto per il controllo patch Git");
+  }
+}
 
 export function implementationDiffKey(
   repo: ImplementationRepoRecord,

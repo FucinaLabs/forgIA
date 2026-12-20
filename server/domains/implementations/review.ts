@@ -2,6 +2,9 @@ import { ImplRuntimeError } from "./transport";
 import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import { withJobLease, type JobLease } from "./lease";
+import { inspectPatch, patchCheckAllowsPush } from "./patch-check";
+import { appendImplementationCheckpoint } from "./store";
+import type { ImplementationPatchCheck } from "../../../shared/schemas/implementations";
 import {
   commitWorkspaceChanges,
   verifiedWorkspaceTree,
@@ -223,6 +226,53 @@ export async function lockReviewEvidence(
   });
 }
 
+// Check the immutable objects, not a command or test report from an agent.
+// Persist failed checks before pausing. A stale attempt cannot publish evidence.
+export async function verifyCompletion(
+  orgDb: pg.Pool,
+  job: JobLease,
+  repos: StoredImplementationRepoRow[],
+) {
+  await verifyReviewTrees(job, repos);
+  const checks: ImplementationPatchCheck[] = [];
+  for (const repo of repos) {
+    job.signal?.throwIfAborted();
+    checks.push(await inspectPatch(job, repo));
+  }
+  const passed = checks.every((check) => check.status === "passed");
+  const skipped = checks.every((check) => check.status === "skipped");
+  await withJobLease(orgDb, job, async (db, row) => {
+    await lockReviewEvidence(db, job.implementation_id, repos);
+    for (const check of checks) {
+      await db.query(
+        `UPDATE forgia_implementation_repo SET diff_stats=jsonb_set(diff_stats,'{patchCheck}',$3::jsonb)
+         WHERE implementation_id=$1 AND repository_id=$2 AND push_state<>'pushed'`,
+        [job.implementation_id, check.repositoryId, JSON.stringify(check)],
+      );
+    }
+    await appendImplementationCheckpoint(db, {
+      id: randomUUID(),
+      implementationId: job.implementation_id,
+      jobId: job.id,
+      cycle: row.cycle_count,
+      phase: "verify",
+      status: passed ? "completed" : skipped ? "aborted" : "failed",
+      summary: passed
+        ? "Controllo Git superato."
+        : skipped
+          ? "Controllo Git disattivato."
+          : "Controllo Git non superato.",
+      payload: { checks },
+    });
+  });
+  if (
+    checks.some(
+      (check) => check.mode === "required" && check.status !== "passed",
+    )
+  )
+    throw new ImplRuntimeError("patch-check-failed");
+}
+
 export async function prepareReviewedPublication(
   orgId: string,
   projectId: string,
@@ -244,6 +294,8 @@ export async function prepareReviewedPublication(
     );
     if (!(await workspaceExists(dir)))
       return { repo, errorCode: "workspace-missing" } as const;
+    if (!patchCheckAllowsPush(repo))
+      return { repo, errorCode: "patch-check-failed" } as const;
     try {
       const review = await readReview(orgId, implementationId, repo);
       const result = await commitWorkspaceChanges(dir, branch, message, review);

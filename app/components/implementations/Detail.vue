@@ -12,6 +12,7 @@ import {
   implementationDiffKey,
   implementationStatusMeta,
   mergePaginatedMessages,
+  patchCheckLabel,
 } from "~/utils/implementations";
 
 const props = defineProps<{
@@ -617,6 +618,19 @@ function downloadPatchUrl(repo: ImplementationRepoRecord) {
               "
             >
               {{ repo.pushState }}
+            </AppStatusBadge>
+            <AppStatusBadge
+              v-if="repo.diffStats?.patchCheck"
+              :status="
+                repo.diffStats.patchCheck.status === 'passed'
+                  ? 'success'
+                  : repo.diffStats.patchCheck.status === 'skipped'
+                    ? 'neutral'
+                    : 'warning'
+              "
+              icon="i-lucide-git-commit-horizontal"
+            >
+              {{ patchCheckLabel(repo.diffStats.patchCheck.status, tx) }}
             </AppStatusBadge>
             <span v-if="repo.diffStats" class="ds-type-metadata ds-text-muted">
               {{ repo.diffStats.filesChanged }} file (+{{

@@ -83,6 +83,39 @@ export async function verifyImplementationsBrowser(
 
     await insertImpl(implA, "UI-1", "Paginazione lunga", "cancelled");
     await insertImpl(implB, "UI-2", "Seconda implementazione", "paused");
+    const baseCommit = "a".repeat(40);
+    const tree = "b".repeat(40);
+    const diffDigest = "c".repeat(64);
+    await db.query(
+      `INSERT INTO forgia_implementation_repo (id, implementation_id, repository_name, repository_revision, base_branch, base_commit, diff_stats)
+       VALUES (gen_random_uuid(), $1, 'Detached repository', 0, 'main', $2, $3::jsonb)`,
+      [
+        implB,
+        baseCommit,
+        JSON.stringify({
+          reviewTree: tree,
+          diffDigest,
+          filesChanged: 1,
+          insertions: 1,
+          deletions: 0,
+          files: [],
+          truncated: false,
+          patchCheck: {
+            kind: "git-diff-check",
+            mode: "required",
+            status: "failed",
+            jobId: randomUUID(),
+            repositoryId: randomUUID(),
+            baseCommit,
+            tree,
+            diffDigest,
+            startedAt: new Date().toISOString(),
+            durationMs: 5,
+            exitCode: 2,
+          },
+        }),
+      ],
+    );
 
     // Seed 505 messages on implA so default limit=500 hides seq 1..5 behind "Carica messaggi precedenti".
     await db.query(
@@ -127,6 +160,9 @@ export async function verifyImplementationsBrowser(
       .click();
 
     await expect(page.getByText("ui-b-msg-2", { exact: true })).toBeVisible();
+    await expect(
+      page.getByText("Controllo patch Git fallito", { exact: true }),
+    ).toBeVisible();
     await expect(page.getByText("ui-a-msg-505", { exact: true })).toHaveCount(
       0,
     );

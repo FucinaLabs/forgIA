@@ -149,6 +149,7 @@ The multi-agent implementation module runs on a dedicated pool (`impl-coordinato
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `FORGIA_IMPL_WORKERS` | `1` | Worker replicas and installation-wide ceiling for running implementation jobs (`1–32`). Use the same limits on all application replicas. |
+| `FORGIA_IMPL_PATCH_CHECK` | `report` | Run Git's built-in patch check before human review. Choose `off`, `report` or `required`. |
 | `FORGIA_IMPL_MAX_CONCURRENT_PER_ORG` | `2` | Per-organization concurrent job ceiling (`1–32`). |
 | `FORGIA_IMPL_MAX_CONCURRENT_PER_USER` | `1` | Concurrent job ceiling per user in each organization (`1–16`). |
 | `FORGIA_IMPL_WORKER_MEMORY_MB` | `2048` | Per-worker RAM ceiling in MiB. |
@@ -175,6 +176,12 @@ The multi-agent implementation module runs on a dedicated pool (`impl-coordinato
 Use identical admission limits on all application replicas. A new implementation, follow-up or resume must fit all four outstanding limits. If any limit is reached, the request returns HTTP 429. Wait for a job to finish before submitting again. Lowering a limit does not cancel existing work. Jobs keep their place through retries and running cancellations until the worker stops or the lease is recovered. Paused and completed jobs do not count.
 
 The application checks before contacting the ticket provider and again when committing the job. Simultaneous requests can still prepare repositories before one is refused. Allow disk space for these copies and for retained workspaces.
+
+### Git patch check
+
+Before handing work to the user, the server runs `git diff --check` between the base commit and the immutable review tree of each repository. Git checks for whitespace errors and conflict markers. This check does not run project commands or establish that a build, scanner or test suite passed. The repository card shows its status. The verification checkpoint records the job, repository, object IDs, patch digest, time, duration and exit code. Raw Git output can contain source code and is discarded.
+
+Use the same mode on all web replicas. In `report` mode a failed check is advisory. In `required` mode only an actual pass permits completion and publication. A disabled check is marked skipped. Unavailable checks, cancellations and timeouts cannot pass. Git has 15 seconds and a 64 KiB output limit per check. A lost lease prevents writing evidence for the next attempt. After enabling enforcement, send a follow-up for any older preview without a passing check. At publication, the server verifies the commit tree and records the final SHA before writing the remote branch.
 
 ### Step isolation and upgrades
 

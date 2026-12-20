@@ -19,14 +19,19 @@ import {
   verifyRemoteBranch,
 } from "../repositories/git-workspace";
 import { prepareReviewedPublication } from "./review";
+import { hasPatchEvidence } from "./patch-check";
 import {
   appendImplementationMessage,
+  appendImplementationCheckpoint,
   getImplementationDetail,
   lockOwnerImplementation,
   type StoredImplementationRepoRow,
 } from "./store";
 import { emitImplementationEvent } from "./events";
-import type { ImplementationCommand } from "../../../shared/schemas/implementations";
+import {
+  implementationErrorMessage,
+  type ImplementationCommand,
+} from "../../../shared/schemas/implementations";
 
 async function markPushUncertain(
   database: ReturnType<typeof getDatabase>,
@@ -117,6 +122,9 @@ export async function pushImplementation(
     }
     await publicationSources(db, orgId, projectId, implementationId, targets);
     await checkPolicy(db, orgId);
+    if (!(await hasPatchEvidence(db, implementationId, targets))) {
+      fail(409, implementationErrorMessage("patch-check-failed"));
+    }
     const branchName = input.branchName ?? row.branch_name;
     const hasAnyPushed = repos.some((repo) => repo.push_state === "pushed");
     if (hasAnyPushed && branchName !== row.branch_name) {
@@ -233,6 +241,21 @@ export async function pushImplementation(
         );
         // Covers discovery (30 s) and the bounded single-ref push (120 s).
         lease = await reserveRepositoryActivity(db, target.repository_id!, 180);
+        const check = target.diff_stats?.patchCheck;
+        if (check) {
+          // The commit message is supplied at approval time. Bind the verified
+          // tree to the actual SHA before any remote write, including a retry.
+          await appendImplementationCheckpoint(db, {
+            id: randomUUID(),
+            implementationId,
+            jobId: check.jobId,
+            cycle: current.cycle_count,
+            phase: "snapshot",
+            status: "completed",
+            summary: "Albero della patch associato al commit di pubblicazione.",
+            payload: { commitSha, check },
+          });
+        }
         await db.query(
           `UPDATE forgia_implementation
            SET pending_push = $2::jsonb, updated_at = now()

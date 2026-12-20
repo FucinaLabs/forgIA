@@ -147,6 +147,7 @@ async function runGitCommand(
     allowNonZero?: boolean;
     useRawArgs?: boolean;
     indexFile?: string;
+    signal?: AbortSignal;
   } = {},
 ): Promise<{ stdout: Buffer; stderr: string; code: number | null }> {
   const timeoutMs = options.timeoutMs ?? 60_000;
@@ -158,6 +159,7 @@ async function runGitCommand(
     if (!protectedGitDir) throw new GitFailure("unknown");
     effectiveArgs = ["--git-dir", protectedGitDir, "--work-tree", cwd, ...args];
   }
+  options.signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
     const child = spawn("git", effectiveArgs, {
       cwd,
@@ -182,6 +184,7 @@ async function runGitCommand(
       reason = "timeout";
       killGroup();
     }, timeoutMs);
+    options.signal?.addEventListener("abort", killGroup, { once: true });
     child.stdout.on("data", (chunk: Buffer) => {
       outBytes += chunk.length;
       if (outBytes <= maxBytes) outChunks.push(Buffer.from(chunk));
@@ -198,6 +201,7 @@ async function runGitCommand(
     });
     child.on("close", (code) => {
       clearTimeout(timer);
+      options.signal?.removeEventListener("abort", killGroup);
       if (failed || (code !== 0 && !options.allowNonZero)) {
         const mapped =
           reason === "timeout"
@@ -513,6 +517,35 @@ export async function verifiedWorkspaceTree(
   return tree;
 }
 
+// Only the exit code crosses the boundary. Git may print complete source
+// lines, paths or credentials in its diagnostics. Never forward that output.
+export async function checkGitPatch(
+  workspaceDir: string,
+  baseCommit: string,
+  tree: string,
+  signal?: AbortSignal,
+) {
+  if (!OBJECT_ID.test(baseCommit) || !OBJECT_ID.test(tree))
+    throw new Error("review-invalid");
+  return (
+    await runGitCommand(
+      workspaceDir,
+      [
+        "diff",
+        "--no-color",
+        "--no-textconv",
+        "--no-ext-diff",
+        "--no-renames",
+        "--check",
+        baseCommit,
+        tree,
+        "--",
+      ],
+      { timeoutMs: 15000, maxBytes: 64 * 1024, allowNonZero: true, signal },
+    )
+  ).code;
+}
+
 export async function commitWorkspaceChanges(
   workspaceDir: string,
   branchName: string,
@@ -532,6 +565,13 @@ export async function commitWorkspaceChanges(
   );
   const commitSha = result.stdout.toString("ascii").trim();
   if (!OBJECT_ID.test(commitSha)) throw new Error("review-commit-invalid");
+  const actual = await runGitCommand(workspaceDir, [
+    "rev-parse",
+    "--verify",
+    commitSha + "^{tree}",
+  ]);
+  if (actual.stdout.toString("ascii").trim() !== tree)
+    throw new Error("review-commit-invalid");
   return { commitSha, committed: true };
 }
 

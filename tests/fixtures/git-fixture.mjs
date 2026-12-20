@@ -2,9 +2,27 @@
 import https from "node:https";
 import { jiraFixture } from "./jira-fixture.mjs";
 import { randomUUID } from "node:crypto";
-const aiLogins = new Map();
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { execFileSync, spawn } from "node:child_process";
+const aiLogins = new Map();
+let waitingForRotation;
+async function pairRotations() {
+  if (waitingForRotation) {
+    waitingForRotation();
+    waitingForRotation = undefined;
+    return;
+  }
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      waitingForRotation = undefined;
+      reject(new Error("missing second rotation"));
+    }, 5000);
+    waitingForRotation = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+  });
+}
 const root = "/tmp/git-fixtures",
   work = "/tmp/git-work";
 mkdirSync(root, { recursive: true });
@@ -67,6 +85,19 @@ https
         let raw = "";
         for await (const chunk of req) raw += chunk.toString();
         const input = JSON.parse(raw);
+        if (
+          input.action === "models" &&
+          input.provider === "openai-compatible"
+        ) {
+          if (input.apiKey?.startsWith("fixture-parallel-"))
+            await pairRotations();
+          const models =
+            input.apiKey === "fixture-new-catalog"
+              ? [{ id: "different", name: "Different" }]
+              : [];
+          res.end(JSON.stringify({ models }));
+          return;
+        }
         if (input.action === "start") {
           const id = randomUUID();
           aiLogins.set(id, input.provider);

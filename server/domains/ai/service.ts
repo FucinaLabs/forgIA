@@ -11,6 +11,7 @@ import {
   aiLoginStateSchema,
   oauthCredentialSchema,
   aiModelsSchema,
+  selectableAiModels,
   type AiConnection,
 } from "../../../shared/schemas/ai";
 import { aiRuntime } from "./transport";
@@ -61,6 +62,80 @@ async function audit(
     [actor, action, provider],
   );
 }
+type KeyConnection = {
+  credential: z.infer<typeof apiKeyCredentialSchema>;
+  baseUrl: string;
+  expected: string | null;
+};
+
+async function connectionStamp(
+  db: pg.PoolClient,
+  actor: string,
+  provider: AiConnection["provider"],
+) {
+  const { rows } = await db.query<{ stamp: string }>(
+    "SELECT connection_instance::text||':'||revision::text AS stamp FROM forgia_ai_connection WHERE owner_id=$1 AND provider=$2",
+    [actor, provider],
+  );
+  return rows[0]?.stamp ?? null;
+}
+
+// Called with the project lock after authorization, once discovery has finished.
+// Never turn a different model or endpoint into the user's default on reconnect.
+async function storeConnection(
+  db: pg.PoolClient,
+  actor: string,
+  provider: AiConnection["provider"],
+  models: AiConnection["models"],
+  input: KeyConnection | { credential: z.infer<typeof oauthCredentialSchema> },
+) {
+  const existing = (
+    await db.query<Pick<AiConnection, "model" | "baseUrl"> & { stamp: string }>(
+      `SELECT model,base_url AS "baseUrl",connection_instance::text||':'||revision::text AS stamp
+     FROM forgia_ai_connection WHERE owner_id=$1 AND provider=$2 FOR UPDATE`,
+      [actor, provider],
+    )
+  ).rows[0];
+  if ("expected" in input && input.expected !== (existing?.stamp ?? null))
+    fail(409, "Il collegamento AI è cambiato. Aggiorna i dati.");
+  const { credential } = input;
+  const endpoint = "baseUrl" in input ? input.baseUrl : "";
+  let model = "";
+  if (!existing && credential.type === "api_key") model = models[0]?.id ?? "";
+  if (
+    existing?.model &&
+    existing.baseUrl === endpoint &&
+    selectableAiModels({ provider, models, model: existing.model }).some(
+      (item) => item.id === existing.model,
+    )
+  )
+    model = existing.model;
+  await db.query(
+    `INSERT INTO forgia_ai_connection(owner_id,provider,credential_encrypted,base_url,models,model)
+     VALUES($1,$2,$3,$4,$5,$6)
+     ON CONFLICT(owner_id,provider) DO UPDATE SET
+       credential_encrypted=EXCLUDED.credential_encrypted,
+       base_url=EXCLUDED.base_url,
+       models=EXCLUDED.models,
+       model=EXCLUDED.model,
+       is_default=forgia_ai_connection.is_default AND EXCLUDED.model<>'',
+       revision=forgia_ai_connection.revision+1`,
+    [
+      actor,
+      provider,
+      encryptValue(
+        JSON.stringify(credential),
+        "ai-credential",
+        scope(actor, provider),
+      ),
+      endpoint,
+      JSON.stringify(models),
+      model,
+    ],
+  );
+  await audit(db, actor, "ai.connected", provider);
+}
+
 export async function aiCommand(
   actor: string,
   input: z.infer<typeof aiCommandSchema>,
@@ -106,8 +181,9 @@ export async function aiCommand(
     const apiKey = input.apiKey.trim();
     if (input.provider !== "openai-compatible" && !apiKey)
       fail(400, "Inserisci la chiave API.");
-    await transaction(async (db) => {
+    const expected = await transaction(async (db) => {
       await authorizeAi(db, actor);
+      return connectionStamp(db, actor, input.provider);
     }, database);
     const fetched = z.strictObject({ models: aiModelsSchema }).parse(
       await aiRuntime({
@@ -119,33 +195,14 @@ export async function aiCommand(
     );
     if (input.provider !== "openai-compatible" && fetched.models.length === 0)
       fail(400, "Chiave API non valida o nessun modello disponibile.");
-    const encrypted = encryptValue(
-      JSON.stringify({ type: "api_key", apiKey }),
-      "ai-credential",
-      scope(actor, input.provider),
-    );
-    const models = JSON.stringify(fetched.models);
-    const defaultModel = fetched.models[0]?.id || "";
     return transaction(async (db) => {
       await lockProjects(db);
       await authorizeAi(db, actor);
-      await db.query(
-        `INSERT INTO forgia_ai_connection(owner_id,provider,credential_encrypted,base_url,models,model)
-         VALUES($1,$2,$3,$4,$5,$6)
-         ON CONFLICT(owner_id,provider) DO UPDATE SET
-           credential_encrypted=EXCLUDED.credential_encrypted,
-           base_url=EXCLUDED.base_url,
-           models=EXCLUDED.models,
-           model=CASE
-             WHEN forgia_ai_connection.model <> '' AND EXISTS (
-               SELECT 1 FROM jsonb_array_elements(EXCLUDED.models) m WHERE m->>'id' = forgia_ai_connection.model
-             ) THEN forgia_ai_connection.model
-             ELSE EXCLUDED.model
-           END,
-           revision=forgia_ai_connection.revision+1`,
-        [actor, input.provider, encrypted, baseUrl, models, defaultModel],
-      );
-      await audit(db, actor, "ai.connected", input.provider);
+      await storeConnection(db, actor, input.provider, fetched.models, {
+        credential: { type: "api_key", apiKey },
+        baseUrl,
+        expected,
+      });
       return { ok: true };
     }, database);
   }
@@ -176,10 +233,10 @@ export async function aiCommand(
         ).rows.map((r) => r.id);
       } else {
         if (
-          !(
-            input.provider === "openai-compatible" && row.models.length === 0
-          ) &&
-          !row.models.some((m) => m.id === input.model)
+          !input.model.trim() ||
+          !selectableAiModels({ ...row, model: input.model }).some(
+            (m) => m.id === input.model,
+          )
         )
           fail(400, "Scegli un modello disponibile.");
         const baseUrl =
@@ -214,7 +271,7 @@ export async function aiCommand(
   const pending = await transaction(async (db) => {
     await authorizeAi(db, actor);
     const row = (
-      await db.query<{ provider: string }>(
+      await db.query<{ provider: AiConnection["provider"] }>(
         "SELECT provider FROM forgia_ai_login WHERE id=$1 AND owner_id=$2 AND expires_at>now()",
         [input.id, actor],
       )
@@ -248,7 +305,8 @@ export async function aiCommand(
     ...(state.prompt ? { prompt: state.prompt } : {}),
   };
   if (internal.state === "complete") {
-    if (!internal.credential || !internal.models?.length)
+    const { credential, models } = internal;
+    if (!credential || !models?.length)
       fail(502, "Nessun modello disponibile per questo account AI.");
     await transaction(async (db) => {
       await lockProjects(db);
@@ -262,31 +320,9 @@ export async function aiCommand(
         ).rowCount
       )
         fail(409, "Accesso AI superato da un altro collegamento.");
-      const existing = (
-        await db.query<AiConnection>(
-          selectPersonal + " AND provider=$2 FOR UPDATE",
-          [actor, pending.provider],
-        )
-      ).rows[0];
-      const model =
-        existing?.model && internal.models!.some((m) => m.id === existing.model)
-          ? existing.model
-          : "";
-      await db.query(
-        `INSERT INTO forgia_ai_connection(owner_id,provider,credential_encrypted,models,model) VALUES($1,$2,$3,$4,$5) ON CONFLICT(owner_id,provider) DO UPDATE SET credential_encrypted=EXCLUDED.credential_encrypted,models=EXCLUDED.models,model=EXCLUDED.model,is_default=CASE WHEN EXCLUDED.model='' THEN false ELSE forgia_ai_connection.is_default END,revision=forgia_ai_connection.revision+1`,
-        [
-          actor,
-          pending.provider,
-          encryptValue(
-            JSON.stringify(internal.credential),
-            "ai-credential",
-            scope(actor, pending.provider),
-          ),
-          JSON.stringify(internal.models),
-          model,
-        ],
-      );
-      await audit(db, actor, "ai.connected", pending.provider);
+      await storeConnection(db, actor, pending.provider, models, {
+        credential,
+      });
     }, database);
     await aiRuntime({ action: "cancel", id: input.id }, true).catch(() => {});
   }
@@ -334,7 +370,7 @@ export async function interviewAi(
   ).rows[0];
   if (!row || row.revision !== input.revision)
     fail(409, "Il collegamento AI è cambiato. Aggiorna i dati.");
-  if (!row.models.some((model) => model.id === input.model))
+  if (!selectableAiModels(row).some((model) => model.id === input.model))
     fail(400, "Scegli un modello disponibile.");
 }
 const apiKeyCredentialSchema = z.strictObject({

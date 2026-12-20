@@ -1,7 +1,11 @@
 <script setup lang="ts">
 const { designUi } = useDesignSystem();
 import { aiOptions } from "~/queries/ai";
-import { aiProviderSchema, aiLabels } from "#shared/schemas/ai";
+import {
+  aiProviderSchema,
+  aiLabels,
+  selectableAiModels,
+} from "#shared/schemas/ai";
 import { useQuery } from "@tanstack/vue-query";
 import { interviewOptions, interviewKeys } from "~/queries/interviews";
 import {
@@ -64,7 +68,7 @@ const subscriptionSupported = computed(
 );
 const modelChoices = computed(() =>
   (ai.data.value?.items || []).flatMap((account) =>
-    account.models.map((model) => ({
+    selectableAiModels(account).map((model) => ({
       label: `${aiLabels[account.provider]} · ${model.name}`,
       value: JSON.stringify([account.provider, model.id, account.revision]),
       supportsImages: model.supportsImages,

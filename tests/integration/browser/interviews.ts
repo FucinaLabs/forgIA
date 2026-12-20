@@ -244,6 +244,19 @@ export async function verifyInterviewsBrowser(page: Page, base: string) {
       data: { systemId: otherSystem.id, externalProject: "7" },
     }),
   );
+  const manualModel = async (route: Route) => {
+    const response = await route.fetch();
+    const data = await response.json();
+    data.items.push({
+      provider: "openai-compatible",
+      model: "fixture-manual",
+      models: [],
+      revision: 1,
+      isDefault: false,
+    });
+    await route.fulfill({ response, json: data });
+  };
+  await page.route("**/api/ai", manualModel);
   await page.goto(base + `/projects/${project.id}#ticket`);
   const group = page.getByRole("region", {
     name: "Ticket di Interview browser",
@@ -309,6 +322,13 @@ export async function verifyInterviewsBrowser(page: Page, base: string) {
     0,
   );
   await modal.getByLabel("Modello AI", { exact: true }).click();
+  await expect(
+    page.getByRole("option", {
+      name: "OpenAI-compatible / Ollama · fixture-manual",
+      exact: true,
+    }),
+  ).toBeVisible();
+  await page.unroute("**/api/ai", manualModel);
   await page
     .getByRole("option", { name: "ChatGPT · Alternative model", exact: true })
     .click();

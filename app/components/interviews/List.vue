@@ -5,7 +5,7 @@ import {
   validateAttachmentSelection,
 } from "#shared/interviews/attachments";
 import { aiOptions } from "~/queries/ai";
-import { aiLabels } from "#shared/schemas/ai";
+import { aiLabels, selectableAiModels } from "#shared/schemas/ai";
 import { useQuery } from "@tanstack/vue-query";
 import { interviewListOptions, interviewKeys } from "~/queries/interviews";
 import {
@@ -223,7 +223,7 @@ const editing = ref<SavedInterview | null>(null),
   createModelChoice = ref("");
 const modelChoices = computed(() =>
   (ai.data.value?.items || []).flatMap((account) =>
-    account.models.map((model) => ({
+    selectableAiModels(account).map((model) => ({
       label: `${aiLabels[account.provider]} · ${model.name}`,
       value: JSON.stringify([account.provider, model.id]),
       supportsImages: model.supportsImages !== false,

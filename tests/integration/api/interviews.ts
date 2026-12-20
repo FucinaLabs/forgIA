@@ -9,6 +9,7 @@ import { randomUUID } from "node:crypto";
 import pg from "pg";
 import type { APIRequestContext, APIResponse } from "@playwright/test";
 import type { SavedInterview } from "../../../shared/schemas/saved-interviews";
+import { verifyManualModel } from "./manual-model";
 export async function verifyInterviews(
   db: pg.Pool,
   admin: APIRequestContext,
@@ -922,6 +923,7 @@ export async function verifyInterviews(
           data: { action: "credential", key: "fixture-redmine-member" },
         }),
       );
+      await verifyManualModel(member, base, connectionId);
       const memberLogin = await json(
         await member.post("/api/ai", {
           data: { action: "start", provider: "openai-codex" },

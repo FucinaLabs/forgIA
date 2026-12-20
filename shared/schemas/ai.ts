@@ -62,6 +62,18 @@ export interface AiConnection {
   revision: number;
   isDefault: boolean;
 }
+
+// Keep discovery and selection distinct. An empty catalog still allows
+// editing a manual ID in settings. Only the saved ID can be used in a job.
+export function selectableAiModels(
+  connection: Pick<AiConnection, "provider" | "model" | "models">,
+): AiConnection["models"] {
+  const { provider, model, models } = connection;
+  if (provider === "openai-compatible" && !models.length && model.trim())
+    return [{ id: model, name: model }];
+  return models;
+}
+
 export const aiCommandSchema = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("start"),

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { AiConnection } from "#shared/schemas/ai";
-import { aiLabels } from "#shared/schemas/ai";
+import { aiLabels, selectableAiModels } from "#shared/schemas/ai";
 import type { ImplementationDetail } from "#shared/schemas/implementations";
 import type { RepositoryRecord } from "#shared/schemas/repositories";
 import { formatActionError } from "~/utils/errors";
@@ -121,7 +121,7 @@ const connectionItems = computed(() =>
 
 const aiItems = computed(() =>
   aiConnections.value.flatMap((conn) =>
-    conn.models.map((model) => ({
+    selectableAiModels(conn).map((model) => ({
       label: `${aiLabels[conn.provider]} · ${model.name}`,
       value: `${conn.provider}::${model.id}::${conn.revision}`,
     })),

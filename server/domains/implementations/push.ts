@@ -264,7 +264,7 @@ export async function pushImplementation(
       }, database);
       pendingWritten = true;
 
-      // Execute non-force remote push OUTSIDE DB transaction, with durable pending_push already committed.
+      // Create the remote ref outside the transaction, after committing pending_push.
       const outcome = await pushWorkspaceBranch({
         implementationId,
         repositoryId: target.repository_id,

@@ -5,6 +5,7 @@ import {
   lstat,
   mkdir,
   mkdtemp,
+  rename,
   rm,
   symlink,
   writeFile,
@@ -135,6 +136,12 @@ test("regression (Sol #2 & Bug #13): protected separate git-dir ignores fake .gi
 
   // Confirm the fake .git hook inside the worktree never ran.
   await assert.rejects(access(markerFile));
+
+  // Losing protected metadata must never switch Git to a worker-controlled .git.
+  await rename(gitDir, gitDir + ".offline");
+  assert.equal(await workspaceExists(workDir), false);
+  await assert.rejects(readWorkspaceDiff(workDir, baseCommit));
+  await rename(gitDir + ".offline", gitDir);
 
   // Confirm removeImplementationWorkspace removes both workDir and protected gitDir.
   await removeImplementationWorkspace(ORG_ID, PROJECT_ID, IMPL_ID);

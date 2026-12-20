@@ -12,6 +12,7 @@ import { buildHardenedGitEnv, killGitChildGroup } from "./git";
 import { recordDiagnostic } from "../audit/diagnostics";
 
 const UUID_RE = /^[a-f0-9-]{36}$/;
+const OBJECT_ID = /^(?!0+$)(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 
 function assertUuidPath(value: string, label: string) {
   if (!UUID_RE.test(value)) throw new Error(`Invalid ${label}`);
@@ -84,10 +85,7 @@ async function hasPath(path: string): Promise<boolean> {
 
 export async function workspaceExists(dir: string): Promise<boolean> {
   const protectedGitDir = resolveProtectedGitDir(dir);
-  if (protectedGitDir && (await hasPath(protectedGitDir))) {
-    return hasPath(dir);
-  }
-  return hasPath(join(dir, ".git"));
+  return !!protectedGitDir && (await hasPath(protectedGitDir)) && hasPath(dir);
 }
 
 export async function removeImplementationWorkspace(
@@ -139,15 +137,9 @@ async function runGitCommand(
   let effectiveArgs = args;
   if (!options.useRawArgs) {
     const protectedGitDir = resolveProtectedGitDir(cwd);
-    if (protectedGitDir && (await hasPath(protectedGitDir))) {
-      effectiveArgs = [
-        "--git-dir",
-        protectedGitDir,
-        "--work-tree",
-        cwd,
-        ...args,
-      ];
-    }
+    // Pass the protected path even when missing. Never discover .git in the worktree.
+    if (!protectedGitDir) throw new GitFailure("unknown");
+    effectiveArgs = ["--git-dir", protectedGitDir, "--work-tree", cwd, ...args];
   }
   return new Promise((resolve, reject) => {
     const child = spawn("git", effectiveArgs, {
@@ -185,7 +177,7 @@ async function runGitCommand(
     });
     child.on("close", (code) => {
       clearTimeout(timer);
-      if ((code !== 0 || failed) && !options.allowNonZero) {
+      if (failed || (code !== 0 && !options.allowNonZero)) {
         const mapped =
           reason === "timeout"
             ? "timeout"
@@ -296,7 +288,7 @@ export async function cloneImplementationWorkspace(params: {
       timeoutMs: 15_000,
     });
     const baseCommit = headResult.stdout.toString("ascii").trim();
-    if (!/^[a-f0-9]{40,64}$/.test(baseCommit)) {
+    if (!OBJECT_ID.test(baseCommit)) {
       throw new GitFailure("unknown");
     }
     // Create local implementation branch and strip remote URL so metadata never holds URL/credentials.
@@ -450,7 +442,7 @@ export async function readWorkspaceDiff(
   diffText: string;
   headCommit: string;
 }> {
-  if (!/^[a-f0-9]{40,64}$/.test(baseCommit)) {
+  if (!OBJECT_ID.test(baseCommit)) {
     throw new Error("base-commit-invalid");
   }
   await assertNoAddedSymlinks(workspaceDir);
@@ -585,15 +577,19 @@ export async function verifyRemoteBranch(params: {
       },
       timeoutMs: 30_000,
       maxBytes: 256 * 1024,
+      useRawArgs: true,
     },
   );
   const line = output.stdout
     .toString("utf8")
     .split("\n")
-    .find((entry) => entry.includes(`\trefs/heads/${params.branchName}`));
+    .find(
+      (entry) => entry.split("\t")[1] === `refs/heads/${params.branchName}`,
+    );
   if (!line) return null;
   const sha = line.split("\t")[0]?.trim() || "";
-  return /^[a-f0-9]{40,64}$/.test(sha) ? sha : null;
+  if (!OBJECT_ID.test(sha)) throw new GitFailure("unknown");
+  return sha;
 }
 
 export async function pushWorkspaceBranch(params: {
@@ -613,7 +609,7 @@ export async function pushWorkspaceBranch(params: {
   if (!isValidGitBranchName(params.branchName)) {
     return { outcome: "refused", errorCode: "git-push-failed" };
   }
-  if (!/^[a-f0-9]{40,64}$/.test(params.commitSha)) {
+  if (!OBJECT_ID.test(params.commitSha)) {
     return { outcome: "refused", errorCode: "git-push-failed" };
   }
   // Never overwrite or delete an existing remote branch (VIN-001).
@@ -647,15 +643,19 @@ export async function pushWorkspaceBranch(params: {
     return { outcome: "refused", errorCode: "git-push-failed" };
   }
 
-  // Strictly non-force, single-ref creation push to explicit HTTPS URL (no remote stored in .git/config).
+  // An empty expected value requires absence even for a fast-forward after preflight.
+  const ref = `refs/heads/${params.branchName}`;
+  const refspec = `${params.commitSha}:${ref}`;
   const result = await runGitCommand(
     params.workspaceDir,
     [
       "push",
       "--porcelain",
+      "--no-follow-tags",
+      `--force-with-lease=${ref}:`,
       "--",
       params.url,
-      `${params.commitSha}:refs/heads/${params.branchName}`,
+      refspec,
     ],
     {
       remote: {
@@ -690,26 +690,26 @@ export async function pushWorkspaceBranch(params: {
   if (!result) {
     return { outcome: "uncertain", errorCode: "git-push-uncertain" };
   }
-  if (result.code === 0) {
+  // Git exits successfully for an already up-to-date branch as well.
+  const status = result.stdout
+    .toString("utf8")
+    .split("\n")
+    .map((line) => line.split("\t"))
+    .find(([, target]) => target === refspec);
+  if (result.code === 0 && status?.[0] === "*") {
     return { outcome: "pushed" };
   }
-  const stderr = result.stderr.toLowerCase();
   if (
-    stderr.includes("permission") ||
-    stderr.includes("authentication") ||
-    stderr.includes("403") ||
-    stderr.includes("401") ||
-    stderr.includes("rejected") ||
-    stderr.includes("protected") ||
-    stderr.includes("non-fast-forward") ||
-    stderr.includes("already exists")
+    status?.[0] === "=" ||
+    (status?.[0] === "!" && status[2] === "[rejected] (stale info)")
   ) {
-    return {
-      outcome: "refused",
-      errorCode: stderr.includes("already exists")
-        ? "git-branch-exists"
-        : "git-push-failed",
-    };
+    return { outcome: "refused", errorCode: "git-branch-exists" };
+  }
+  if (
+    status?.[0] === "!" &&
+    /^\[(?:remote )?rejected\]/.test(status[2] ?? "")
+  ) {
+    return { outcome: "refused", errorCode: "git-push-failed" };
   }
   // Network/reset/ambiguous failure after push started => uncertain (ADR-0003).
   return { outcome: "uncertain", errorCode: "git-push-uncertain" };

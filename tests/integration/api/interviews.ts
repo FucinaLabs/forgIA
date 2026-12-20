@@ -1,3 +1,4 @@
+import { verifyImplementationPreparation } from "./implementation-preparation";
 import { decryptValue } from "../../../server/lib/encryption";
 import {
   drainSessionCleanup,
@@ -218,6 +219,13 @@ export async function verifyInterviews(
       );
     }
     if (provider === "redmine") {
+      await verifyImplementationPreparation(
+        db,
+        admin,
+        project.id,
+        connectionId,
+        repositoryId,
+      );
       const organizationDocument = await json(
         await admin.post("/api/admin/knowledge", {
           data: {

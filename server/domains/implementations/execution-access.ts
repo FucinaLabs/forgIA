@@ -1,3 +1,4 @@
+import { fail } from "../../lib/security";
 import { implementationPolicyCurrent } from "./file-policy";
 import type pg from "pg";
 import { currentOrganizationId } from "../../lib/database";
@@ -12,6 +13,27 @@ export class AccessRevoked extends Error {
 export interface ExecutionAccess {
   pool: pg.Pool;
   provider?: string;
+}
+
+// Keep only identities and revisions across the external preparation. Row
+// locks are released with each short transaction, before ticket and Git I/O.
+export async function selectedConnections(
+  db: pg.PoolClient,
+  actor: string,
+  providers: string[],
+) {
+  const selected = [...new Set(providers)];
+  const rows = await db.query<{
+    provider: string;
+    instance: string;
+    revision: number;
+  }>(
+    "SELECT provider,connection_instance AS instance,revision FROM forgia_ai_connection WHERE owner_id=$1 AND provider=ANY($2::text[]) ORDER BY provider FOR SHARE",
+    [actor, selected],
+  );
+  if (rows.rowCount !== selected.length)
+    fail(409, "Il collegamento AI è cambiato. Aggiorna i dati.");
+  return rows.rows;
 }
 
 // Only provider instance identifiers and revisions are retained. The next

@@ -1,5 +1,7 @@
+import { isDeepStrictEqual } from "node:util";
+import { assertSystemCurrent } from "../ticketing/systems";
 import { captureImplementationPolicy } from "./file-policy";
-import { pinExecutionAccess } from "./execution-access";
+import { pinExecutionAccess, selectedConnections } from "./execution-access";
 import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import {
@@ -100,7 +102,11 @@ export async function createImplementation(
   // Step 1: Validate access, ticketing connection, repositories, AI selections, and policy snapshot.
   const prepared = await transaction(async (db) => {
     const orgId = await currentOrganizationId(db);
-    await authorizeProjectImplementationWrite(db, actor, projectId);
+    const project = await authorizeProjectImplementationWrite(
+      db,
+      actor,
+      projectId,
+    );
     const ticketCtx = await ticketContext(
       db,
       actor,
@@ -108,6 +114,12 @@ export async function createImplementation(
       input.connectionId,
     );
     const selectedAi = input.ai ?? (await defaultAi(db, actor));
+    const providers = [selectedAi.provider];
+    for (const role of implementationRoleSchema.options) {
+      const override = input.roleModels?.[role];
+      if (override) providers.push(override.provider);
+    }
+    const connections = await selectedConnections(db, actor, providers);
     await interviewAi(db, actor, {
       provider: selectedAi.provider,
       model: selectedAi.model,
@@ -213,6 +225,9 @@ export async function createImplementation(
     return {
       orgId,
       ticketCtx,
+      clientId: project.clientId,
+      connections,
+      providers,
       selectedAi: {
         provider: selectedAi.provider,
         model: selectedAi.model,
@@ -300,7 +315,35 @@ export async function createImplementation(
   try {
     await transaction(async (db) => {
       await lockProjects(db);
-      await authorizeProjectImplementationWrite(db, actor, projectId);
+      const project = await authorizeProjectImplementationWrite(
+        db,
+        actor,
+        projectId,
+      );
+      if (project.clientId !== prepared.clientId)
+        fail(
+          409,
+          "Il progetto o i suoi permessi sono stati modificati. Chiudi il modulo e aggiorna i dati prima di riprovare.",
+        );
+      if (
+        !isDeepStrictEqual(
+          prepared.connections,
+          await selectedConnections(db, actor, prepared.providers),
+        )
+      )
+        fail(409, "Il collegamento AI è cambiato. Aggiorna i dati.");
+      await assertSystemCurrent(db, actor, prepared.ticketCtx);
+      const ticketLink = await db.query(
+        "SELECT id FROM forgia_ticketing_connection WHERE id=$1 AND project_id=$2 AND system_id=$3 AND revision=$4 FOR SHARE",
+        [
+          input.connectionId,
+          projectId,
+          prepared.ticketCtx.systemId,
+          prepared.ticketCtx.connectionRevision,
+        ],
+      );
+      if (!ticketLink.rowCount)
+        fail(409, "Il collegamento ticketing è cambiato. Aggiorna i dati.");
       const filteredPolicy = await captureImplementationPolicy(
         db,
         { organizationId: prepared.orgId, projectId, implementationId },

@@ -15,6 +15,7 @@ const env = {
   BETTER_AUTH_SECRET: randomBytes(32).toString("hex"),
   FORGIA_BOOTSTRAP_TOKEN: randomBytes(32).toString("hex"),
   FORGIA_PORT: "4337",
+  FORGIA_BIND_ADDRESS: "127.0.0.1",
   FORGIA_URL: "http://localhost:4337",
 };
 const compose = [
@@ -24,7 +25,7 @@ const compose = [
   "--env-file",
   "/dev/null",
   "-p",
-  "forgia-pool-test",
+  `forgia-pool-test-${randomUUID()}`,
   "-f",
   "compose.yaml",
   "-f",
@@ -102,6 +103,11 @@ try {
   const config = JSON.parse(docker([...compose, "config", "--format", "json"]));
   assert.equal(config.services["ai-worker"].deploy.replicas, 2);
   assert.ok(!JSON.stringify(config).includes("docker.sock"));
+  for (const service of Object.values(config.services)) {
+    if (service.build) assert.match(service.image, /:pool-test$/);
+    for (const port of service.ports ?? [])
+      assert.equal(port.host_ip, "127.0.0.1");
+  }
   command([...compose, "up", "--build", "-d", "--wait"]);
   assert.equal((await fetch("http://localhost:4337/api/health")).status, 200);
   assert.equal((await fetch(base + "/health")).status, 401);

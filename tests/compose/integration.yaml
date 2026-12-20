@@ -2,6 +2,8 @@
 services:
   forgia:
     build: .
+    mem_limit: 2048m
+    cpus: 2
     image: forgia:identity-test
     init: true
     ports:
@@ -32,6 +34,8 @@ services:
         condition: service_healthy
   git-fixture:
     image: forgia:identity-test
+    mem_limit: 512m
+    cpus: 1
     init: true
     command: ["node", "/git-fixture.mjs"]
     volumes:
@@ -51,6 +55,8 @@ services:
       timeout: 3s
       retries: 30
   database:
+    mem_limit: 768m
+    cpus: 1
     image: postgres:17-bookworm@sha256:1eff563f6c868b9b433566e9f3cf6e5c79fbd3b95bf70ec7277d376cdbfc50d7
     environment:
       POSTGRES_DB: forgia_test

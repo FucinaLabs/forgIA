@@ -1,5 +1,12 @@
 # Isolated test of the production stack with synthetic AI and fresh database.
 services:
+  database:
+    mem_limit: 512m
+    cpus: 1
+  impl-worker:
+    image: forgia-impl-worker:pool-test
+  impl-coordinator:
+    image: forgia-impl-coordinator:pool-test
   forgia:
     image: forgia:pool-test
   ai-worker:

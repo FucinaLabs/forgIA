@@ -83,6 +83,9 @@ export async function verifyImplementationsBrowser(
 
     await insertImpl(implA, "UI-1", "Paginazione lunga", "cancelled");
     await insertImpl(implB, "UI-2", "Seconda implementazione", "paused");
+    // Both targets are outside the first page. Search must include older rows.
+    for (let n = 0; n < 20; n++)
+      await insertImpl(randomUUID(), `NEW-${n}`, `Recent ${n}`, "pushed");
     const baseCommit = "a".repeat(40);
     const tree = "b".repeat(40);
     const diffDigest = "c".repeat(64);
@@ -132,6 +135,14 @@ export async function verifyImplementationsBrowser(
     );
 
     await page.goto(`${base}/projects/${project.id}#implementations`);
+    const search = page.getByLabel("Cerca nella tabella", { exact: true });
+    await expect(
+      page.getByRole("button", { name: /NEW-19 · Recent 19/ }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: /UI-1 · Paginazione lunga/ }),
+    ).toHaveCount(0);
+    await search.fill("Paginazione lunga");
     await page
       .getByRole("button", { name: /UI-1 · Paginazione lunga/ })
       .click();
@@ -155,6 +166,7 @@ export async function verifyImplementationsBrowser(
     await page
       .getByRole("button", { name: "Torna alle implementazioni" })
       .click();
+    await search.fill("Seconda implementazione");
     await page
       .getByRole("button", { name: /UI-2 · Seconda implementazione/ })
       .click();

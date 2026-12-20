@@ -1,3 +1,7 @@
+import type {
+  ActivityPageQuery,
+  ActivityList,
+} from "#shared/schemas/pagination";
 import { useQuery, useQueryClient } from "@tanstack/vue-query";
 import type {
   ImplementationCommand,
@@ -9,32 +13,32 @@ import type {
   ImplementationSummary,
 } from "#shared/schemas/implementations";
 
-export function useImplementationsList(projectId: Ref<string>) {
+export function useImplementationsList(
+  projectId: Ref<string>,
+  filters: Ref<ActivityPageQuery & { q: string }>,
+) {
   const request = useOrganizationFetch();
   const scope = useOrganizationScope();
   const queryClient = useQueryClient();
 
   const query = useQuery({
     queryKey: computed(
-      () => ["company", scope, "implementations", projectId.value] as const,
+      () =>
+        [
+          "company",
+          scope,
+          "implementations",
+          projectId.value,
+          filters.value,
+        ] as const,
     ),
     enabled: computed(() => !!projectId.value),
     queryFn: ({ queryKey: key, signal }) =>
-      request<{ items: ImplementationSummary[] }>(
+      request<ActivityList<ImplementationSummary>>(
         `/api/projects/${key[3]}/implementations`,
-        { signal },
+        { signal, query: key[4] },
       ),
-    refetchInterval: (q) => {
-      const items = q.state.data?.items ?? [];
-      return items.some(
-        (item) =>
-          item.state === "queued" ||
-          item.state === "running" ||
-          item.state === "pushing",
-      )
-        ? 4000
-        : false;
-    },
+    refetchInterval: (q) => (q.state.data?.active ? 4000 : false),
   });
 
   function invalidate() {

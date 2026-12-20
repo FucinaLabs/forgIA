@@ -420,6 +420,24 @@ export async function verifyInterviews(
       }),
     );
     assert.equal(foreignAi.items.length, 0);
+    const pageUrl =
+      base +
+      "?connectionId=" +
+      connectionId +
+      "&states=ready,uncertain&pageSize=10&page=1";
+    const mine = await json(await admin.get(pageUrl));
+    assert.ok(mine.items.some((item: { id: string }) => item.id === row.id));
+    assert.ok(mine.total <= mine.scopeTotal);
+    assert.equal(
+      (await json(await member.get(pageUrl))).items.some(
+        (item: { id: string }) => item.id === row.id,
+      ),
+      false,
+    );
+    assert.equal(
+      (await admin.get(pageUrl.replace("ready", "invalid"))).status(),
+      400,
+    );
     const scoped = await json(
       await admin.get(base + "?connectionId=" + connectionId),
     );

@@ -32,11 +32,6 @@ const ai = useQuery(aiOptions(request, scope));
 const selectedAi = computed(() =>
   ai.data.value?.items.find((item) => item.isDefault && item.model),
 );
-const list = useQuery(
-  computed(() =>
-    interviewListOptions(request, scope, props.projectId, props.connection.id),
-  ),
-);
 const interviewStatusLabels = {
   ready: "Da avviare",
   running: "Analisi in corso",
@@ -65,6 +60,22 @@ const statusFilter = ref<SavedInterview["state"][]>([
   "proposal",
   "uncertain",
 ]);
+const { page, pageSize, filters, clamp } = useActivityPage(
+  () => props.projectId + ":" + props.connection.id,
+  statusFilter,
+);
+const list = useQuery(
+  computed(() =>
+    interviewListOptions(
+      request,
+      scope,
+      props.projectId,
+      props.connection.id,
+      filters.value,
+    ),
+  ),
+);
+watch(() => list.data.value?.total, clamp);
 const statusOptions = computed(() => [
   ...Object.entries(interviewStatusLabels).map(([value, label]) => ({
     value,
@@ -74,7 +85,7 @@ const statusOptions = computed(() => [
 const emit = defineEmits<{ count: [count: number | null] }>();
 watch(
   [list.data, list.error],
-  ([data, error]) => emit("count", error ? null : (data?.items.length ?? null)),
+  ([data, error]) => emit("count", error ? null : (data?.scopeTotal ?? null)),
   { immediate: true },
 );
 const selected = computed(() =>
@@ -594,15 +605,8 @@ async function create() {
     />
     <AppDataTable
       fixed
-      :data="
-        list.error.value
-          ? []
-          : (list.data.value?.items || []).filter(
-              (item) =>
-                item.connectionId === connection.id &&
-                (!statusFilter.length || statusFilter.includes(item.state)),
-            )
-      "
+      :data="list.error.value ? [] : list.data.value?.items || []"
+      :paginate="false"
       :loading="list.isPending.value"
       :search="false"
       :caption="tx('Le mie interviste')"
@@ -728,6 +732,15 @@ async function create() {
         }}</span></template
       >
     </AppDataTable>
+    <AppTableFooter
+      v-if="list.data.value && !list.error.value"
+      :total="list.data.value.total"
+      :page="page"
+      :page-size="pageSize"
+      :busy="list.isFetching.value"
+      @page="page = $event"
+      @page-size="pageSize = $event"
+    />
     <AppModal
       v-model:open="creating"
       :size="ticket ? 'sm' : 'md'"

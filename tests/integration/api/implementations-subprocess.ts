@@ -30,6 +30,7 @@ import {
   writeEncryptedDiffArtifact,
 } from "../../../server/domains/implementations/artifact-storage";
 import { cleanupImplementations } from "../../../server/domains/implementations/cleanup";
+import { listInterviews } from "../../../server/domains/interviews/store";
 import { pushImplementation } from "../../../server/domains/implementations/push";
 import { captureDiffSnapshots } from "../../../server/domains/implementations/review";
 import {
@@ -46,6 +47,7 @@ import {
   resumeImplementation,
 } from "../../../server/domains/implementations/service";
 import {
+  listImplementations,
   getImplementationDetail,
   type StoredImplementationRepoRow,
 } from "../../../server/domains/implementations/store";
@@ -480,6 +482,90 @@ async function verifyDatabaseDisconnects() {
       .rowCount,
     0,
   );
+}
+
+async function verifyListPages(clientId: string) {
+  const projectId = randomUUID();
+  await db.query(
+    "INSERT INTO forgia_project(id,client_id,name,description) VALUES($1,$2,'Lists','')",
+    [projectId, clientId],
+  );
+  await db.query(
+    "INSERT INTO forgia_project_person(project_id,person_id,direct,is_project_admin) VALUES($1,$2,true,true)",
+    [projectId, adminId],
+  );
+  const connection = randomUUID(),
+    other = randomUUID(),
+    system = randomUUID();
+  await db.query(
+    "INSERT INTO forgia_ticketing_system(id,provider,name,url) VALUES($1,'redmine','Lists','https://example.test/')",
+    [system],
+  );
+  await db.query(
+    "INSERT INTO forgia_ticketing_connection(id,project_id,system_id,external_project) VALUES($1,$3,$4,'first'),($2,$3,$4,'second')",
+    [connection, other, projectId, system],
+  );
+  await db.query(
+    `INSERT INTO forgia_interview(id,project_id,owner_id,connection_id,connection_revision,system_revision,mode,topic,provider,model,state,ai_exclusion_policy,updated_at)
+SELECT gen_random_uuid(),$1,$2,CASE WHEN n=0 THEN $4::uuid ELSE $3::uuid END,0,0,'new','Interview '||n,'openai','fixture',
+CASE WHEN n<=1 THEN 'uncertain' ELSE 'published' END,'{}',CASE WHEN n=1 THEN now()-interval '1 hour' ELSE now() END FROM generate_series(0,51) n`,
+    [projectId, adminId, connection, other],
+  );
+  const queued = await insertImpl(projectId, {
+    state: "queued",
+    branchName: "forgia/old-task",
+  });
+  for (let n = 0; n < 100; n++)
+    await insertImpl(projectId, { state: "pushed", phase: "done" });
+  await db.query(
+    "UPDATE forgia_implementation SET updated_at=date_trunc('hour',now()) WHERE project_id=$1 AND id<>$2",
+    [projectId, queued],
+  );
+  await db.query(
+    "UPDATE forgia_implementation SET updated_at=now()-interval '2 hours' WHERE id=$1",
+    [queued],
+  );
+
+  const interviews = await listInterviews(adminId, projectId, connection, {
+    page: 2,
+    pageSize: 50,
+  });
+  const implementations = await listImplementations(adminId, projectId, orgId, {
+    page: 2,
+    pageSize: 100,
+  });
+  assert.deepEqual(
+    [
+      interviews.items.some((item) => item.state === "uncertain"),
+      implementations.items.some((item) => item.id === queued),
+    ],
+    [true, true],
+  );
+  assert.equal(interviews.total, 51);
+  assert.equal(implementations.total, 101);
+  const filtered = await listInterviews(adminId, projectId, connection, {
+    states: ["uncertain", "ready"],
+  });
+  assert.equal(filtered.total, 1);
+  assert.equal(filtered.scopeTotal, 51);
+  assert.equal(filtered.items[0]?.title, "Interview 1");
+  const found = await listImplementations(adminId, projectId, orgId, {
+    q: "OLD-task",
+    states: ["queued", "paused"],
+  });
+  assert.equal(found.total, 1);
+  assert.equal(found.items[0]?.id, queued);
+  const seen = new Set<string>();
+  for (let page = 1; page <= 5; page++) {
+    const batch = await listImplementations(adminId, projectId, orgId, {
+      page,
+      pageSize: 20,
+      states: ["pushed"],
+    });
+    assert.equal(batch.total, 100);
+    for (const item of batch.items) seen.add(item.id);
+  }
+  assert.equal(seen.size, 100);
 }
 
 async function main() {
@@ -1427,6 +1513,7 @@ async function main() {
     await cleanupImplementations();
     await assert.rejects(() => access(delWs));
     await assert.rejects(() => access(delGit));
+    await verifyListPages(clientId);
   } finally {
     await db.query(
       "DELETE FROM public.forgia_implementation_job WHERE organization_id=$1 AND project_id=$2",

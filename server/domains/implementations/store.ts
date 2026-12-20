@@ -1,3 +1,7 @@
+import type {
+  ActivityPage,
+  ActivityList,
+} from "../../../shared/schemas/pagination";
 import type pg from "pg";
 import { getConfig } from "../../lib/config";
 import { getRootDatabase, transaction } from "../../lib/database";
@@ -450,11 +454,27 @@ export async function listImplementations(
   actor: string,
   projectId: string,
   orgId: string,
-): Promise<{ items: ImplementationSummary[] }> {
-  const rows = await transaction(async (db) => {
+  {
+    page = 1,
+    pageSize = 100,
+    states,
+    q = "",
+  }: ActivityPage<ImplementationSummary["state"]> & { q?: string } = {},
+): Promise<ActivityList<ImplementationSummary>> {
+  const { rows, counts } = await transaction(async (db) => {
     await db.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
     await authorizeProjectImplementationRead(db, actor, projectId);
-    return (
+    const filter = `i.project_id=$1 AND ($2::text[] IS NULL OR i.state=ANY($2))
+    AND ($3='' OR strpos(lower(concat_ws(chr(10),i.external_ticket_id,i.ticket_snapshot->>'title',i.branch_name,i.state,i.cycle_count)),lower($3))>0
+    OR ($3 ~ '^[0-9]+$' AND strpos((SELECT count(*)::text FROM forgia_implementation_repo r WHERE r.implementation_id=i.id),$3)>0))`;
+    const params = [projectId, states?.length ? states : null, q.trim()];
+    const counts = await db.query<{ total: number; active: boolean }>(
+      `SELECT count(*) FILTER(WHERE ${filter})::int AS total,
+    count(*) FILTER(WHERE i.state IN ('queued','running','pushing'))>0 AS active
+    FROM forgia_implementation i WHERE i.project_id=$1`,
+      params,
+    );
+    const rows = (
       await db.query<{
         id: string;
         owner_id: string;
@@ -482,18 +502,20 @@ export async function listImplementations(
                 i.workspace_status, i.created_at, i.updated_at
          FROM forgia_implementation i
          LEFT JOIN public."user" u ON u.id = i.owner_id
-         WHERE i.project_id = $1
-         ORDER BY i.updated_at DESC
-         LIMIT 100`,
-        [projectId],
+         WHERE ${filter}
+         ORDER BY i.updated_at DESC, i.id DESC
+         LIMIT $4 OFFSET $5`,
+        [...params, pageSize, (page - 1) * pageSize],
       )
     ).rows;
+    return { rows, counts: counts.rows[0]! };
   });
   const jobs = await loadJobsForImplementations(
     orgId,
     rows.map((row) => row.id),
   );
   return {
+    ...counts,
     items: rows.map((row) => {
       const job = jobs.get(row.id) ?? null;
       return {

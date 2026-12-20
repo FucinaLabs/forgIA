@@ -16,7 +16,7 @@ export const implementationRoleSchema = z.enum([
 ]);
 export type ImplementationRole = z.infer<typeof implementationRoleSchema>;
 
-const implementationStateSchema = z.enum([
+export const implementationStateSchema = z.enum([
   "queued",
   "running",
   "paused",

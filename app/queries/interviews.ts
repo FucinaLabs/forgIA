@@ -1,3 +1,7 @@
+import type {
+  ActivityPageQuery,
+  ActivityList,
+} from "#shared/schemas/pagination";
 import { queryOptions } from "@tanstack/vue-query";
 import type {
   SavedInterview,
@@ -15,22 +19,22 @@ export function interviewListOptions(
   scope: string,
   projectId: string,
   connectionId: string,
+  filters: ActivityPageQuery,
 ) {
   return queryOptions({
-    queryKey: [...interviewKeys.project(scope, projectId), connectionId],
-    refetchInterval: (query: {
-      state: { data?: { items: InterviewSummary[] } };
-    }) =>
-      query.state.data?.items.some((item) =>
-        ["running", "publishing"].includes(item.state),
-      )
-        ? 3000
-        : false,
+    queryKey: [
+      ...interviewKeys.project(scope, projectId),
+      connectionId,
+      filters,
+    ],
+
     queryFn: ({ signal }) =>
-      request<{ items: InterviewSummary[] }>(
+      request<ActivityList<InterviewSummary> & { scopeTotal: number }>(
         `/api/projects/${projectId}/interviews`,
-        { signal, retry: 0, query: { connectionId } },
+        { signal, retry: 0, query: { connectionId, ...filters } },
       ),
+    refetchInterval: (query: { state: { data?: { active: boolean } } }) =>
+      query.state.data?.active ? 3000 : false,
   });
 }
 export function interviewOptions(

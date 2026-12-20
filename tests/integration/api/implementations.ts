@@ -189,6 +189,15 @@ export async function verifyImplementations(input: {
         [randomUUID(), implId, seq, `api-msg-${seq}`],
       );
     }
+    const listUrl = `/api/projects/${project.id}/implementations?page=1&pageSize=10&states=cancelled,queued&q=API-1`;
+    const page = await admin.get(listUrl);
+    assert.equal(page.status(), 200);
+    assert.equal((await page.json()).total, 1);
+    assert.equal((await member.get(listUrl)).status(), 404);
+    assert.equal(
+      (await admin.get(listUrl.replace("page=1", "page=0"))).status(),
+      400,
+    );
     const detailResp = await admin.get(
       `/api/projects/${project.id}/implementations/${implId}?limit=2`,
     );

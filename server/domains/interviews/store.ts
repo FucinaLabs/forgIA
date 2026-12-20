@@ -1,3 +1,4 @@
+import type { ActivityPage } from "../../../shared/schemas/pagination";
 import type pg from "pg";
 import { runtimeProgress } from "./preview";
 import { transaction } from "../../lib/database";
@@ -196,16 +197,41 @@ export async function listInterviews(
   actor: string,
   projectId: string,
   connectionId?: string,
+  {
+    page = 1,
+    pageSize = 50,
+    states,
+  }: ActivityPage<InterviewSummary["state"]> = {},
 ) {
   return transaction(async (db) => {
+    await db.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
     await authorize(db, actor, projectId);
+    const scope = `FROM forgia_interview WHERE project_id=$1 AND owner_id=$2 AND ($3::uuid IS NULL OR connection_id=$3)`;
+    const matches = "($4::text[] IS NULL OR state=ANY($4))";
+    const params = [
+      projectId,
+      actor,
+      connectionId || null,
+      states?.length ? states : null,
+    ];
+    const counts = await db.query<{
+      total: number;
+      scopeTotal: number;
+      active: boolean;
+    }>(
+      `SELECT count(*)::int AS "scopeTotal",count(*) FILTER(WHERE ${matches})::int AS total,
+    count(*) FILTER(WHERE state IN ('running','publishing'))>0 AS active ${scope}`,
+      params,
+    );
     const rows = (
       await db.query<InterviewSummary>(
-        `SELECT id,connection_id::text AS "connectionId",coalesce(original_ticket->>'subject',topic) AS title,mode,state,updated_at AS "updatedAt" FROM forgia_interview WHERE project_id=$1 AND owner_id=$2 AND ($3::uuid IS NULL OR connection_id=$3) ORDER BY updated_at DESC LIMIT 50`,
-        [projectId, actor, connectionId || null],
+        `SELECT id,connection_id::text AS "connectionId",coalesce(original_ticket->>'subject',topic) AS title,mode,state,updated_at AS "updatedAt"
+         ${scope} AND ${matches} ORDER BY updated_at DESC,id DESC LIMIT $5 OFFSET $6`,
+        [...params, pageSize, (page - 1) * pageSize],
       )
     ).rows;
     return {
+      ...counts.rows[0]!,
       items: rows.map((row) => ({
         ...row,
         updatedAt: new Date(row.updatedAt).toISOString(),

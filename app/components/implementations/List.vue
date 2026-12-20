@@ -4,6 +4,7 @@ import type {
   ImplementationDetail,
   ImplementationSummary,
 } from "#shared/schemas/implementations";
+import { implementationStateSchema } from "#shared/schemas/implementations";
 import { formatActionError } from "~/utils/errors";
 import { implementationStatusMeta } from "~/utils/implementations";
 
@@ -12,7 +13,19 @@ const props = defineProps<{
 }>();
 const { tx } = useAppLocale();
 const projectIdRef = computed(() => props.project.id);
-const listQuery = useImplementationsList(projectIdRef);
+const statuses = ref<ImplementationSummary["state"][]>([]);
+const search = ref("");
+const query = ref("");
+const { page, pageSize, filters, clamp } = useActivityPage(
+  () => props.project.id,
+  statuses,
+  query,
+);
+const listQuery = useImplementationsList(
+  projectIdRef,
+  computed(() => ({ ...filters.value, q: query.value })),
+);
+watch(() => listQuery.data.value?.total, clamp);
 
 const selectedId = ref("");
 const createOpen = ref(false);
@@ -27,6 +40,12 @@ const canManage = computed(
 const statusMeta = (state: ImplementationSummary["state"]) =>
   implementationStatusMeta(state, tx);
 
+const statusOptions = computed(() =>
+  implementationStateSchema.options.map((value) => ({
+    value,
+    label: statusMeta(value).label,
+  })),
+);
 const columns = computed<TableColumn<ImplementationSummary>[]>(() => [
   { accessorKey: "ticketTitle", header: tx("Ticket") },
   { accessorKey: "branchName", header: tx("Branch") },
@@ -81,6 +100,18 @@ defineExpose({
           {{ tx("Impostazioni") }}
         </UButton>
       </div>
+      <AppToolbar>
+        <AppSelectMenu
+          v-model="statuses"
+          :filter-label="tx('Stato')"
+          multiple
+          :placeholder="tx('Tutti gli stati')"
+          :items="statusOptions"
+          :aria-label="tx('Stato')"
+          class="w-full sm:w-fit sm:ds-max-w-filter"
+        />
+        <AppSearch v-model="search" @search="query = $event" />
+      </AppToolbar>
       <UAlert
         v-if="listQuery.error.value"
         color="error"
@@ -98,10 +129,16 @@ defineExpose({
         v-else-if="!listQuery.data.value?.items.length"
         class="ds-type-body ds-text-muted"
       >
-        {{ tx("Nessuna implementazione avviata su questo progetto.") }}
+        {{
+          query || statuses.length
+            ? tx("Nessun risultato.")
+            : tx("Nessuna implementazione avviata su questo progetto.")
+        }}
       </p>
       <AppDataTable
         v-else
+        :paginate="false"
+        :search="false"
         :data="listQuery.data.value.items"
         :columns="columns"
       >
@@ -151,6 +188,15 @@ defineExpose({
           </UButton>
         </template>
       </AppDataTable>
+      <AppTableFooter
+        v-if="listQuery.data.value && !listQuery.error.value"
+        :total="listQuery.data.value.total"
+        :page="page"
+        :page-size="pageSize"
+        :busy="listQuery.isFetching.value"
+        @page="page = $event"
+        @page-size="pageSize = $event"
+      />
     </AppSection>
 
     <ImplementationsCreateModal

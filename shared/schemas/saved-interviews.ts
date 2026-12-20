@@ -7,6 +7,15 @@ import {
   type InterviewUsage,
 } from "./interviews";
 
+export const interviewStateSchema = z.enum([
+  "ready",
+  "running",
+  "question",
+  "proposal",
+  "publishing",
+  "published",
+  "uncertain",
+]);
 const version = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 export const interviewCreateSchema = z
   .strictObject({
@@ -99,14 +108,7 @@ export interface SavedInterview {
   topic: string;
   provider: InterviewTurn["provider"];
   model: string;
-  state:
-    | "ready"
-    | "running"
-    | "question"
-    | "proposal"
-    | "publishing"
-    | "published"
-    | "uncertain";
+  state: z.infer<typeof interviewStateSchema>;
   revision: number;
   draftAnswer: string;
   usage: InterviewUsage | null;

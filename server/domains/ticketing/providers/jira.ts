@@ -370,15 +370,18 @@ export const jiraProvider: TicketingProvider = {
     };
   },
   async detail(context, ticketId, options) {
-    if (!id.safeParse(ticketId).success)
+    const numeric = id.safeParse(ticketId).success;
+    if (!numeric && !/^[a-zA-Z][a-zA-Z0-9_]*-\d{1,15}$/.test(ticketId))
       fail(400, "Identificativo ticket non valido.");
     const current = await verify(context);
-    const result = await request(context, `issue/${ticketId}`, issue, {
+    const identifier = ticketId.toUpperCase();
+    const result = await request(context, `issue/${identifier}`, issue, {
       fields: options?.includeComments
         ? "summary,project,assignee,status,priority,updated,description,comment"
         : "summary,project,assignee,status,priority,updated,description",
     });
-    if (result.id !== ticketId || !valid(context, current.userId, result))
+    const actual = numeric ? result.id : result.key.toUpperCase();
+    if (actual !== identifier || !valid(context, current.userId, result))
       fail(404, "Ticket non trovato.");
     if (options?.includeComments && result.fields.comment) {
       const total = result.fields.comment.total ?? 0;
@@ -386,7 +389,7 @@ export const jiraProvider: TicketingProvider = {
       if (total > loaded) {
         const paged = await request(
           context,
-          `issue/${ticketId}/comment`,
+          `issue/${result.id}/comment`,
           z.object({
             comments: z.array(jiraCommentSchema),
           }),

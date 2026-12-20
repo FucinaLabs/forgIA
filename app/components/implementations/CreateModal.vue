@@ -292,7 +292,9 @@ async function submit() {
         <UFormField
           :label="tx('ID ticket esistente')"
           :help="
-            tx('Esempio: 123 per Redmine/GitLab/GitHub oppure chiave Jira.')
+            tx(
+              'Inserisci l’ID numerico del ticket o una chiave Jira come FIX-1.',
+            )
           "
           required
         >

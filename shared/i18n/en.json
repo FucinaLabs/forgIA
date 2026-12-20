@@ -2303,7 +2303,7 @@
   "Sistema ticketing": "Ticketing system",
   "Seleziona un collegamento ticketing": "Select a ticketing connection",
   "ID ticket esistente": "Existing ticket ID",
-  "Esempio: 123 per Redmine/GitLab/GitHub oppure chiave Jira.": "Example: 123 for Redmine/GitLab/GitHub or a Jira key.",
+  "Inserisci l’ID numerico del ticket o una chiave Jira come FIX-1.": "Enter the numeric ticket ID or a Jira key such as FIX-1.",
   "Inserisci ID ticket": "Enter ticket ID",
   "Repository target": "Target repositories",
   "nessun branch": "no branch",

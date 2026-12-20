@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test, mock } from "node:test";
+import { implementationCreateSchema } from "../../shared/schemas/implementations";
 import { jiraProvider } from "../../server/domains/ticketing/providers/jira";
 import { jiraBase } from "../../server/domains/ticketing/jira-http";
 import {
@@ -114,7 +115,8 @@ test("Jira reads are scoped and writes use ADF and the selected issue type", asy
         write = JSON.parse(String(options.body));
         return Response.json({ id: "50001" }, { status: 201 });
       }
-      if (path === "issue/50001") return Response.json(ticket);
+      if (["issue/50001", "issue/FIX-1", "issue/FIX-2"].includes(path!))
+        return Response.json(ticket);
       return Response.json({}, { status: 404 });
     },
   );
@@ -147,7 +149,31 @@ test("Jira reads are scoped and writes use ADF and the selected issue type", asy
       1,
       "Unsupported required fields are rejected before sending a write",
     );
+    const input = implementationCreateSchema.parse({
+      connectionId: crypto.randomUUID(),
+      ticketId: "FIX-1",
+      repositoryIds: [crypto.randomUUID()],
+    });
+    const byKey = await jiraProvider.detail(context, input.ticketId, {
+      includeComments: true,
+    });
+    assert.equal(byKey.id, "50001");
+    assert.equal((await jiraProvider.detail(context, "fix-1")).id, byKey.id);
+    await assert.rejects(jiraProvider.detail(context, "FIX-2"), {
+      statusCode: 404,
+    });
+    await assert.rejects(jiraProvider.detail(context, "FIX-1/extra"), {
+      statusCode: 400,
+    });
+    ticket.fields.assignee.accountId = "other";
+    await assert.rejects(jiraProvider.detail(context, "FIX-1"), {
+      statusCode: 404,
+    });
+    ticket.fields.assignee.accountId = "synthetic-person";
     ticket.fields.project.id = "999";
+    await assert.rejects(jiraProvider.detail(context, "FIX-1"), {
+      statusCode: 404,
+    });
     await assert.rejects(jiraProvider.detail(context, "50001"));
     ticket.fields.project.id = "10000";
     await assert.rejects(

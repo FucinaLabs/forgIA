@@ -11,9 +11,44 @@ import {
 import {
   createExtensionRuntime,
   ModelRuntime,
+  type ToolDefinition,
   type ResourceLoader,
   type loadSkillsFromDir,
 } from "@earendil-works/pi-coding-agent";
+
+// One counter per agent session, including explicit submissions and recovery
+// prompts. Reserve the slot synchronously, before any asynchronous side effect.
+export function limitTools(
+  tools: ToolDefinition[],
+  maximum: number,
+  abort: () => Promise<void>,
+) {
+  let calls = 0;
+  let exceeded = false;
+  const limited: ToolDefinition[] = tools.map((tool) => ({
+    ...tool,
+    async execute(id, params, signal, onUpdate, context) {
+      signal?.throwIfAborted();
+      if (maximum > 0 && ++calls > maximum) {
+        if (!exceeded) {
+          exceeded = true;
+          // Waiting on abort here would wait for this running tool itself.
+          void abort().catch(() => {
+            /* The failure below remains authoritative. */
+          });
+        }
+        throw new Error("tool-limit");
+      }
+      return tool.execute(id, params, signal, onUpdate, context);
+    },
+  }));
+  return {
+    tools: limited,
+    check() {
+      if (exceeded) throw new Error("tool-limit");
+    },
+  };
+}
 
 export function createInMemoryCredentials(
   provider: string,

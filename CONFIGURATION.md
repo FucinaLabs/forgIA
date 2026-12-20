@@ -169,7 +169,7 @@ The multi-agent implementation module runs on a dedicated pool (`impl-coordinato
 | `FORGIA_IMPL_DEFAULT_TIMEOUT_MS` | `3600000` | Default total job timeout (1 min–8 h), overridable per project. |
 | `FORGIA_IMPL_STEP_TIMEOUT_MS` | `900000` | Timeout for a single agent step (`supervisor`/`planner`/`coder`/`reviewer`). |
 | `FORGIA_IMPL_MAX_REVIEW_CYCLES` | `3` | Default max review/correction cycles (`1–20`), overridable per project. |
-| `FORGIA_IMPL_MAX_TOOL_CALLS` | `150` | Max tool calls per agent step (`0–1000`, `0` disables cap). |
+| `FORGIA_IMPL_MAX_TOOL_CALLS` | `150` | Max tool calls per agent step across reads, writes, shell commands and role submissions (`0–1000`, `0` disables cap). |
 | `FORGIA_IMPL_WORKSPACE_RETENTION_DAYS` | `0` | Workspace retention after publication (`0` = clean on push, `1–3650` days post-push). Unpublished workspaces are never auto-deleted. |
 | `FORGIA_IMPL_ARTIFACT_PUSHED_DAYS` | `0` | Encrypted diff/log/session retention after push (`0` = unlimited, `1–3650` days). |
 | `FORGIA_IMPL_ARTIFACT_UNPUSHED_DAYS` | `0` | Optional encrypted diff/log/session retention after cancel/failure (`0` = unlimited, `1–3650` days). Never deletes workspaces or DB checkpoints. |
@@ -178,6 +178,8 @@ The multi-agent implementation module runs on a dedicated pool (`impl-coordinato
 Use identical admission limits on all application replicas. A new implementation, follow-up or resume must fit all four outstanding limits. If any limit is reached, the request returns HTTP 429. Wait for a job to finish before submitting again. Lowering a limit does not cancel existing work. Jobs keep their place through retries and running cancellations until the worker stops or the lease is recovered. Paused and completed jobs do not count.
 
 The application checks before contacting the ticket provider and again when committing the job. Simultaneous requests can still prepare repositories before one is refused. Allow disk space for these copies and for retained workspaces.
+
+Tool budgets count calls as they begin execution, including failures and final submissions. A follow-up prompt within the same interview turn or implementation step shares the remaining allowance. If a call exceeds the limit, the worker rejects it before execution and fails the turn or step with `tool-limit`. Leave room for the final proposal or report when setting small limits.
 
 ### Git patch check
 

@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   assertPublicUrl,
   fetchPublicUrl,
+  readPublicPage,
   isBlockedIp,
   readBoundedText,
 } from "../url-safety.ts";
@@ -97,4 +98,45 @@ test("fetchPublicUrl blocks redirect to loopback and readBoundedText enforces ma
   assert.equal(await readBoundedText(ok, 10), "hello");
   const oversized = new Response("a".repeat(20));
   assert.equal(await readBoundedText(oversized, 10), null);
+});
+
+test("public page reader releases rejected bodies and stops at the byte limit", async () => {
+  const outcomes = [];
+  for (const [status, mime] of [
+    [503, "text/plain"],
+    [200, "image/png"],
+    [200, "text/plain"],
+  ] as const) {
+    let pulls = 0,
+      cancelled = false;
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          pulls++;
+          if (pulls > 1) throw new Error("read beyond the byte limit");
+          controller.enqueue(new Uint8Array(256 * 1024).fill(97));
+        },
+        cancel() {
+          cancelled = true;
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const result = await readPublicPage(
+      new Response(body, { status, headers: { "content-type": mime } }),
+    );
+    outcomes.push({ pulls, cancelled });
+    if (pulls) assert.equal(result, "a".repeat(16000));
+  }
+  assert.deepEqual(outcomes, [
+    { pulls: 0, cancelled: true },
+    { pulls: 0, cancelled: true },
+    { pulls: 1, cancelled: true },
+  ]);
+  const html = await readPublicPage(
+    new Response("<head><script>hidden</script></head><b>visible</b>", {
+      headers: { "content-type": "text/html" },
+    }),
+  );
+  assert.equal(html, "visible");
 });

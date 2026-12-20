@@ -11,6 +11,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import {
   createInMemoryCredentials,
+  limitTools,
   createStaticResourceLoader,
   createTurnModelRuntime,
   openEncryptedSessionManager,
@@ -31,7 +32,7 @@ import {
   workerFailure,
 } from "./errors.ts";
 import { interviewProposalSchema } from "../shared/schemas/interviews.ts";
-import { fetchPublicUrl } from "./url-safety.ts";
+import { fetchPublicUrl, readPublicPage } from "./url-safety.ts";
 
 function emitStream(event: RuntimeStreamEvent) {
   process.stdout.write(JSON.stringify({ stream: event }) + "\n");
@@ -267,11 +268,7 @@ async function main(input: InterviewInput) {
         }[];
       }
     | undefined;
-  const repoTools = createConfinedRepoTools(
-    confinedRepos,
-    consulted,
-    maxToolCalls,
-  );
+  const repoTools = createConfinedRepoTools(confinedRepos, consulted);
   const proposalItemFields = {
     title: Type.String(),
     description: Type.String(),
@@ -325,7 +322,7 @@ async function main(input: InterviewInput) {
     parameters: Type.Object({
       url: Type.String({ description: "URL http:// o https:// da leggere" }),
     }),
-    async execute(_id, params) {
+    async execute(_id, params, signal) {
       const rawUrl = String((params as { url?: unknown }).url ?? "").trim();
       const response = await fetchPublicUrl(rawUrl, {
         method: "GET",
@@ -334,72 +331,21 @@ async function main(input: InterviewInput) {
             "text/markdown, text/plain, application/json, text/html;q=0.9",
           "User-Agent": "ForgIA/1.0",
         },
-        signal: AbortSignal.timeout(8000),
+        signal: signal
+          ? AbortSignal.any([signal, AbortSignal.timeout(8000)])
+          : AbortSignal.timeout(8000),
       });
-      if (!response.ok || !response.body)
-        return {
-          content: [
-            {
-              type: "text",
-              text: `Impossibile leggere la pagina (HTTP ${response.status}).`,
-            },
-          ],
-          details: {},
-        };
-      const mime = (response.headers.get("content-type") || "")
-        .split(";")[0]
-        ?.trim()
-        .toLowerCase();
-      if (
-        mime &&
-        !mime.startsWith("text/") &&
-        mime !== "application/json" &&
-        mime !== "application/xml" &&
-        mime !== "application/xhtml+xml"
-      )
-        return {
-          content: [
-            {
-              type: "text",
-              text: "Contenuto non testuale o binario non leggibile.",
-            },
-          ],
-          details: {},
-        };
-      const chunks: Uint8Array[] = [];
-      let size = 0;
-      for await (const chunk of response.body) {
-        const remaining = 262144 - size;
-        if (remaining <= 0) {
-          await response.body.cancel().catch(() => undefined);
-          break;
-        }
-        const slice =
-          chunk.length > remaining ? chunk.subarray(0, remaining) : chunk;
-        chunks.push(slice);
-        size += slice.length;
-      }
-      let text = Buffer.concat(chunks).toString("utf8");
-      if (mime === "text/html" || mime === "application/xhtml+xml") {
-        text = text
-          .replace(/<(script|style|noscript|svg)\b[^>]*>[\s\S]*?<\/\1>/gi, " ")
-          .replace(/<[^>]+>/g, " ")
-          .replace(/\s+/g, " ")
-          .trim();
-      }
       return {
-        content: [
-          {
-            type: "text",
-            text:
-              text.trim().slice(0, 16000) ||
-              "Pagina vuota o solo script lato client.",
-          },
-        ],
+        content: [{ type: "text", text: await readPublicPage(response) }],
         details: {},
       };
     },
   };
+  const budget = limitTools(
+    [...repoTools, fetchUrlTool, proposeTicketTool],
+    maxToolCalls,
+    () => session.abort(),
+  );
   const { session } = await createAgentSession({
     cwd: workspaceCwd,
     agentDir: "/tmp/pi",
@@ -407,7 +353,7 @@ async function main(input: InterviewInput) {
     model,
     noTools: "builtin",
     excludeTools: ["bash", "edit", "write", "powershell"],
-    customTools: [...repoTools, fetchUrlTool, proposeTicketTool],
+    customTools: budget.tools,
     resourceLoader: resources,
     sessionManager,
     settingsManager: SettingsManager.inMemory({
@@ -588,6 +534,7 @@ async function main(input: InterviewInput) {
       );
     }
 
+    budget.check();
     if (
       !llmError &&
       !aborted &&
@@ -601,6 +548,7 @@ async function main(input: InterviewInput) {
       );
     }
 
+    budget.check();
     if (llmError) throw new ProviderMessageError(llmError);
     if (aborted && !proposalReply) throw new Error("runtime-timeout");
 

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { interviewErrorMessages } from "./ai-errors.ts";
 import { aiProviderSchema, oauthCredentialSchema } from "./ai.ts";
 import { DEFAULT_AI_EXCLUSIONS } from "./ai-exclusions.ts";
 import { interviewUsageSchema } from "./interviews.ts";
@@ -450,6 +451,8 @@ export function implementationErrorMessage(code: unknown): string {
     case "provider-auth":
     case "credential-required":
       return implementationErrorMessages.authentication;
+    case "tool-limit":
+      return interviewErrorMessages.toolLimit;
     case "provider-limit":
       return implementationErrorMessages.limit;
     case "provider-model":

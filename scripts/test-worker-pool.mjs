@@ -329,6 +329,15 @@ try {
   });
   assert.equal(forcedProposal.status, 200);
   assert.equal((await forcedProposal.json()).reply.kind, "proposal");
+  // Find, two reads and the proposal fit. One more list exhausts the
+  // shared budget before the proposal, even on a recovery prompt.
+  const limitedTurn = await turn({
+    ...input,
+    forceProposal: true,
+    topic: "fixture-tool-limit",
+  });
+  assert.equal(limitedTurn.status, 502);
+  assert.equal((await limitedTurn.json()).code, "tool-limit");
   const naturalQuestion = await turn({
     ...input,
     topic: "fixture-natural-question",

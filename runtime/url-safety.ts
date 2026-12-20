@@ -212,3 +212,46 @@ export async function readBoundedText(
   }
   return Buffer.concat(chunks).toString("utf8");
 }
+
+export async function readPublicPage(response: Response): Promise<string> {
+  if (!response.ok || !response.body) {
+    await response.body?.cancel();
+    return `Impossibile leggere la pagina (HTTP ${response.status}).`;
+  }
+  const mime = (response.headers.get("content-type") || "")
+    .split(";")[0]
+    ?.trim()
+    .toLowerCase();
+  if (
+    mime &&
+    !mime.startsWith("text/") &&
+    mime !== "application/json" &&
+    mime !== "application/xml" &&
+    mime !== "application/xhtml+xml"
+  ) {
+    await response.body.cancel();
+    return "Contenuto non testuale o binario non leggibile.";
+  }
+
+  const chunks: Uint8Array[] = [];
+  let remaining = 256 * 1024;
+  for await (const chunk of response.body) {
+    const slice = chunk.subarray(0, remaining);
+    chunks.push(slice);
+    remaining -= slice.length;
+    // Leaving the async iterator releases the stream even if a server
+    // sends exactly the limit and then keeps the response open.
+    if (!remaining) break;
+  }
+  let text = Buffer.concat(chunks).toString("utf8");
+  if (mime === "text/html" || mime === "application/xhtml+xml") {
+    text = text
+      .replace(/<(script|style|noscript|svg)\b[^>]*>[\s\S]*?<\/\1>/gi, " ")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+  return (
+    text.trim().slice(0, 16000) || "Pagina vuota o solo script lato client."
+  );
+}

@@ -56,7 +56,7 @@ test("Every repository tool enforces exclusions for direct, recursive and multi-
     },
   ]);
   for (const selected of [[repos[0]!], repos]) {
-    const tools = createConfinedRepoTools(selected, new Set(), 100);
+    const tools = createConfinedRepoTools(selected, new Set());
     const call = (name: string, args: Record<string, unknown>) =>
       tools
         .find((tool) => tool.name === name)!
@@ -122,7 +122,7 @@ test("Every repository tool enforces exclusions for direct, recursive and multi-
       /needle allowed/,
     );
   }
-  const cachedTools = createConfinedRepoTools([repos[0]!], new Set(), 10);
+  const cachedTools = createConfinedRepoTools([repos[0]!], new Set());
   const execute = (name: string, args: Record<string, unknown>) =>
     cachedTools
       .find((tool) => tool.name === name)!
@@ -195,7 +195,7 @@ test("Confined repo tools read, list, and prevent path traversal or symlink esca
   );
 
   const consulted = new Set<string>();
-  const singleTools = createConfinedRepoTools(single, consulted, 10);
+  const singleTools = createConfinedRepoTools(single, consulted);
   const readSingle = singleTools.find((t) => t.name === "read")!;
   const readResult = await readSingle.execute(
     "call-1",
@@ -225,7 +225,7 @@ test("Confined repo tools read, list, and prevent path traversal or symlink esca
     },
   ]);
   const multiConsulted = new Set<string>();
-  const multiTools = createConfinedRepoTools(multi, multiConsulted, 10);
+  const multiTools = createConfinedRepoTools(multi, multiConsulted);
   const lsMulti = multiTools.find((t) => t.name === "ls")!;
   const lsRes = await lsMulti.execute(
     "call-2",

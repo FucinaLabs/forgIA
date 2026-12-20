@@ -13,6 +13,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import {
   createInMemoryCredentials,
+  limitTools,
   createStaticResourceLoader,
   createTurnModelRuntime,
   readBoundedStdinLine,
@@ -368,12 +369,8 @@ async function main(input: ImplStepInput): Promise<ImplStepOutput> {
     workspaceCwd,
   );
   const consulted = new Set<string>();
-  const readTools = createConfinedRepoTools(
-    confinedRepos,
-    consulted,
-    maxToolCalls,
-  );
-  const writeTools = createImplWriteTools(confinedRepos, maxToolCalls, {
+  const readTools = createConfinedRepoTools(confinedRepos, consulted);
+  const writeTools = createImplWriteTools(confinedRepos, {
     allowWrite: input.role === "coder",
     allowBash: input.role === "coder",
     bashTimeoutMs: Math.min(agentTimeout, 300_000),
@@ -397,6 +394,11 @@ async function main(input: ImplStepInput): Promise<ImplStepOutput> {
     buildSystemPrompt(input.role, skillName),
   );
 
+  const budget = limitTools(
+    [...readTools, ...writeTools, roleTool],
+    maxToolCalls,
+    () => session.abort(),
+  );
   const { session } = await createAgentSession({
     cwd: workspaceCwd,
     agentDir: join(tmpdir(), "pi"),
@@ -404,7 +406,7 @@ async function main(input: ImplStepInput): Promise<ImplStepOutput> {
     model,
     noTools: "builtin",
     excludeTools: ["powershell"],
-    customTools: [...readTools, ...writeTools, roleTool],
+    customTools: budget.tools,
     resourceLoader: resources,
     sessionManager,
     settingsManager: SettingsManager.inMemory({
@@ -460,6 +462,7 @@ async function main(input: ImplStepInput): Promise<ImplStepOutput> {
 
   try {
     await session.prompt(buildPrompt(input, skillName, confinedRepos));
+    budget.check();
     // Recovery prompt if the model answered in text without calling its structured output tool.
     if (!llmError && !aborted && !hasRoleResult(input.role, sink)) {
       session.setActiveToolsByName([roleTool.name]);
@@ -467,6 +470,7 @@ async function main(input: ImplStepInput): Promise<ImplStepOutput> {
         `Chiama ORA lo strumento ${roleTool.name} per consegnare il risultato strutturato richiesto.`,
       );
     }
+    budget.check();
     if (llmError) throw new ProviderMessageError(llmError);
     if (aborted) throw new Error("runtime-timeout");
 

@@ -165,17 +165,20 @@ if (orphan) {
   ]);
   console.log("Detached probe started");
 }
-const response = await fetch("http://impl-coordinator:4321/step", {
-  method: "POST",
-  headers: {
-    "content-type": "application/json",
-    authorization:
-      "Bearer " +
-      (await readFile("/run/secrets/pi-runtime-token", "utf8")).trim(),
-  },
-  body: JSON.stringify(input),
-  signal: AbortSignal.timeout(35000),
-});
+async function dispatch(input) {
+  return fetch("http://impl-coordinator:4321/step", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      authorization:
+        "Bearer " +
+        (await readFile("/run/secrets/pi-runtime-token", "utf8")).trim(),
+    },
+    body: JSON.stringify(input),
+    signal: AbortSignal.timeout(35000),
+  });
+}
+const response = await dispatch(input);
 const body = await response.json();
 assert.equal(response.status, 200, body.code ?? body.error);
 assert.equal(body.role, "planner");
@@ -184,3 +187,28 @@ assert.equal((await stat(gate)).mode & 0o777, 0o700);
 assert.ok(
   !(await readdir("/tmp")).some((name) => name.startsWith("forgia-impl-turn-")),
 );
+
+// One call is available. The fixture lists files, then tries to write.
+// The second tool must fail before making any change to the scratch copy.
+const limitedId = randomUUID();
+const limitedDir = join(org, project, limitedId);
+const limitedGate = join("/workspaces", limitedDir);
+await mkdir(limitedGate, { mode: 0o700 });
+const limitedRepo = join(limitedGate, repoId);
+await mkdir(limitedRepo);
+await chmod(limitedRepo, 0o2770);
+const quotaSession = randomUUID();
+const limited = await dispatch({
+  ...input,
+  stepId: limitedId,
+  sandboxId: 2205,
+  implementationId: quotaSession,
+  sessionKey: quotaSession,
+  role: "coder",
+  task: "fixture-quota",
+  repositories: [{ ...input.repositories[0], path: join(limitedDir, repoId) }],
+});
+assert.equal(limited.status, 502);
+assert.equal((await limited.json()).code, "tool-limit");
+assert.deepEqual(await readdir(limitedRepo), []);
+assert.equal((await stat(limitedGate)).mode & 0o777, 0o700);

@@ -15,7 +15,11 @@ import {
   createImplWriteTools,
   normalizeWorkspaceModes,
 } from "../impl-tools.ts";
-import { resolveConfinedRepos } from "../repo-tools.ts";
+import { limitTools } from "../worker-helpers.ts";
+import {
+  createConfinedRepoTools,
+  resolveConfinedRepos,
+} from "../repo-tools.ts";
 import { DEFAULT_AI_EXCLUSIONS } from "../../shared/schemas/ai-exclusions.ts";
 
 const ORG_ID = "11111111-1111-4111-8111-111111111111";
@@ -39,6 +43,65 @@ async function setupWorkspace(t: test.TestContext) {
   return { root, outside, dirA, dirB };
 }
 
+test("one execution budget across tools rejects cancelled and excess calls before side effects", async (t) => {
+  const { root, dirA } = await setupWorkspace(t);
+  const repos = await resolveConfinedRepos(root, [
+    {
+      id: REPO_A,
+      name: "backend",
+      commit: "a".repeat(40),
+      path: `${ORG_ID}/${PROJECT_ID}/${REPO_A}`,
+      rules: [...DEFAULT_AI_EXCLUSIONS],
+    },
+  ]);
+  const all = [
+    ...createConfinedRepoTools(repos, new Set()),
+    ...createImplWriteTools(repos, { allowWrite: true, allowBash: true }),
+  ];
+  let aborts = 0;
+  const budget = limitTools(all, 1, async () => {
+    aborts++;
+  });
+  const invoke = (
+    name: string,
+    params: Record<string, string>,
+    signal?: AbortSignal,
+  ) =>
+    budget.tools
+      .find((tool) => tool.name === name)!
+      .execute(name, params, signal, undefined, {} as never);
+  const write = { path: "hello.txt", content: "changed" };
+  const bash = { command: "printf changed > hello.txt" };
+  for (const [name, params] of [
+    ["write", write],
+    ["bash", bash],
+  ] as const)
+    await assert.rejects(invoke(name, params, AbortSignal.abort()), {
+      name: "AbortError",
+    });
+  const first = invoke("ls", { path: "." });
+  await Promise.all([
+    assert.rejects(invoke("write", write), /tool-limit/),
+    assert.rejects(invoke("bash", bash), /tool-limit/),
+    first,
+  ]);
+  assert.equal(aborts, 1);
+  assert.throws(() => budget.check(), /tool-limit/);
+  assert.equal(
+    await readFile(join(dirA, "hello.txt"), "utf8"),
+    "hello world\n",
+  );
+  const unlimited = limitTools(all, 0, async () => {
+    aborts++;
+  });
+  const tool = unlimited.tools.find((entry) => entry.name === "write")!;
+  await tool.execute("a", write, undefined, undefined, {} as never);
+  await tool.execute("b", write, undefined, undefined, {} as never);
+  unlimited.check();
+  assert.equal(aborts, 1);
+  assert.equal(await readFile(join(dirA, "hello.txt"), "utf8"), "changed");
+});
+
 test("impl write/edit tools enforce workspace confinement, .git protection, symlinks, and AI exclusions", async (t) => {
   const { root, dirA } = await setupWorkspace(t);
   const repos = await resolveConfinedRepos(root, [
@@ -50,7 +113,7 @@ test("impl write/edit tools enforce workspace confinement, .git protection, syml
       rules: [...DEFAULT_AI_EXCLUSIONS],
     },
   ]);
-  const tools = createImplWriteTools(repos, 20, {
+  const tools = createImplWriteTools(repos, {
     allowWrite: true,
     allowBash: false,
   });
@@ -147,7 +210,7 @@ test("regression (Sol #1 & #3): bash abort kills grandchild process tree and nor
       rules: [...DEFAULT_AI_EXCLUSIONS],
     },
   ]);
-  const tools = createImplWriteTools(repos, 20, {
+  const tools = createImplWriteTools(repos, {
     allowWrite: true,
     allowBash: true,
     bashTimeoutMs: 10_000,
@@ -258,7 +321,7 @@ test("impl bash tool sanitizes env and requires explicit repository in multi-rep
       rules: [...DEFAULT_AI_EXCLUSIONS],
     },
   ]);
-  const readOnlyTools = createImplWriteTools(repos, 10, {
+  const readOnlyTools = createImplWriteTools(repos, {
     allowWrite: false,
     allowBash: false,
   });
@@ -268,7 +331,7 @@ test("impl bash tool sanitizes env and requires explicit repository in multi-rep
     "reviewer/planner/supervisor must not receive write, edit, or bash tools (Luna)",
   );
 
-  const tools = createImplWriteTools(repos, 10, {
+  const tools = createImplWriteTools(repos, {
     allowWrite: false,
     allowBash: true,
   });

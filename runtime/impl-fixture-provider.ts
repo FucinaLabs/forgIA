@@ -59,6 +59,12 @@ export function implFixtureStream(
   _options?: SimpleStreamOptions,
 ) {
   const last = context.messages[context.messages.length - 1];
+  if (last?.role === "toolResult" && last.toolName === "ls")
+    return callTool(model, "write", { path: "budget.txt", content: "fixture" });
+  if (last?.role === "toolResult" && last.toolName === "write")
+    return callTool(model, "submit_implementation_report", {
+      summary: "fixture",
+    });
   if (last?.role === "toolResult") {
     return finishText(model, "Step completato (fixture).");
   }
@@ -118,6 +124,8 @@ export function implFixtureStream(
       plan: "1. Aggiornare il file di esempio.\n2. Eseguire i test di verifica.",
     });
   }
+  if (text.includes("fixture-quota"))
+    return callTool(model, "ls", { path: "." });
   if (text.includes("/skill:implementa-coder")) {
     return callTool(model, "submit_implementation_report", {
       summary: "Modifica applicata nel workspace fixture.",

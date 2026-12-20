@@ -96,14 +96,6 @@ async function assertNoSymlinkAncestors(repoRoot: string, target: string) {
     throw new Error("path-not-allowed");
 }
 
-function createBudgetedCounter(maxCalls: number) {
-  let count = 0;
-  return () => {
-    count += 1;
-    if (maxCalls > 0 && count > maxCalls) throw new Error("tool-limit");
-  };
-}
-
 function collectDescendantPids(rootPid: number): number[] {
   // Build parent -> children map synchronously from /proc/<pid>/stat so descendants
   // are killed before bash closes even under high CPU load.
@@ -193,10 +185,8 @@ export async function normalizeWorkspaceModes(dir: string): Promise<void> {
 
 export function createImplWriteTools(
   repos: ConfinedRepo[],
-  maxToolCalls: number,
   options: { allowWrite: boolean; allowBash: boolean; bashTimeoutMs?: number },
 ): ToolDefinition[] {
-  const countCall = createBudgetedCounter(maxToolCalls);
   const tools: ToolDefinition[] = [];
 
   if (options.allowWrite) {
@@ -209,16 +199,17 @@ export function createImplWriteTools(
         path: Type.String({ description: "Percorso relativo al repository" }),
         content: Type.String({ description: "Contenuto completo UTF-8" }),
       }),
-      async execute(_id, params) {
-        countCall();
+      async execute(_id, params, signal) {
         const { path, content } = params as { path: string; content: string };
         if (Buffer.byteLength(content, "utf8") > 2 * 1024 * 1024)
           throw new Error("file-too-large");
         const { repo, target, rel } = selectRepoForWrite(repos, path);
         await assertNoSymlinkAncestors(repo.realRoot, target);
+        signal?.throwIfAborted();
         await mkdir(dirname(target), { recursive: true, mode: 0o775 });
         await chmod(dirname(target), 0o2775).catch(() => undefined);
         await assertNoSymlinkAncestors(repo.realRoot, target);
+        signal?.throwIfAborted();
         await writeFile(target, content, { encoding: "utf8", mode: 0o664 });
         await chmod(target, 0o664).catch(() => undefined);
         return {
@@ -240,8 +231,7 @@ export function createImplWriteTools(
         }),
         newText: Type.String({ description: "Nuovo testo sostitutivo" }),
       }),
-      async execute(_id, params) {
-        countCall();
+      async execute(_id, params, signal) {
         const { path, oldText, newText } = params as {
           path: string;
           oldText: string;
@@ -250,7 +240,7 @@ export function createImplWriteTools(
         if (!oldText) throw new Error("query-invalid");
         const { repo, target, rel } = selectRepoForWrite(repos, path);
         await assertNoSymlinkAncestors(repo.realRoot, target);
-        const existing = await readFile(target, "utf8");
+        const existing = await readFile(target, { encoding: "utf8", signal });
         const first = existing.indexOf(oldText);
         if (first === -1) throw new Error("edit-target-not-found");
         if (existing.indexOf(oldText, first + oldText.length) !== -1)
@@ -261,6 +251,7 @@ export function createImplWriteTools(
           existing.slice(first + oldText.length);
         if (Buffer.byteLength(updated, "utf8") > 2 * 1024 * 1024)
           throw new Error("file-too-large");
+        signal?.throwIfAborted();
         await writeFile(target, updated, { encoding: "utf8", mode: 0o664 });
         await chmod(target, 0o664).catch(() => undefined);
         return {
@@ -294,7 +285,6 @@ export function createImplWriteTools(
         ),
       }),
       async execute(_id, params, signal) {
-        countCall();
         const { command, repository, timeoutSeconds } = params as {
           command: string;
           repository?: string;
@@ -322,8 +312,8 @@ export function createImplWriteTools(
           output: string;
           timedOut: boolean;
         }>((resolvePromise) => {
-          // Keep bash in the worker's process group (detached: false) so killing -implWorkerPid on
-          // cancel/timeout terminates bash and its build/test descendants atomically at the kernel level.
+          // Keep ordinary children in the agent process group. A detached
+          // descendant is handled separately by the worker supervisor.
           // Prepend umask 0002 so newly created dirs/files remain group-writable for ForgIA (gid 1000).
           const child = spawn("bash", ["-lc", `umask 0002\n${command}`], {
             cwd: repo.realRoot,

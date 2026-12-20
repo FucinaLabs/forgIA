@@ -132,6 +132,16 @@ export function fixtureStream(model: Model<Api>, context: TranscriptContext) {
   )
     return readStep;
 
+  if (
+    serialized.includes("fixture-tool-limit") &&
+    !results.some((r) => r.toolName === "ls")
+  )
+    return assistantStream(
+      model,
+      [{ type: "toolCall", id: "list-once", name: "ls", arguments: {} }],
+      "toolUse",
+    );
+
   const forceProposal =
     serialized.includes('"generateProposalNow":true') ||
     serialized.includes("generare subito la proposta finale") ||

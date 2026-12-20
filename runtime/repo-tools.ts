@@ -170,13 +170,7 @@ function toolMetadata<P extends TSchema, D>(tool: ToolDefinition<P, D>) {
 export function createConfinedRepoTools(
   repos: ConfinedRepo[],
   consulted: Set<string>,
-  maxToolCalls: number,
 ): ToolDefinition[] {
-  let calls = 0;
-  const countCall = () => {
-    if (maxToolCalls > 0 && ++calls > maxToolCalls)
-      throw new Error("tool-limit");
-  };
   const fallbackCwd =
     repos.length === 1 ? repos[0]!.realRoot : dirname(repos[0]!.realRoot);
   const nativeRead = createReadToolDefinition(fallbackCwd);
@@ -211,7 +205,6 @@ export function createConfinedRepoTools(
   const readTool: ToolDefinition = {
     ...toolMetadata(nativeRead),
     execute: async (id, params, signal, onUpdate, ctx) => {
-      countCall();
       const input = params as { path: string; offset?: number; limit?: number };
       const selected = selectRepo(repos, input.path);
       if (!selected) throw new Error("path-not-allowed");
@@ -229,7 +222,6 @@ export function createConfinedRepoTools(
   const lsTool: ToolDefinition = {
     ...toolMetadata(nativeLs),
     execute: async (id, params, signal, onUpdate, ctx) => {
-      countCall();
       const input = (params ?? {}) as { path?: string; limit?: number };
       const selected = selectRepo(repos, input.path);
       if (!selected)
@@ -280,7 +272,6 @@ export function createConfinedRepoTools(
         ? "Find permitted repository files"
         : "Search permitted repository contents",
     execute: async (_id, params, signal) => {
-      countCall();
       const input = params as {
         path?: string;
         pattern: string;

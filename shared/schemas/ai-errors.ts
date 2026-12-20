@@ -13,6 +13,7 @@ export const runtimeFailureCodeSchema = z.enum([
   "reply-missing",
   "reply-repository-required",
   "input-limit",
+  "tool-limit",
   "worker-failed",
   "runtime-failed",
   "runtime-timeout",
@@ -118,6 +119,8 @@ export const runtimeErrorResponseSchema = z.object({
 });
 
 export const interviewErrorMessages = {
+  toolLimit:
+    "È stato raggiunto il limite di chiamate agli strumenti AI. Riduci l’ambito della richiesta o contatta l’amministratore.",
   generic:
     "Il turno di intervista non è riuscito. Verifica la connessione e i limiti del provider AI; se il problema persiste consulta i log di ForgIA.",
   authentication:
@@ -142,6 +145,8 @@ export function interviewErrorMessage(code: unknown): string {
     case "provider-auth":
     case "credential-required":
       return interviewErrorMessages.authentication;
+    case "tool-limit":
+      return interviewErrorMessages.toolLimit;
     case "provider-limit":
       return interviewErrorMessages.limit;
     case "provider-model":

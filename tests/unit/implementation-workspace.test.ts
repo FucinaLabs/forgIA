@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import fs from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import {
   access,
   mkdir,
@@ -112,6 +114,9 @@ test("workspace imports enforce a shared byte budget and clean up only their own
     "replaying an import leaves the existing generation intact",
     async () => {
       const { step, repos } = await prepare();
+      await assert.rejects(stageStep(job, step, rows, repos, signal), {
+        code: "EEXIST",
+      });
       await copyStepResult(job, step, rows, repos, signal);
       await assert.rejects(copyStepResult(job, step, rows, repos, signal), {
         code: "EEXIST",
@@ -149,6 +154,57 @@ test("workspace imports enforce a shared byte budget and clean up only their own
       });
       await assert.rejects(access(path(ids[0]!, step)), { code: "ENOENT" });
       assert.equal(await readFile(join(occupied, "prior"), "utf8"), "accepted");
+    },
+  );
+
+  await t.test(
+    "capacity failures are distinct from other filesystem errors",
+    async (t) => {
+      const { step, repos } = await prepare();
+      const original = fs.mkdir;
+      let failure = "ENOSPC";
+      const mock = t.mock.method(
+        fs,
+        "mkdir",
+        async (
+          dir: Parameters<typeof mkdir>[0],
+          options?: Parameters<typeof mkdir>[1],
+        ) => {
+          if (
+            dir === path(ids[1]!, step) ||
+            dir === join(steps, job.organization_id, job.project_id)
+          )
+            throw Object.assign(new Error("synthetic filesystem error"), {
+              code: failure,
+            });
+          return original(dir, options);
+        },
+      );
+      // The production code imports named bindings from node:fs/promises.
+      syncBuiltinESMExports();
+      try {
+        for (const code of ["ENOSPC", "EDQUOT", "EACCES"]) {
+          failure = code;
+          const expected = {
+            code: code === "EACCES" ? code : "workspace-full",
+          };
+          await assert.rejects(
+            stageStep(job, randomUUID(), rows, repos, signal),
+            expected,
+          );
+          await assert.rejects(
+            copyStepResult(job, step, rows, repos, signal),
+            expected,
+          );
+          for (const id of ids) {
+            await assert.rejects(access(path(id, step)), { code: "ENOENT" });
+            assert.deepEqual(await readFile(join(path(id), "file")), payload);
+          }
+        }
+      } finally {
+        mock.mock.restore();
+        syncBuiltinESMExports();
+      }
     },
   );
 });

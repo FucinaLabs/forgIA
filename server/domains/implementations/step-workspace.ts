@@ -218,6 +218,16 @@ function stepDirectory(job: StepLocation, stepId: string) {
   );
 }
 
+function workspaceCopyError(error: unknown) {
+  if (
+    error instanceof Error &&
+    "code" in error &&
+    (error.code === "ENOSPC" || error.code === "EDQUOT")
+  )
+    return new ImplRuntimeError("workspace-full", 507);
+  return error;
+}
+
 export async function stageStep(
   job: JobLease,
   stepId: string,
@@ -227,10 +237,12 @@ export async function stageStep(
 ) {
   const root = stepDirectory(job, stepId);
   const budget = new CopyBudget("stage");
-  await mkdir(dirname(root), { recursive: true, mode: 0o711 });
-  // Only the trusted supervisor can open the gate to the assigned step GID.
-  await mkdir(root, { mode: 0o700 });
+  let created = false;
   try {
+    await mkdir(dirname(root), { recursive: true, mode: 0o711 });
+    // Only the trusted supervisor can open the gate to the assigned step GID.
+    await mkdir(root, { mode: 0o700 });
+    created = true;
     for (const repo of repos) {
       if (!repo.repository_id) throw Error("workspace-missing");
       const source = implementationWorkspacePath(
@@ -251,8 +263,8 @@ export async function stageStep(
       );
     }
   } catch (error) {
-    await discardStep(job, stepId);
-    throw error;
+    if (created) await discardStep(job, stepId);
+    throw workspaceCopyError(error);
   }
 }
 
@@ -307,9 +319,9 @@ export async function copyStepResult(
 ) {
   const root = stepDirectory(job, stepId);
   const budget = new CopyBudget("import");
-  await chmod(root, 0o700);
   const versioned: StoredImplementationRepoRow[] = [];
   try {
+    await chmod(root, 0o700);
     for (const repo of repos) {
       if (!repo.repository_id) throw Error("workspace-missing");
       const dir = implementationWorkspacePath(
@@ -346,7 +358,7 @@ export async function copyStepResult(
     }
   } catch (error) {
     await discardVersions(job, versioned);
-    throw error;
+    throw workspaceCopyError(error);
   }
   return versioned;
 }

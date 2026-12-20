@@ -2242,6 +2242,7 @@
   "Controllo Git obbligatorio non superato. Verifica gli spazi e i marcatori di conflitto nel diff. Invia un follow-up per ripetere il controllo.": "Required Git check did not pass. Check whitespace and conflict markers in the diff. Send a follow-up to run the check again.",
   "Limite di implementazioni in coda o in esecuzione raggiunto. Riprova più tardi.": "The limit for queued or running implementations has been reached. Try again later.",
   "Il workspace supera il limite di spazio per la copia. Verifica la dimensione dei repository e dei file generati prima di riprendere.": "The workspace exceeds the copy size limit. Check the size of the repositories and generated files before resuming.",
+  "Spazio o quota esauriti durante la copia del workspace. Chiedi all’amministratore di verificare i volumi prima di riprendere.": "Storage space or quota ran out while copying the workspace. Ask the administrator to check the volumes before resuming.",
   "Il workspace contiene troppi file o cartelle. Verifica i repository e i file generati prima di riprendere.": "The workspace contains too many files or directories. Check the repositories and generated files before resuming.",
   "Il workspace supera la profondità massima delle cartelle. Verifica i percorsi prima di riprendere.": "The workspace exceeds the directory depth limit. Check the paths before resuming.",
   "Caricamento implementazione…": "Loading implementation…",

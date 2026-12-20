@@ -468,6 +468,8 @@ export function implementationErrorMessage(code: unknown): string {
       return implementationErrorMessages.cancelled;
     case "workspace-missing":
       return implementationErrorMessages.workspaceMissing;
+    case "workspace-full":
+      return "Spazio o quota esauriti durante la copia del workspace. Chiedi all’amministratore di verificare i volumi prima di riprendere.";
     case "workspace-bytes":
       return "Il workspace supera il limite di spazio per la copia. Verifica la dimensione dei repository e dei file generati prima di riprendere.";
     case "workspace-entries":

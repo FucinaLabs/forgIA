@@ -1,5 +1,7 @@
 # Isolated test of the production stack with synthetic AI and fresh database.
 services:
+  migrator:
+    image: forgia:pool-test
   database:
     mem_limit: 512m
     cpus: 1

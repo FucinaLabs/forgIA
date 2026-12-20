@@ -109,6 +109,7 @@ function repository(index) {
 try {
   const config = JSON.parse(docker([...compose, "config", "--format", "json"]));
   assert.equal(config.services["ai-worker"].deploy.replicas, 2);
+  assert.equal(config.services.migrator.image, config.services.forgia.image);
   assert.ok(!JSON.stringify(config).includes("docker.sock"));
   for (const service of Object.values(config.services)) {
     if (service.build) assert.match(service.image, /:pool-test$/);

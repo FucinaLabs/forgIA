@@ -8,7 +8,8 @@ import {
   getRootDatabase,
   transaction,
 } from "../../lib/database";
-import { decryptValue } from "../../lib/encryption";
+import { listEnabledOrganizationKnowledge } from "../organizations/knowledge";
+import { listEnabledProjectKnowledge } from "../projects/knowledge";
 import { acquireAi } from "../ai/service";
 import {
   implementationWorkspacePath,
@@ -349,90 +350,6 @@ function addUsage(
     output: (current?.output ?? 0) + delta.output,
     cacheRead: (current?.cacheRead ?? 0) + delta.cacheRead,
     cacheWrite: (current?.cacheWrite ?? 0) + delta.cacheWrite,
-  };
-}
-
-async function loadKnowledgeEntries(
-  db: pg.PoolClient,
-  orgId: string,
-  projectId: string,
-  useProject: boolean,
-  useOrganization: boolean,
-) {
-  const projectKnowledge: ImplStepInput["projectKnowledge"] = [];
-  if (useProject) {
-    const rows = (
-      await db.query<{
-        id: string;
-        title: string;
-        category:
-          "architecture" | "domain" | "decisions" | "conventions" | "other";
-        content: string | null;
-        content_encrypted: Buffer | null;
-      }>(
-        `SELECT id, title, category, content, content_encrypted
-         FROM forgia_project_knowledge
-         WHERE project_id = $1 AND enabled = true
-         ORDER BY updated_at DESC LIMIT 20`,
-        [projectId],
-      )
-    ).rows;
-    for (const row of rows) {
-      const content = row.content_encrypted
-        ? decryptValue(
-            row.content_encrypted,
-            "knowledge-content",
-            `${orgId}:project:${projectId}:${row.id}`,
-          )
-        : row.content || "";
-      if (content) {
-        projectKnowledge.push({
-          title: row.title.slice(0, 160),
-          category: row.category,
-          content: content.slice(0, 65_536),
-        });
-      }
-    }
-  }
-  const organizationKnowledge: ImplStepInput["organizationKnowledge"] = [];
-  if (useOrganization) {
-    const rows = (
-      await db.query<{
-        id: string;
-        title: string;
-        category:
-          "architecture" | "domain" | "decisions" | "conventions" | "other";
-        content: string | null;
-        content_encrypted: Buffer | null;
-      }>(
-        `SELECT id, title, category, content, content_encrypted
-         FROM forgia_organization_knowledge
-         WHERE enabled = true
-         ORDER BY updated_at DESC LIMIT 20`,
-      )
-    ).rows;
-    for (const row of rows) {
-      const content = row.content_encrypted
-        ? decryptValue(
-            row.content_encrypted,
-            "knowledge-content",
-            `${orgId}:organization:${row.id}`,
-          )
-        : row.content || "";
-      if (content) {
-        organizationKnowledge.push({
-          title: row.title.slice(0, 160),
-          category: row.category,
-          content: content.slice(0, 65_536),
-        });
-      }
-    }
-  }
-  return {
-    projectKnowledge: projectKnowledge.length ? projectKnowledge : undefined,
-    organizationKnowledge: organizationKnowledge.length
-      ? organizationKnowledge
-      : undefined,
   };
 }
 
@@ -988,13 +905,14 @@ export async function executeClaimedJob(claim: ClaimedJob): Promise<void> {
         );
         row.runtime_session_epoch += 1;
         row.latest_review = null;
-        const knowledge = await loadKnowledgeEntries(
-          db,
-          job.organization_id,
-          job.project_id,
-          row.use_project_knowledge,
-          row.use_organization_knowledge,
-        );
+        const knowledge = {
+          projectKnowledge: row.use_project_knowledge
+            ? await listEnabledProjectKnowledge(db, job.project_id)
+            : undefined,
+          organizationKnowledge: row.use_organization_knowledge
+            ? await listEnabledOrganizationKnowledge(db)
+            : undefined,
+        };
         return { row, repos, knowledge };
       },
       { initial: true },

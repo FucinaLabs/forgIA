@@ -1,3 +1,5 @@
+import { createProjectKnowledge } from "../../../server/domains/projects/knowledge";
+import { createOrganizationKnowledge } from "../../../server/domains/organizations/knowledge";
 import { pinExecutionAccess } from "../../../server/domains/implementations/execution-access";
 import { cleanupRetiredSteps } from "../../../server/domains/implementations/step-workspace";
 import assert from "node:assert/strict";
@@ -161,6 +163,37 @@ export async function verifyLeaseFencing(
     );
   };
   try {
+    const doc = {
+      title: "Context",
+      category: "other" as const,
+      content: "project text",
+      enabled: true,
+    };
+    await createProjectKnowledge(admin, projectId, doc);
+    await createOrganizationKnowledge(admin, { ...doc, content: "org text" });
+    for (const [project, organization] of [
+      [true, false],
+      [false, true],
+      [true, true],
+    ] as const) {
+      const fixture = await create();
+      await db.query(
+        "UPDATE forgia_implementation SET use_project_knowledge=$2,use_organization_knowledge=$3 WHERE id=$1",
+        [fixture.impl, project, organization],
+      );
+      const step = await run();
+      complete(step, "context received");
+      await step.done;
+      assert.equal(
+        step.input.projectKnowledge?.[0]?.content,
+        project ? "project text" : undefined,
+      );
+      assert.equal(
+        step.input.organizationKnowledge?.[0]?.content,
+        organization ? "org text" : undefined,
+      );
+      assert.equal((await state(fixture.impl)).state, "ready_for_review");
+    }
     const { job, impl } = await create();
     const a = await run();
     const old = await state(impl);

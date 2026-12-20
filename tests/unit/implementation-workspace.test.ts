@@ -19,7 +19,7 @@ import {
 } from "../../server/domains/implementations/step-workspace.ts";
 import type { StoredImplementationRepoRow } from "../../server/domains/implementations/store.ts";
 
-test("workspace imports share one byte budget across repositories and discard every partial version", async (t) => {
+test("workspace imports enforce a shared byte budget and clean up only their own versions", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "forgia-step-budget-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const steps = join(root, "steps");
@@ -76,7 +76,7 @@ test("workspace imports share one byte budget across repositories and discard ev
     await writeFile(join(path(id), "file"), payload);
   }
   const signal = new AbortController().signal;
-  for (const excess of [0, 1]) {
+  async function prepare() {
     const step = randomUUID();
     const repos = ids.map((id) => ({
       id,
@@ -87,6 +87,10 @@ test("workspace imports share one byte budget across repositories and discard ev
       path: join(job.organization_id, job.project_id, step, id),
     }));
     await stageStep(job, step, rows, repos, signal);
+    return { step, repos };
+  }
+  for (const excess of [0, 1]) {
+    const { step, repos } = await prepare();
     if (excess)
       await truncate(
         join(steps, repos[1]!.path, "file"),
@@ -103,4 +107,48 @@ test("workspace imports share one byte budget across repositories and discard ev
       assert.deepEqual(await readFile(join(path(id), "file")), payload);
     }
   }
+
+  await t.test(
+    "replaying an import leaves the existing generation intact",
+    async () => {
+      const { step, repos } = await prepare();
+      await copyStepResult(job, step, rows, repos, signal);
+      await assert.rejects(copyStepResult(job, step, rows, repos, signal), {
+        code: "EEXIST",
+      });
+      for (const id of ids)
+        assert.deepEqual(await readFile(join(path(id, step), "file")), payload);
+    },
+  );
+
+  await t.test("concurrent imports leave one complete generation", async () => {
+    const { step, repos } = await prepare();
+    const results = await Promise.allSettled([
+      copyStepResult(job, step, rows, repos, signal),
+      copyStepResult(job, step, rows, repos, signal),
+    ]);
+    assert.equal(
+      results.filter((result) => result.status === "fulfilled").length,
+      1,
+    );
+    const failed = results.find((result) => result.status === "rejected");
+    assert.equal(failed?.reason.code, "EEXIST");
+    for (const id of ids)
+      assert.deepEqual(await readFile(join(path(id, step), "file")), payload);
+  });
+
+  await t.test(
+    "a collision in the second repository rolls back only the first",
+    async () => {
+      const { step, repos } = await prepare();
+      const occupied = path(ids[1]!, step);
+      await mkdir(occupied, { recursive: true });
+      await writeFile(join(occupied, "prior"), "accepted");
+      await assert.rejects(copyStepResult(job, step, rows, repos, signal), {
+        code: "EEXIST",
+      });
+      await assert.rejects(access(path(ids[0]!, step)), { code: "ENOENT" });
+      assert.equal(await readFile(join(occupied, "prior"), "utf8"), "accepted");
+    },
+  );
 });

@@ -146,8 +146,8 @@ async function restoreParents(target: string, budget: CopyBudget) {
     budget.addEntries(target.slice(created.length).split("/").length);
 }
 
-// The source may have untrusted writers. Open each path component relative to
-// a pinned directory on Linux. A subsequent rename cannot redirect a copy to
+// The caller owns the destination directory. Pin the source directory on
+// Linux before opening each child. A subsequent rename cannot redirect a copy to
 // the web container's secrets. Never share an inode with an accepted version.
 async function copyDirectory(
   source: string,
@@ -165,10 +165,7 @@ async function copyDirectory(
   );
   try {
     const pinned = "/proc/self/fd/" + handle.fd;
-    if (!view?.restore) {
-      await mkdir(target, { mode: 0o770 });
-      await chmod(target, 0o2770);
-    }
+    if (!view?.restore) await chmod(target, 0o2770);
     for await (const entry of await opendir(pinned)) {
       signal.throwIfAborted();
       budget.visit(depth);
@@ -188,6 +185,7 @@ async function copyDirectory(
       else if (excluded) continue;
       budget.addEntries();
       if (entry.isDirectory()) {
+        await mkdir(dest, { mode: 0o770 });
         await copyDirectory(
           src,
           dest,
@@ -242,9 +240,11 @@ export async function stageStep(
         repo.repository_id,
         repo.workspace_generation,
       );
+      const target = join(root, repo.repository_id);
+      await mkdir(target, { mode: 0o770 });
       await copyDirectory(
         source,
-        join(root, repo.repository_id),
+        target,
         signal,
         budget,
         visibleFiles(repositories, repo.repository_id),
@@ -308,10 +308,7 @@ export async function copyStepResult(
   const root = stepDirectory(job, stepId);
   const budget = new CopyBudget("import");
   await chmod(root, 0o700);
-  const versioned = repos.map((repo) => ({
-    ...repo,
-    workspace_generation: stepId,
-  }));
+  const versioned: StoredImplementationRepoRow[] = [];
   try {
     for (const repo of repos) {
       if (!repo.repository_id) throw Error("workspace-missing");
@@ -331,6 +328,10 @@ export async function copyStepResult(
         repo.workspace_generation,
       );
       const view = visibleFiles(repositories, repo.repository_id);
+      // Only a successful exclusive mkdir grants cleanup ownership. A
+      // duplicate import must never remove another attempt's generation.
+      await mkdir(dir, { mode: 0o770 });
+      versioned.push({ ...repo, workspace_generation: stepId });
       await copyDirectory(
         join(root, repo.repository_id),
         dir,

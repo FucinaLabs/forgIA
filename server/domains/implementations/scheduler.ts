@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import type pg from "pg";
 import { getConfig } from "../../lib/config";
+import { defaultOrganizationId } from "../organizations/schema";
 import {
   getOrganizationDatabase,
   getRootDatabase,
@@ -79,6 +80,61 @@ interface ClaimedJob extends JobLease {
 
 let lastStaleSweepAt = 0;
 
+const recoveryBatchSize = 32;
+const stalePushCondition =
+  "i.state='pushing' AND i.updated_at < now() - interval '15 minutes'";
+function orphanCondition(parameter: number) {
+  return `i.state='queued' AND i.updated_at < now() - interval '2 minutes'
+    AND NOT EXISTS (SELECT 1 FROM public.forgia_implementation_job j
+      WHERE j.organization_id=$${parameter} AND j.implementation_id=i.id
+        AND j.state IN ('queued','running'))`;
+}
+
+type SweepOrganization = { id: string; schema_name: string };
+
+// Installation maintenance only. Probe for work without opening a connection
+// in every tenant pool. Return only registry IDs, never implementation data.
+async function recoveryCandidates(
+  root: pg.Pool,
+  batch: SweepOrganization[],
+): Promise<SweepOrganization[]> {
+  const valid = batch.filter(({ id, schema_name }) => {
+    // Never let PostgreSQL truncate a long identifier to another schema.
+    if (
+      /^organization_[a-z0-9_]+$/.test(schema_name) &&
+      schema_name.length <= 63 &&
+      (schema_name === "organization_default") ===
+        (id === defaultOrganizationId)
+    )
+      return true;
+    schedulerFailure(new Error("invalid-organization-scope"));
+    return false;
+  });
+  if (!valid.length) return [];
+  const checks = valid.map(({ schema_name }, index) => {
+    const schema =
+      schema_name === "organization_default" ? "public" : schema_name;
+    const id = "$" + (index + 1);
+    return `SELECT ${id}::uuid AS id WHERE EXISTS (
+      SELECT 1 FROM "${schema}".forgia_implementation i
+      WHERE (${stalePushCondition}) OR (${orphanCondition(index + 1)})
+    )`;
+  });
+  try {
+    const { rows } = await root.query<{ id: string }>(
+      checks.join(" UNION ALL "),
+      valid.map(({ id }) => id),
+    );
+    const ids = new Set(rows.map(({ id }) => id));
+    return valid.filter((org) => ids.has(org.id));
+  } catch (error) {
+    // One schema may still be migrating. Isolate that failure and keep
+    // sweeping the others through the normal, scoped path.
+    schedulerFailure(error);
+    return valid;
+  }
+}
+
 export async function recoverStaleImplementations(
   force = false,
 ): Promise<void> {
@@ -87,11 +143,16 @@ export async function recoverStaleImplementations(
   lastStaleSweepAt = now;
   const root = getRootDatabase();
   const orgs = (
-    await root.query<{ id: string; schema_name: string }>(
+    await root.query<SweepOrganization>(
       "SELECT id, schema_name FROM public.forgia_organization ORDER BY id",
     )
   ).rows;
-  for (const org of orgs) {
+  const candidates: SweepOrganization[] = [];
+  for (let i = 0; i < orgs.length; i += recoveryBatchSize) {
+    const batch = orgs.slice(i, i + recoveryBatchSize);
+    candidates.push(...(await recoveryCandidates(root, batch)));
+  }
+  for (const org of candidates) {
     try {
       const orgDb = getOrganizationDatabase(org.id, org.schema_name);
       const stalePush = await transaction(async (db) => {
@@ -102,13 +163,13 @@ export async function recoverStaleImplementations(
             code: string;
             pending_repo_id: string | null;
           }>(
-            `UPDATE forgia_implementation
+            `UPDATE forgia_implementation i
              SET state = CASE WHEN pending_push IS NOT NULL THEN 'uncertain' ELSE 'ready_for_review' END,
                  current_phase = CASE WHEN pending_push IS NOT NULL THEN current_phase ELSE 'awaiting_user' END,
                  last_error_code = CASE WHEN pending_push IS NOT NULL THEN 'git-push-uncertain' ELSE 'git-push-failed' END,
                  revision = revision + 1,
                  updated_at = now()
-             WHERE state = 'pushing' AND updated_at < now() - interval '15 minutes'
+             WHERE ${stalePushCondition}
              RETURNING id, state, last_error_code AS code, pending_push->>'repositoryId' AS pending_repo_id`,
           )
         ).rows;
@@ -140,10 +201,8 @@ export async function recoverStaleImplementations(
       }
       const queuedRows = (
         await orgDb.query<{ id: string; cycle_count: number }>(
-          `SELECT id, cycle_count FROM forgia_implementation
-           WHERE state = 'queued' AND updated_at < now() - interval '2 minutes'
-             AND NOT EXISTS (SELECT 1 FROM public.forgia_implementation_job j WHERE j.organization_id=$1
-               AND j.implementation_id=forgia_implementation.id AND j.state IN ('queued','running')) LIMIT 64`,
+          `SELECT id, cycle_count FROM forgia_implementation i
+           WHERE ${orphanCondition(1)} LIMIT 64`,
           [org.id],
         )
       ).rows;
@@ -186,8 +245,8 @@ export async function recoverStaleImplementations(
           });
         }
       }
-    } catch {
-      /* Continue sweeping remaining organizations. */
+    } catch (error) {
+      schedulerFailure(error);
     }
   }
 }

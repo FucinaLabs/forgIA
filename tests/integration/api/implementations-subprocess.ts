@@ -10,6 +10,7 @@ import { access, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   closeDatabases,
+  evictIdleOrganizationPools,
   getRootDatabase,
   getLockDatabase,
   getOrganizationDatabase,
@@ -884,7 +885,52 @@ async function main() {
       state: "queued",
       updatedAt: new Date(Date.now() - 5 * 60_000).toISOString(),
     });
+    // The same implementation ID is active only in the second organization.
+    // Its idle tenant pool must stay closed even with a dated queue entry.
+    await otherDb.query(
+      "UPDATE forgia_implementation SET id=$2, state='queued', updated_at=$3 WHERE id=$1",
+      [otherImpl, orphanQueuedImpl, staleTime],
+    );
+    const activeElsewhere = await insertJob(projectId, orphanQueuedImpl, {
+      organizationId: otherOrg,
+    });
+    await evictIdleOrganizationPools(-1);
+    const idleTenant = getOrganizationDatabase(otherOrg, otherSchema);
+    assert.equal(idleTenant.totalCount, 0);
     await recoverStaleImplementations(true);
+    assert.equal(
+      idleTenant.totalCount,
+      0,
+      "idle sweep opened a tenant connection",
+    );
+    const otherState = async () =>
+      (
+        await idleTenant.query(
+          "SELECT state FROM forgia_implementation WHERE id=$1",
+          [orphanQueuedImpl],
+        )
+      ).rows[0].state;
+    assert.equal(await otherState(), "queued");
+    assert.equal(
+      (
+        await db.query<{ state: string }>(
+          "SELECT state FROM forgia_implementation WHERE id=$1",
+          [orphanQueuedImpl],
+        )
+      ).rows[0]?.state,
+      "paused",
+    );
+
+    await db.query(
+      "UPDATE public.forgia_implementation_job SET state='cancelled' WHERE id=$1",
+      [activeElsewhere],
+    );
+    await recoverStaleImplementations(true);
+    assert.equal(await otherState(), "paused");
+    assert.equal(
+      (await db.query("SHOW search_path")).rows[0].search_path,
+      "public",
+    );
     assert.equal(
       (
         await db.query<{ state: string }>(
@@ -921,15 +967,25 @@ async function main() {
       ).rows[0]?.push_state,
       "failed",
     );
-    assert.equal(
-      (
-        await db.query<{ state: string }>(
-          "SELECT state FROM forgia_implementation WHERE id=$1",
-          [orphanQueuedImpl],
-        )
-      ).rows[0]?.state,
-      "paused",
+    // A tenant whose schema is not yet available must not block recovery
+    // of another tenant in the same batch.
+    const unavailable = randomUUID();
+    await db.query(
+      "INSERT INTO public.forgia_organization(id,schema_name) VALUES($1,$2)",
+      [unavailable, "organization_" + unavailable.replaceAll("-", "")],
     );
+    try {
+      await idleTenant.query(
+        "UPDATE forgia_implementation SET state='pushing', updated_at=$2 WHERE id=$1",
+        [orphanQueuedImpl, staleTime],
+      );
+      await recoverStaleImplementations(true);
+      assert.equal(await otherState(), "ready_for_review");
+    } finally {
+      await db.query("DELETE FROM public.forgia_organization WHERE id=$1", [
+        unavailable,
+      ]);
+    }
 
     // 5. Regression (Luna Finding #2 + Bug #15): cancel state guards prevent overwriting cancelled rows.
     const raceImpl = await insertImpl(projectId, { state: "cancelled" });

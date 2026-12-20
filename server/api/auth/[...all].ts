@@ -167,7 +167,7 @@ export default defineEventHandler(async (event) => {
               ? "auth.totp.verified"
               : "auth.recovery.used",
           );
-      });
+      }, getRootDatabase());
     }
   }
   if (response.ok && actor) {

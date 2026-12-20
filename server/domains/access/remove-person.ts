@@ -11,8 +11,7 @@ async function clearOrganization(
 ) {
   if (!/^organization_[a-z0-9_]+$/.test(schema))
     throw new Error("Invalid company schema");
-  const business = schema === "organization_default" ? "public" : schema;
-  await db.query(`SET LOCAL search_path TO "${business}", public`);
+  await db.query(`SET LOCAL search_path TO "${schema}"`);
   await db.query(
     `UPDATE forgia_project SET revision=revision+1, access_revision=access_revision+1
     WHERE id IN (SELECT project_id FROM forgia_project_person WHERE person_id=$1)`,

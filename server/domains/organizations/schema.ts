@@ -98,7 +98,10 @@ export function configureOrganizationMigrations(
     .map((m) => ({
       name: m.name,
       sql: (m.name.startsWith("001_")
-        ? m.sql.slice(m.sql.indexOf("CREATE TABLE forgia_instance"))
+        ? m.sql.slice(
+            m.sql.indexOf("CREATE TABLE forgia_instance"),
+            m.sql.indexOf("CREATE TABLE forgia_rate_limit"),
+          )
         : m.sql
       ).replaceAll('REFERENCES "user"(id)', 'REFERENCES public."user"(id)'),
     }));
@@ -117,7 +120,18 @@ export function configureOrganizationMigrations(
       ),
     )
     .digest("hex");
-  return { business: businessMigrations, version };
+  // The original identity script contains both the auth and business tables.
+  const first = migrations.find((m) => m.name === "001_identity.sql")!;
+  const installation = [
+    {
+      name: first.name,
+      sql:
+        first.sql.slice(0, first.sql.indexOf("CREATE TABLE forgia_instance")) +
+        first.sql.slice(first.sql.indexOf("CREATE TABLE forgia_rate_limit")),
+    },
+    ...migrations.filter((m) => installationNames.has(m.name)),
+  ];
+  return { installation, business: businessMigrations, version };
 }
 export async function initializeOrganization(
   client: pg.PoolClient,

@@ -16,7 +16,8 @@ import {
   getOrganizationDatabase,
   transaction,
 } from "../../../server/lib/database";
-import { migrate } from "../../../server/lib/migrations";
+import { upgradeDatabase } from "../../../server/lib/upgrade";
+import { getContext } from "unctx";
 import {
   configureOrganizationMigrations,
   initializeOrganization,
@@ -59,7 +60,14 @@ const orgId = process.env.TEST_ORG_ID!;
 const adminId = process.env.TEST_ADMIN_ID!;
 const filesDir = process.env.FORGIA_FILES_DIR!;
 process.env.FORGIA_REPOS_DIR = join(filesDir, "synced-repos");
-const db = getRootDatabase();
+getContext("nitro-app").set({
+  event: {
+    context: {
+      organization: { id: orgId, schema_name: "organization_default" },
+    },
+  },
+});
+const db = getOrganizationDatabase(orgId, "organization_default");
 
 async function initializeQueueFixture() {
   const directory = "server/database/migrations";
@@ -73,7 +81,7 @@ async function initializeQueueFixture() {
     })),
   );
   configureOrganizationMigrations(migrations);
-  await migrate(db, migrations);
+  await upgradeDatabase(getRootDatabase(), migrations);
   await db.query(
     'INSERT INTO public."user"(id,name,email,"isAdmin","twoFactorEnabled") VALUES($1,$2,$3,true,true)',
     [adminId, "Queue fixture", "queue@fixture.test"],
@@ -1121,7 +1129,7 @@ async function main() {
     );
     assert.equal(
       (await db.query("SHOW search_path")).rows[0].search_path,
-      "public",
+      "organization_default",
     );
     assert.equal(
       (
@@ -1335,7 +1343,7 @@ async function main() {
       attempts: 1,
       max_attempts: 3,
       resume_from_seq: 0,
-      schema_name: "public",
+      schema_name: "organization_default",
     };
     await captureDiffSnapshots(db, diffJob, [repoSnapshot], policy);
     assert.equal(

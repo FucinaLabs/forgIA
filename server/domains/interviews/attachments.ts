@@ -672,16 +672,8 @@ export async function cleanupExpiredInterviews() {
     )
   ).rows;
   const targets: { companyId: string; database: pg.Pool }[] = [];
-  if (!companies.length)
-    targets.push({
-      companyId: "00000000-0000-4000-8000-000000000001",
-      database: root,
-    });
   for (const company of companies) {
-    const database =
-      company.schema_name === "organization_default"
-        ? root
-        : getOrganizationDatabase(company.id, company.schema_name);
+    const database = getOrganizationDatabase(company.id, company.schema_name);
     targets.push({ companyId: company.id, database });
   }
   let cleanupBudget = 100;

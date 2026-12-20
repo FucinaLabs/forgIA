@@ -4,11 +4,12 @@ import { configureOrganizationMigrations } from "../domains/organizations/schema
 
 type Script = { name: string; sql: string };
 export async function upgradeDatabase(pool: pg.Pool, scripts: Script[]) {
-  const { business, version } = configureOrganizationMigrations(scripts);
+  const { installation, business, version } =
+    configureOrganizationMigrations(scripts);
   const coordinator = await pool.connect();
   try {
     await coordinator.query("SELECT pg_advisory_lock(50481514)");
-    await migrate(pool, scripts);
+    await migrate(pool, installation);
     await coordinator.query(
       "UPDATE public.forgia_organization SET migration_state='pending' WHERE schema_version IS DISTINCT FROM $1",
       [version],
@@ -38,7 +39,7 @@ export async function upgradeDatabase(pool: pg.Pool, scripts: Script[]) {
               "SELECT pg_advisory_xact_lock(hashtextextended($1, 50481514))",
               [schema],
             );
-            if (schema !== "organization_default") {
+            {
               await client.query(`SET LOCAL search_path TO "${schema}"`);
               await applyScripts(client, business);
             }

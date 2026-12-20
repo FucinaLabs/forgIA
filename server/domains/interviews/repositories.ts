@@ -1,3 +1,4 @@
+import { currentOrganizationId } from "../../lib/database";
 import type pg from "pg";
 import { fail } from "../../lib/security";
 import { checkInterviewRepository } from "../repositories/service";
@@ -6,16 +7,8 @@ import type { InterviewSource } from "../../../shared/schemas/saved-interviews";
 import type { InterviewExclusionPolicy } from "../../../shared/schemas/ai-exclusions";
 import { captureExclusionPolicy } from "../repositories/exclusions";
 
-async function currentCompanyId(db: pg.PoolClient) {
-  return (
-    await db.query<{ id: string }>(
-      "SELECT coalesce(nullif(current_setting('forgia.organization_id',true),''),'00000000-0000-4000-8000-000000000001') AS id",
-    )
-  ).rows[0]!.id;
-}
-
 export async function repositoryMetadata(db: pg.PoolClient, projectId: string) {
-  const companyId = await currentCompanyId(db);
+  const companyId = await currentOrganizationId(db);
   const rows = (
     await db.query<{
       id: string;
@@ -113,7 +106,7 @@ export async function repositoryRefs(
   projectId: string,
   savedPolicy?: InterviewExclusionPolicy,
 ) {
-  const companyId = await currentCompanyId(db);
+  const companyId = await currentOrganizationId(db);
   const policy = savedPolicy ?? (await captureExclusionPolicy(db, projectId));
   return (
     await db.query<{

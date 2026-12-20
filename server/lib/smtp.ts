@@ -49,7 +49,7 @@ export function decryptSmtp(content: Buffer, scope: string) {
 export async function getEffectiveSmtp() {
   const row = (
     await getDatabase().query(
-      "SELECT *,current_setting('forgia.organization_id',true) AS scope FROM forgia_smtp_settings WHERE id=1",
+      "SELECT *,current_setting('forgia.organization_id') AS scope FROM forgia_smtp_settings WHERE id=1",
     )
   ).rows[0];
   if (!row?.enabled) return getConfig().smtp;
@@ -60,7 +60,7 @@ export async function getEffectiveSmtp() {
     user: row.username,
     from: row.sender,
     password: row.password_encrypted
-      ? decryptSmtp(row.password_encrypted, row.scope || "")
+      ? decryptSmtp(row.password_encrypted, row.scope)
       : undefined,
   };
 }

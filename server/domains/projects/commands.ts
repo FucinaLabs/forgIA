@@ -1,3 +1,4 @@
+import { currentOrganizationId } from "../../lib/database";
 import { randomUUID } from "node:crypto";
 import { transaction } from "../../lib/database";
 import { fail } from "../../lib/security";
@@ -155,11 +156,7 @@ export async function changeProjectState(
         "Attendi il completamento dell’intervista in corso sul progetto prima di eliminarlo definitivamente.",
       );
     if (action === "purge") {
-      const companyId = (
-        await db.query<{ id: string }>(
-          "SELECT coalesce(nullif(current_setting('forgia.organization_id',true),''),'00000000-0000-4000-8000-000000000001') AS id",
-        )
-      ).rows[0]!.id;
+      const companyId = await currentOrganizationId(db);
       const interviewIds = (
         await db.query<{ id: string }>(
           "SELECT id FROM forgia_interview WHERE project_id=$1",

@@ -1,3 +1,4 @@
+import { currentOrganizationId } from "../../lib/database";
 import type pg from "pg";
 import { open, type FileHandle } from "node:fs/promises";
 import { constants } from "node:fs";
@@ -74,20 +75,17 @@ export function updateOrganizationExclusions(
     return { ...(await organizationRules(db)), inherited: installationRules() };
   });
 }
-async function organizationId(db: pg.PoolClient): Promise<string> {
-  return (
-    await db.query<{ id: string }>(
-      "SELECT coalesce(nullif(current_setting('forgia.organization_id',true),''),'00000000-0000-4000-8000-000000000001') AS id",
-    )
-  ).rows[0]!.id;
-}
 async function repositoryFileRules(
   db: pg.PoolClient,
   projectId: string,
   repositoryId: string,
 ): Promise<string[]> {
   return exclusionFileRules(
-    repositoryCheckoutPath(await organizationId(db), projectId, repositoryId),
+    repositoryCheckoutPath(
+      await currentOrganizationId(db),
+      projectId,
+      repositoryId,
+    ),
   );
 }
 

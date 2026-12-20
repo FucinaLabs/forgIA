@@ -26,7 +26,7 @@ async function verifySourceUpgrade(db: pg.Pool, repoRowId: string) {
     await client.query(
       `CREATE TEMP TABLE forgia_implementation_repo ON COMMIT DROP AS
        SELECT implementation_id, repository_id, base_branch, repository_revision + delta AS repository_revision
-       FROM public.forgia_implementation_repo CROSS JOIN generate_series(0,1) AS delta
+       FROM organization_default.forgia_implementation_repo CROSS JOIN generate_series(0,1) AS delta
        WHERE id=$1`,
       [repoRowId],
     );

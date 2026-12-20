@@ -5,12 +5,11 @@ import { z } from "zod";
 import { fail } from "../../../../lib/security";
 import { requireMember } from "../../../../lib/identity";
 import { projectId } from "../../../../domains/projects/http";
-import { defaultOrganizationId } from "../../../../domains/organizations/schema";
 import { listImplementations } from "../../../../domains/implementations/store";
 
 export default defineEventHandler(async (event) => {
   const actor = await requireMember(event);
-  const orgId = event.context.organization?.id ?? defaultOrganizationId;
+  const orgId = event.context.organization.id;
   const input = z
     .strictObject({
       ...activityPageFields(implementationStateSchema),

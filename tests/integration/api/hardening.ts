@@ -27,7 +27,8 @@ async function runKeyRotationAndStorageSubprocess(input: {
     import { createCipheriv, createHash, hkdfSync, randomBytes, randomUUID } from "node:crypto";
     import { access, mkdir, utimes, writeFile } from "node:fs/promises";
     import { join } from "node:path";
-    import { closeDatabases, getRootDatabase } from "./server/lib/database.ts";
+    import {getContext} from "unctx";
+    import { closeDatabases, getOrganizationDatabase } from "./server/lib/database.ts";
     import { decryptValue } from "./server/lib/encryption.ts";
     import { decryptSmtp } from "./server/lib/smtp.ts";
     import { reencryptRotatedRecords } from "./server/domains/organizations/reencrypt.ts";
@@ -39,7 +40,8 @@ async function runKeyRotationAndStorageSubprocess(input: {
     const adminId = process.env.TEST_ADMIN_ID;
     const oldKey = process.env.TEST_OLD_KEY;
     const filesDir = process.env.FORGIA_FILES_DIR;
-    const db = getRootDatabase();
+    getContext("nitro-app").set({event:{context:{organization:{id:orgId,schema_name:"organization_default"}}}});
+    const db=getOrganizationDatabase(orgId,"organization_default");
 
     function encryptK1Knowledge(text, projectId, knowledgeId) {
       const key = Buffer.from(hkdfSync("sha256", oldKey, "forgia-key-v2", "forgia:knowledge-content:k1", 32));
@@ -54,7 +56,7 @@ async function runKeyRotationAndStorageSubprocess(input: {
       const key = createHash("sha256").update("forgia:smtp:v1\\0").update(oldKey).digest();
       const nonce = randomBytes(12);
       const cipher = createCipheriv("aes-256-gcm", key, nonce);
-      cipher.setAAD(Buffer.from(""));
+      cipher.setAAD(Buffer.from(orgId));
       const body = Buffer.concat([cipher.update(password, "utf8"), cipher.final()]);
       return Buffer.concat([nonce, cipher.getAuthTag(), body]);
     }
@@ -83,7 +85,7 @@ async function runKeyRotationAndStorageSubprocess(input: {
       await db.query("INSERT INTO forgia_project(id,client_id,name,description) VALUES($1,$2,$3,'')", [projectId, clientId, "Hardening fixture project"]);
       await db.query("INSERT INTO forgia_project_person(project_id,person_id,direct,is_project_admin) VALUES($1,$2,true,true)", [projectId, adminId]);
 
-      // 1. reencryptRotatedRecords(): >60 k1 knowledge rows + legacy SMTP on organization_default (scope = "")
+      // 1. reencryptRotatedRecords(): >60 k1 knowledge rows + legacy SMTP on organization_default (scope = orgId)
       const knowledgeRows = [];
       for (let i = 0; i < 65; i++) {
         const id = randomUUID();
@@ -107,8 +109,9 @@ async function runKeyRotationAndStorageSubprocess(input: {
       const smtpAfterPass1 = (await db.query("SELECT password_encrypted FROM forgia_smtp_settings WHERE id=1")).rows[0].password_encrypted;
       assert.equal(smtpAfterPass1.subarray(0, 4).toString("ascii"), "FGK1");
       assert.equal(smtpAfterPass1.subarray(5, 7).toString("utf8"), "k2");
-      assert.equal(decryptSmtp(smtpAfterPass1, ""), "legacy-smtp-secret");
+      assert.equal(decryptSmtp(smtpAfterPass1, orgId), "legacy-smtp-secret");
 
+      assert.throws(()=>decryptSmtp(smtpAfterPass1, ""));
       const secondPass = await reencryptRotatedRecords();
       assert.ok(secondPass >= remainingAfterPass1, \`expected >=\${remainingAfterPass1} updates on pass 2, got \${secondPass}\`);
       assert.equal(await countStaleKnowledge(projectId), 0);

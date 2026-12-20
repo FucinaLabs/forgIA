@@ -1,3 +1,4 @@
+import { currentOrganizationId } from "../../lib/database";
 import { setActiveDiagnosticOperation } from "../audit/diagnostics";
 import { randomUUID } from "node:crypto";
 import type pg from "pg";
@@ -42,12 +43,6 @@ type Stored = {
   head_oid: string | null;
   synced_at: Date | null;
 };
-const companyScope = async (db: pg.PoolClient) =>
-  (
-    await db.query(
-      "SELECT coalesce(nullif(current_setting('forgia.organization_id',true),''),'00000000-0000-4000-8000-000000000001') AS id",
-    )
-  ).rows[0].id as string;
 const aad = (company: string, id: string) => `${company}:${id}`;
 async function manager(db: pg.PoolClient, actor: string, projectId: string) {
   const project = await readProject(db, actor, projectId);
@@ -84,7 +79,7 @@ export function listRepositories(actor: string, projectId: string) {
   return transaction(async (db) => {
     await db.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
     await readProject(db, actor, projectId);
-    const company = await companyScope(db);
+    const company = await currentOrganizationId(db);
     const rows = (
       await db.query<Stored>(
         "SELECT * FROM forgia_repository WHERE project_id=$1 ORDER BY lower(name),id",
@@ -123,7 +118,7 @@ async function acquire(
   return transaction(async (db) => {
     await lockProjects(db);
     const project = await manager(db, actor, projectId),
-      company = await companyScope(db);
+      company = await currentOrganizationId(db);
     if (!id)
       return {
         row: undefined,
@@ -471,7 +466,7 @@ export async function disconnectRepository(
       projectId,
       { repositoryId: id },
     );
-    return companyScope(db);
+    return currentOrganizationId(db);
   });
   await removeRepositoryCheckout(company, projectId, id).catch(() => undefined);
   return { updated: true };
@@ -614,7 +609,7 @@ export async function checkInterviewRepository(
   const { row, company } = await transaction(async (db) => {
     await db.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
     await manager(db, actor, projectId);
-    const company = await companyScope(db);
+    const company = await currentOrganizationId(db);
     const row = await stored(db, projectId, id);
     assertProjectRevision(row.revision, revision);
     if (

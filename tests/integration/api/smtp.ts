@@ -52,7 +52,7 @@ export async function verifySmtp(
   assert.equal((await attempt.json()).emailStatus, "failed");
   const encrypted = (
     await db.query(
-      "SELECT password_encrypted FROM public.forgia_smtp_settings WHERE id=1",
+      "SELECT password_encrypted FROM organization_default.forgia_smtp_settings WHERE id=1",
     )
   ).rows[0].password_encrypted as Buffer;
   assert.ok(Buffer.isBuffer(encrypted));
@@ -102,7 +102,7 @@ export async function verifySmtp(
   );
   assert.equal((await (await admin.get(path)).json()).hasPassword, false);
   const audits = await db.query(
-    "SELECT * FROM public.forgia_audit WHERE action='smtp.settings.updated'",
+    "SELECT * FROM organization_default.forgia_audit WHERE action='smtp.settings.updated'",
   );
   assert.ok(audits.rows.length >= 3);
   assert.ok(!JSON.stringify(audits.rows).includes(password));

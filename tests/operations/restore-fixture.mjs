@@ -6,10 +6,12 @@ import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import {
   getRootDatabase,
+  getOrganizationDatabase,
   closeDatabases,
   transaction,
 } from "../../server/lib/database.ts";
-import { migrate } from "../../server/lib/migrations.ts";
+import { upgradeDatabase } from "../../server/lib/upgrade.ts";
+import { getContext } from "unctx";
 import {
   configureOrganizationMigrations,
   initializeOrganization,
@@ -70,7 +72,14 @@ export async function restoreFixture(mode, databaseName) {
   const org = "00000000-0000-4000-8000-000000000001",
     owner = "restore-fixture-admin";
   const secret = process.env.SESSION_KEY;
-  const db = getRootDatabase();
+  getContext("nitro-app").set({
+    event: {
+      context: {
+        organization: { id: org, schema_name: "organization_default" },
+      },
+    },
+  });
+  const db = getOrganizationDatabase(org, "organization_default");
   const migrations = "./server/database/migrations";
   const scripts = await Promise.all(
     (await readdir(migrations))
@@ -112,7 +121,7 @@ export async function restoreFixture(mode, databaseName) {
     assert.equal(
       (await db.query("SELECT count(*)::int AS n FROM forgia_migration"))
         .rows[0].n,
-      scripts.length,
+      configureOrganizationMigrations(scripts).business.length,
     );
     const row = (
       await db.query(`SELECT l.*,i.project_id,i.pending_push,c.payload,r.url_encrypted,j.state AS job FROM forgia_implementation i
@@ -186,7 +195,7 @@ async function seed({
   secret,
   text,
 }) {
-  await migrate(db, scripts);
+  await upgradeDatabase(getRootDatabase(), scripts);
   await db.query(
     'INSERT INTO public."user"(id,name,email,"isAdmin","twoFactorEnabled") VALUES($1,$2,$3,true,true)',
     [owner, "Fixture", "dr@fixture.invalid"],
@@ -319,7 +328,7 @@ async function verifyRestored({
   text,
   attachment,
 }) {
-  await migrate(db, scripts);
+  await upgradeDatabase(getRootDatabase(), scripts);
   assert.equal(
     (
       await db.query(

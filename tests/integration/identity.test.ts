@@ -14,7 +14,8 @@ import { verifySmtp } from "./api/smtp";
 import { setColorMode } from "../support/color-mode";
 import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
-import { mkdir, readFile } from "node:fs/promises";
+import { configureOrganizationMigrations } from "../../server/domains/organizations/schema";
+import { mkdir, readFile, readdir } from "node:fs/promises";
 import { test } from "node:test";
 import {
   chromium,
@@ -105,7 +106,10 @@ test(
   "Identità, inviti e MFA: controlli server, concorrenza e percorso browser",
   { timeout: 300000 },
   async (t) => {
-    const db = new pg.Pool({ connectionString: databaseUrl });
+    const db = new pg.Pool({
+      connectionString: databaseUrl,
+      options: "-c search_path=public,organization_default",
+    });
     const admin = await client(),
       stale = await client(),
       member = await client(),
@@ -118,107 +122,38 @@ test(
       await t.test(
         "migrations are versioned, repeatable and match the pinned auth schema",
         async () => {
-          const sql = await readFile(
-            "server/database/migrations/001_identity.sql",
-            "utf8",
+          const files = await readdir("server/database/migrations");
+          const scripts = await Promise.all(
+            files
+              .filter((f) => f.endsWith(".sql"))
+              .map(async (name) => ({
+                name,
+                sql: await readFile(
+                  "server/database/migrations/" + name,
+                  "utf8",
+                ),
+              })),
           );
+          const { installation, business } =
+            configureOrganizationMigrations(scripts);
           await Promise.all([
-            migrate(db, [{ name: "001_identity.sql", sql }]),
-            migrate(db, [{ name: "001_identity.sql", sql }]),
+            migrate(db, installation),
+            migrate(db, installation),
           ]);
           await assert.rejects(
-            migrate(db, [
-              { name: "001_identity.sql", sql: sql + "\n-- changed" },
-            ]),
+            migrate(db, [{ name: installation[0]!.name, sql: "SELECT 1" }]),
             /modificata/,
           );
-          const accessSql = await readFile(
-            "server/database/migrations/002_global_access.sql",
-            "utf8",
-          );
-          await Promise.all([
-            migrate(db, [{ name: "002_global_access.sql", sql: accessSql }]),
-            migrate(db, [{ name: "002_global_access.sql", sql: accessSql }]),
-          ]);
-          const clientsSql = await readFile(
-            "server/database/migrations/003_clients.sql",
-            "utf8",
-          );
-          await Promise.all([
-            migrate(db, [{ name: "003_clients.sql", sql: clientsSql }]),
-            migrate(db, [{ name: "003_clients.sql", sql: clientsSql }]),
-          ]);
-          const teamsSql = await readFile(
-            "server/database/migrations/004_teams.sql",
-            "utf8",
-          );
-          await Promise.all([
-            migrate(db, [{ name: "004_teams.sql", sql: teamsSql }]),
-            migrate(db, [{ name: "004_teams.sql", sql: teamsSql }]),
-          ]);
-          const projectsSql = await readFile(
-            "server/database/migrations/005_projects.sql",
-            "utf8",
-          );
-          await Promise.all([
-            migrate(db, [{ name: "005_projects.sql", sql: projectsSql }]),
-            migrate(db, [{ name: "005_projects.sql", sql: projectsSql }]),
-          ]);
-          const photosSql = await readFile(
-            "server/database/migrations/008_client_photos.sql",
-            "utf8",
-          );
-          await migrate(db, [
-            { name: "008_client_photos.sql", sql: photosSql },
-          ]);
-          await migrate(db, [
-            { name: "008_client_photos.sql", sql: photosSql },
-          ]);
-          const smtpSql = await readFile(
-            "server/database/migrations/010_company_smtp.sql",
-            "utf8",
-          );
-          await migrate(db, [{ name: "010_company_smtp.sql", sql: smtpSql }]);
-          await migrate(db, [{ name: "010_company_smtp.sql", sql: smtpSql }]);
-          const retirementSql = await readFile(
-            "server/database/migrations/011_remove_teams.sql",
-            "utf8",
-          );
-          await migrate(db, [
-            { name: "011_remove_teams.sql", sql: retirementSql },
-          ]);
-          await migrate(db, [
-            { name: "011_remove_teams.sql", sql: retirementSql },
-          ]);
-          for (const name of [
-            "012_repository_registry.sql",
-            "013_project_repositories.sql",
-            "014_repository_snapshots.sql",
-            "015_ticketing.sql",
-            "016_ticketing_policy.sql",
-            "017_company_ticketing_systems.sql",
-            "018_role_names.sql",
-            "019_default_roles.sql",
-            "020_gitlab_ticketing.sql",
-            "021_github_ticketing.sql",
-            "022_unified_roles.sql",
-            "023_editable_system_roles.sql",
-            "024_impersonation_preview.sql",
-            "025_role_impersonation.sql",
-            "026_section_visibility.sql",
-            "027_project_admin_cross_scope.sql",
-            "028_person_cross_scope.sql",
-            "029_fixed_roles.sql",
-            "030_person_deletion_company.sql",
-            "031_person_deletion_installation.sql",
-          ]) {
-            const sql = await readFile(
-              `server/database/migrations/${name}`,
-              "utf8",
-            );
-            await migrate(db, [{ name, sql }]);
-            await migrate(db, [{ name, sql }]);
-          }
+          const counts = (
+            await db.query(
+              "SELECT (SELECT count(*)::int FROM public.forgia_migration) AS global,(SELECT count(*)::int FROM organization_default.forgia_migration) AS tenant,to_regclass('public.forgia_instance') AS leaked",
+            )
+          ).rows[0];
+          assert.deepEqual(counts, {
+            global: installation.length,
+            tenant: business.length,
+            leaked: null,
+          });
           const plan = await getMigrations(getAuth().options);
           assert.equal(plan.toBeCreated.length, 0);
           assert.equal(plan.toBeAdded.length, 0);
@@ -809,19 +744,19 @@ test(
           const clientId = randomUUID();
           const projectId = randomUUID();
           await db.query(
-            "INSERT INTO public.forgia_client(id,name) VALUES($1,'Removal client')",
+            "INSERT INTO organization_default.forgia_client(id,name) VALUES($1,'Removal client')",
             [clientId],
           );
           await db.query(
-            "INSERT INTO public.forgia_project(id,client_id,name) VALUES($1,$2,'Removal project')",
+            "INSERT INTO organization_default.forgia_project(id,client_id,name) VALUES($1,$2,'Removal project')",
             [projectId, clientId],
           );
           await db.query(
-            "INSERT INTO public.forgia_client_manager(client_id,person_id) VALUES($1,$2)",
+            "INSERT INTO organization_default.forgia_client_manager(client_id,person_id) VALUES($1,$2)",
             [clientId, id],
           );
           await db.query(
-            "INSERT INTO public.forgia_project_person(project_id,person_id,direct) VALUES($1,$2,true)",
+            "INSERT INTO organization_default.forgia_project_person(project_id,person_id,direct) VALUES($1,$2,true)",
             [projectId, id],
           );
           const path = `/api/admin/people/${id}`;
@@ -870,7 +805,7 @@ test(
           assert.equal(
             (
               await db.query(
-                "SELECT 1 FROM public.forgia_project_person WHERE person_id=$1",
+                "SELECT 1 FROM organization_default.forgia_project_person WHERE person_id=$1",
                 [id],
               )
             ).rowCount,
@@ -879,7 +814,7 @@ test(
           assert.equal(
             (
               await db.query(
-                "SELECT 1 FROM public.forgia_client_manager WHERE person_id=$1",
+                "SELECT 1 FROM organization_default.forgia_client_manager WHERE person_id=$1",
                 [id],
               )
             ).rowCount,
@@ -888,14 +823,14 @@ test(
           assert.equal(
             (
               await db.query(
-                "SELECT access_revision FROM public.forgia_project WHERE id=$1",
+                "SELECT access_revision FROM organization_default.forgia_project WHERE id=$1",
                 [projectId],
               )
             ).rows[0].access_revision,
             1,
           );
           await db.query(
-            "INSERT INTO public.forgia_audit(actor_id,action) VALUES($1,'fixture')",
+            "INSERT INTO organization_default.forgia_audit(actor_id,action) VALUES($1,'fixture')",
             [id],
           );
           assert.equal(
@@ -921,7 +856,7 @@ test(
           assert.equal(
             (
               await db.query(
-                "SELECT 1 FROM public.forgia_audit WHERE action='fixture' AND actor_id IS NULL",
+                "SELECT 1 FROM organization_default.forgia_audit WHERE action='fixture' AND actor_id IS NULL",
               )
             ).rowCount,
             1,

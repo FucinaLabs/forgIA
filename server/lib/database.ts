@@ -61,7 +61,7 @@ function scopedDatabase(id: string, schema: string, budget: ConnectionBudget) {
       max: 1,
       application_name: "forgia:" + id,
       idleTimeoutMillis: 30000,
-      options: `-c search_path=${schema}${schema === "organization_default" ? ",public" : ""} -c forgia.organization_id=${id}`,
+      options: `-c search_path=${schema} -c forgia.organization_id=${id}`,
     }),
   );
 }
@@ -87,9 +87,8 @@ export async function evictIdleOrganizationPools(maxIdleMs = 30000) {
 }
 export function getDatabase() {
   const event = getContext<{ event: H3Event }>("nitro-app").tryUse()?.event;
-  if (!event) return getRootDatabase();
-  const company = event.context.organization;
-  if (!company) return getRootDatabase(); // Auth, bootstrap and installation administration.
+  const company = event?.context.organization;
+  if (!company) throw new Error("Missing organization database context");
   return getOrganizationDatabase(company.id, company.schema_name);
 }
 
@@ -136,8 +135,9 @@ export async function currentOrganizationId(
 ): Promise<string> {
   const row = (
     await db.query<{ id: string }>(
-      "SELECT coalesce(nullif(current_setting('forgia.organization_id',true),''),'00000000-0000-4000-8000-000000000001') AS id",
+      "SELECT current_setting('forgia.organization_id') AS id",
     )
   ).rows[0];
-  return row?.id || "00000000-0000-4000-8000-000000000001";
+  if (!row?.id) throw new Error("Missing organization id");
+  return row.id;
 }

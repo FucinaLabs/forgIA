@@ -437,7 +437,7 @@ export async function verifyRepositories(
   row = (await list()).find((r) => r.id === privateRepo.id)!;
   let stored = (
     await db.query(
-      "SELECT url_encrypted,token_encrypted FROM public.forgia_repository WHERE id=$1",
+      "SELECT url_encrypted,token_encrypted FROM organization_default.forgia_repository WHERE id=$1",
       [row.id],
     )
   ).rows[0];
@@ -477,7 +477,7 @@ export async function verifyRepositories(
   row = (await list()).find((r) => r.id === privateRepo.id)!;
   stored = (
     await db.query(
-      "SELECT token_encrypted FROM public.forgia_repository WHERE id=$1",
+      "SELECT token_encrypted FROM organization_default.forgia_repository WHERE id=$1",
       [row.id],
     )
   ).rows[0];
@@ -535,7 +535,7 @@ export async function verifyRepositories(
   );
   assert.deepEqual(await copy(row.id), previousCopy);
   await db.query(
-    "INSERT INTO public.forgia_repository_activity VALUES($1,'00000000-0000-4000-8000-000000000999',now()+interval '1 minute')",
+    "INSERT INTO organization_default.forgia_repository_activity VALUES($1,'00000000-0000-4000-8000-000000000999',now()+interval '1 minute')",
     [row.id],
   );
   assert.equal(
@@ -556,7 +556,7 @@ export async function verifyRepositories(
   );
   await sync(row.id, "", admin, 409);
   await db.query(
-    "DELETE FROM public.forgia_repository_activity WHERE repository_id=$1",
+    "DELETE FROM organization_default.forgia_repository_activity WHERE repository_id=$1",
     [row.id],
   );
   await json(
@@ -645,7 +645,7 @@ export async function verifyRepositories(
   assert.ok(!(await ssr.text()).includes(token));
   const events = (
     await db.query(
-      "SELECT details FROM public.forgia_audit WHERE action LIKE 'project.repository.%'",
+      "SELECT details FROM organization_default.forgia_audit WHERE action LIKE 'project.repository.%'",
     )
   ).rows;
   assert.ok(events.length >= 5);

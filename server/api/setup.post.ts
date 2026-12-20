@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { getConfig } from "../lib/config";
-import { transaction } from "../lib/database";
+import { transaction, getRootDatabase } from "../lib/database";
 import { credentials, insertPerson, preparePerson } from "../lib/people";
 import {
   audit,
@@ -28,18 +28,23 @@ export default defineEventHandler(async (event) => {
   await transaction(async (client) => {
     await client.query("SELECT pg_advisory_xact_lock(50481501)");
     if (
-      (await client.query("SELECT id FROM forgia_instance")).rowCount ||
+      (
+        await client.query(
+          "SELECT id FROM organization_default.forgia_instance",
+        )
+      ).rowCount ||
       (await client.query('SELECT id FROM "user" LIMIT 1')).rowCount
     ) {
       fail(409, "La configurazione iniziale è già stata completata.");
     }
     await insertPerson(client, person, true, false);
     await client.query(
-      "INSERT INTO forgia_instance (id, name) VALUES (1, $1)",
+      "INSERT INTO organization_default.forgia_instance (id, name) VALUES (1, $1)",
       [input.instanceName],
     );
+    await client.query("SET LOCAL search_path TO organization_default");
     await audit(client, person.id, "instance.created", person.id);
-  });
+  }, getRootDatabase());
   setResponseStatus(event, 201);
   return { created: true };
 });

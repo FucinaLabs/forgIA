@@ -32,7 +32,7 @@ async function clearUserSessionsAndMfa(
 async function resolveInstanceName(db: pg.PoolClient | pg.Pool) {
   const row = (
     await db.query<{ name: string }>(
-      "SELECT name FROM public.forgia_instance WHERE id = 1",
+      "SELECT display_name AS name FROM public.forgia_organization WHERE schema_name='organization_default'",
     )
   ).rows[0];
   return row?.name || "ForgIA";

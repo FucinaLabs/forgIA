@@ -4,7 +4,6 @@ import { requireMember } from "../../../../../lib/identity";
 import { fail } from "../../../../../lib/security";
 import { projectId } from "../../../../../domains/projects/http";
 import { implementationId } from "../../../../../domains/implementations/http";
-import { defaultOrganizationId } from "../../../../../domains/organizations/schema";
 import { getImplementationDetail } from "../../../../../domains/implementations/store";
 
 const detailQuerySchema = z.strictObject({
@@ -18,7 +17,7 @@ export default defineEventHandler(async (event) => {
   const id = implementationId(event);
   const parsed = detailQuerySchema.safeParse(getQuery(event));
   if (!parsed.success) fail(400, "Controlla questo campo.");
-  const orgId = event.context.organization?.id ?? defaultOrganizationId;
+  const orgId = event.context.organization.id;
   return getImplementationDetail(actor.id, projectId(event), id, orgId, {
     beforeMessageSeq: parsed.data.beforeMessageSeq,
     beforeCheckpointSeq: parsed.data.beforeCheckpointSeq,

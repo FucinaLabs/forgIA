@@ -19,13 +19,13 @@ export default defineEventHandler(async (event) => {
       fail(403, "Permesso amministrativo revocato.");
     const current = (
       await db.query(
-        "SELECT revision,current_setting('forgia.organization_id',true) AS scope FROM forgia_smtp_settings WHERE id=1 FOR UPDATE",
+        "SELECT revision,current_setting('forgia.organization_id') AS scope FROM forgia_smtp_settings WHERE id=1 FOR UPDATE",
       )
     ).rows[0];
     if (current.revision !== input.revision)
       fail(409, "I dati sono stati modificati. Aggiorna la pagina e riprova.");
     const password = input.password
-      ? encryptSmtp(input.password, current.scope || "")
+      ? encryptSmtp(input.password, current.scope)
       : null;
     await db.query(
       "UPDATE forgia_smtp_settings SET enabled=$1,host=$2,port=$3,secure=$4,username=$5,sender=$6,password_encrypted=CASE WHEN $7 THEN NULL WHEN $8::bytea IS NOT NULL THEN $8 ELSE password_encrypted END,revision=revision+1 WHERE id=1",

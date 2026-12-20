@@ -116,8 +116,7 @@ async function recoveryCandidates(
   });
   if (!valid.length) return [];
   const checks = valid.map(({ schema_name }, index) => {
-    const schema =
-      schema_name === "organization_default" ? "public" : schema_name;
+    const schema = schema_name;
     const id = "$" + (index + 1);
     return `SELECT ${id}::uuid AS id WHERE EXISTS (
       SELECT 1 FROM "${schema}".forgia_implementation i

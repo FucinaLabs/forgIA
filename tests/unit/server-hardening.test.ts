@@ -1,3 +1,5 @@
+import { getContext } from "unctx";
+import { getDatabase } from "../../server/lib/database";
 import assert from "node:assert/strict";
 import {
   access,
@@ -180,6 +182,19 @@ test("aiRuntime redacts nested OAuth access and refresh credentials in diagnosti
 });
 
 test("jiraCredential refreshes OAuth token in an independent committed transaction", async (t) => {
+  assert.throws(() => getDatabase(), /Missing organization database context/);
+  const context = getContext("nitro-app");
+  context.set({
+    event: {
+      context: {
+        organization: {
+          id: "00000000-0000-4000-8000-000000000001",
+          schema_name: "organization_default",
+        },
+      },
+    },
+  });
+  t.after(() => context.unset());
   const require = createRequire(resolve(process.cwd(), "package.json"));
   const pgMod = require("pg") as { Pool: { prototype: { connect: unknown } } };
   const originalConnect = pgMod.Pool.prototype.connect;

@@ -107,7 +107,7 @@ export async function startRolePreview(input: {
       !actor.isInstallationAdmin
     )
       fail(403, "Questa operazione richiede un amministratore di ForgIA.");
-    await db.query(`SET LOCAL search_path TO "${input.companySchema}",public`);
+    await db.query(`SET LOCAL search_path TO "${input.companySchema}"`);
     const system = systemRoleCatalog.find(
       (item) => item.id === input.roleId && item.scope === input.roleScope,
     );

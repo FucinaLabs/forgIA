@@ -49,16 +49,16 @@ async function verifyMigration(db: pg.Pool) {
       "forgia_audit",
     ])
       await client.query(
-        `CREATE TABLE fixed_role_fixture.${table} (LIKE public.${table} INCLUDING ALL)`,
+        `CREATE TABLE fixed_role_fixture.${table} (LIKE organization_default.${table} INCLUDING ALL)`,
       );
     await client.query(
       "CREATE VIEW fixed_role_fixture.forgia_project_participation AS SELECT project_id,person_id FROM fixed_role_fixture.forgia_project_person WHERE direct",
     );
     await client.query(
-      "INSERT INTO fixed_role_fixture.forgia_client_capability SELECT * FROM public.forgia_client_capability",
+      "INSERT INTO fixed_role_fixture.forgia_client_capability SELECT * FROM organization_default.forgia_client_capability",
     );
     await client.query(
-      "INSERT INTO fixed_role_fixture.forgia_project_capability SELECT * FROM public.forgia_project_capability",
+      "INSERT INTO fixed_role_fixture.forgia_project_capability SELECT * FROM organization_default.forgia_project_capability",
     );
     await client.query(
       "INSERT INTO fixed_role_fixture.forgia_client(id,name) VALUES($1,'Migration fixture')",

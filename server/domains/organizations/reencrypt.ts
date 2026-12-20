@@ -30,8 +30,8 @@ async function reencryptOrganizationDatabase(
   let updated = 0;
   await transaction(async (db) => {
     const smtpRows = (
-      await db.query<{ password: Buffer; scope: string | null }>(
-        `SELECT password_encrypted AS password, current_setting('forgia.organization_id', true) AS scope
+      await db.query<{ password: Buffer; scope: string }>(
+        `SELECT password_encrypted AS password, current_setting('forgia.organization_id') AS scope
          FROM forgia_smtp_settings
          WHERE id=1 AND password_encrypted IS NOT NULL
            AND ${staleEnvelopeSql("password_encrypted", 1)}
@@ -41,8 +41,8 @@ async function reencryptOrganizationDatabase(
     ).rows;
     for (const row of smtpRows) {
       if (!needsReencryption(row.password)) continue;
-      // Match exact AAD used by smtp.put.ts and getEffectiveSmtp() ("" on root/default org).
-      const scope = row.scope || "";
+      // Match exact AAD used by smtp.put.ts and getEffectiveSmtp().
+      const scope = row.scope;
       const next = encryptSmtp(decryptSmtp(row.password, scope), scope);
       await db.query(
         "UPDATE forgia_smtp_settings SET password_encrypted=$1 WHERE id=1",
@@ -223,18 +223,8 @@ export async function reencryptRotatedRecords(): Promise<number> {
       "SELECT id, schema_name FROM public.forgia_organization",
     )
   ).rows;
-  if (!companies.length) {
-    updated += await reencryptOrganizationDatabase(
-      root,
-      "00000000-0000-4000-8000-000000000001",
-    );
-    return updated;
-  }
   for (const company of companies) {
-    const db =
-      company.schema_name === "organization_default"
-        ? root
-        : getOrganizationDatabase(company.id, company.schema_name);
+    const db = getOrganizationDatabase(company.id, company.schema_name);
     updated += await reencryptOrganizationDatabase(db, company.id);
   }
   return updated;

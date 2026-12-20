@@ -174,7 +174,9 @@ Compose uses Linux, `/proc/self/fd` and Unix ownership. An installation-wide Pos
 
 Before upgrading, drain the scheduler, stop old workers, and back up the database, keys, `forgia-files`, `impl-workspaces` and `impl-sessions` together. Upgrade all services together. Migrations 063–065 add the identity sequence, version references and a scratch cleanup queue. Migration 066 binds queued work to the client and AI connection identities and revisions available at migration time. A later change of access or selected connection can pause execution. Check project access, MFA, repository identity and provider settings before resuming. Older checkouts and diffs retain their original paths until replaced. Older application versions cannot read new version references. For rollback after accepting new work, preserve the current volumes and restore a matching backup in isolation for reconciliation before resuming. Never retry a pending external push automatically.
 
-Workers still share a container, temporary filesystem and network access to `pi-control` and `pi-egress`. Keep untrusted builds on a dedicated host until process, resource and network isolation have also been validated.
+The supervisor checks Linux procfs after the agent exits, including cancellation and timeout. If a process with the assigned UID remains, the check fails, or the timeout grace period expires, the worker exits. Compose tears down the private PID namespace and restarts the service. Keep the worker's private PID namespace, init and restart policy. Never use host PID mode. A restart can interrupt delivery and briefly reduce capacity. A failed step may require an explicit resume.
+
+Steps still share a worker container, temporary filesystem and network access to `pi-control` and `pi-egress`. Keep untrusted builds on a dedicated host until process, resource and network isolation have also been validated.
 
 ### Implementation file exclusions
 

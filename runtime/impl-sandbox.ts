@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { chmod, lstat } from "node:fs/promises";
+import { chmod, lstat, readFile, readdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import type { ImplStepInput } from "./impl-contract.ts";
@@ -58,4 +58,32 @@ export async function grantStep(input: ImplStepInput, temp: string) {
       "--",
     ],
   };
+}
+
+// A detached command may outlive the agent and its process group. Only the
+// trusted supervisor reads procfs. Never signal a PID collected in a scan.
+async function hasStepProcess(sandboxId: number) {
+  for (const pid of await readdir("/proc")) {
+    if (!/^[0-9]+$/.test(pid)) continue;
+    let status: string;
+    try {
+      status = await readFile("/proc/" + pid + "/status", "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+      throw error;
+    }
+    const uid = /^Uid:\s+(\d+)/m.exec(status);
+    if (!uid) throw Error("step-process-unknown");
+    if (Number(uid[1]) === sandboxId) return true;
+  }
+  return false;
+}
+
+export async function assertStepStopped(sandboxId: number) {
+  // Allow init to reap short-lived children. Two samples reduce the chance
+  // of missing a process during turnover. This is not a per-step PID namespace.
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  for (let pass = 0; pass < 2; pass++) {
+    if (await hasStepProcess(sandboxId)) throw Error("step-process-remains");
+  }
 }

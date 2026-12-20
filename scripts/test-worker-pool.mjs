@@ -150,14 +150,40 @@ try {
     ),
   );
   assert.ok(!mounts.some((mount) => mount.Name?.endsWith("_impl-workspaces")));
-  docker([
+  const probe = [
     "exec",
     implWorkerId,
     ...launch.slice(0, -1),
     "--input-type=module",
     "-e",
     readFileSync("runtime/tests/implementation-step-probe.mjs", "utf8"),
-  ]);
+  ];
+  const restarts = () =>
+    Number(docker(["inspect", "--format", "{{.RestartCount}}", implWorkerId]));
+  const before = restarts();
+  const result = spawnSync("docker", [...probe, "orphan"], {
+    env,
+    timeout: 45000,
+    encoding: "utf8",
+  });
+  assert.ifError(result.error);
+  assert.match(result.stdout, /Detached probe started/);
+  assert.notEqual(
+    result.status,
+    0,
+    "a worker with a detached step process must not report success",
+  );
+  await until(() => restarts() > before);
+  await until(
+    () =>
+      docker([
+        "inspect",
+        "--format",
+        "{{.State.Health.Status}}",
+        implWorkerId,
+      ]) === "healthy",
+  );
+  docker(probe);
   const secretStat = JSON.parse(
     docker([
       "exec",

@@ -1,6 +1,7 @@
 import http from "node:http";
-import { grantStep } from "./impl-sandbox.ts";
+import { grantStep, assertStepStopped } from "./impl-sandbox.ts";
 import { spawn, type ChildProcess } from "node:child_process";
+import { chmodSync } from "node:fs";
 import { chmod, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -129,6 +130,38 @@ function writeStepNdjsonResult(
   endNdjson({ result });
 }
 
+// The Compose worker handles one step at a time in a private PID namespace.
+// On an unverifiable exit, retire it before a success response or reuse.
+// Exiting the supervised service lets container init end the whole namespace.
+function retireWorker(gate?: string): never {
+  // A cancelled attempt may already have been removed by the web service.
+  if (gate) {
+    try {
+      chmodSync(gate, 0o700);
+    } catch {
+      /* Do not delay namespace teardown. */
+    }
+  }
+  console.error("Implementation worker retired after incomplete step cleanup");
+  process.exit(1);
+}
+
+function checkOnExit(
+  agent: ChildProcess,
+  sandboxId: number,
+  retire: () => never,
+) {
+  return new Promise<void>((resolve) => {
+    agent.once("error", () => {
+      if (!agent.pid) resolve();
+    });
+    // Waiting for 'close' first could hang on an inherited pipe.
+    agent.once("exit", () => {
+      void assertStepStopped(sandboxId).then(resolve, retire);
+    });
+  });
+}
+
 async function handleStepRequest(
   request: http.IncomingMessage,
   response: http.ServerResponse,
@@ -141,12 +174,15 @@ async function handleStepRequest(
   stage = "starting";
   stepStartedAt = Date.now();
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let watchdog: ReturnType<typeof setTimeout> | undefined;
   let turnTmpDir: string | undefined;
   let gate: string | undefined;
+  let activeAgent: ChildProcess | undefined;
+  const retire = () => retireWorker(gate);
   const guard = createWorkerRequestGuard({
     request,
     response,
-    getChild: () => child,
+    getChild: () => activeAgent,
   });
 
   try {
@@ -162,6 +198,7 @@ async function handleStepRequest(
       stepTimeout,
     );
     timer = setTimeout(guard.cancel, effectiveTimeout);
+    watchdog = setTimeout(retire, effectiveTimeout + 5000);
     currentRole = parsed.data.role;
     turnTmpDir = await mkdtemp(join(tmpdir(), "forgia-impl-turn-"));
     const sandbox = await grantStep(parsed.data, turnTmpDir);
@@ -177,7 +214,8 @@ async function handleStepRequest(
         env: buildChildEnv(turnTmpDir, effectiveTimeout),
       },
     );
-    child = processChild;
+    child = activeAgent = processChild;
+    const stopped = checkOnExit(processChild, parsed.data.sandboxId, retire);
     response.writeHead(200, {
       "content-type": "application/x-ndjson",
       "cache-control": "no-store",
@@ -186,7 +224,7 @@ async function handleStepRequest(
       processChild,
       parsed.data,
       response,
-    );
+    ).finally(() => stopped);
     await chmod(gate, 0o700);
     gate = undefined;
     writeStepNdjsonResult(response, outcome, guard.isStopped());
@@ -206,7 +244,8 @@ async function handleStepRequest(
       turnTmpDir,
       prefixes: TEMP_PREFIXES,
     });
-    child = undefined;
+    clearTimeout(watchdog);
+    child = activeAgent = undefined;
     currentRole = null;
     stage = "starting";
     stepStartedAt = null;

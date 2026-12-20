@@ -44,8 +44,9 @@ async function step(sandboxId) {
   );
   return { ...grant, temp, repo, sandboxId };
 }
-const a = await step(2201);
-const b = await step(2202);
+const orphan = process.argv.includes("orphan");
+const a = await step(orphan ? 3201 : 2201);
+const b = await step(orphan ? 3202 : 2202);
 for (const [self, other] of [
   [a, b],
   [b, a],
@@ -102,7 +103,7 @@ await mkdir(gate, { mode: 0o700 });
 await mkdir(join(gate, repoId), { mode: 0o755 });
 const input = {
   stepId,
-  sandboxId: 2203,
+  sandboxId: orphan ? 2204 : 2203,
   implementationId: sessionKey,
   sessionKey,
   sessionEpoch: 1,
@@ -128,6 +129,23 @@ const input = {
   task: "Plan the fixture",
   context: { userFollowups: [], history: [] },
 };
+if (orphan) {
+  // Model a command reparented to init, outside the agent process group.
+  // This probe runs only inside the disposable worker PID namespace.
+  const sandbox = await step(input.sandboxId);
+  execFileSync("setpriv", [
+    ...sandbox.args,
+    process.execPath,
+    "--input-type=module",
+    "-e",
+    `
+     import {spawn} from "node:child_process";
+     const child=spawn("sleep",["45"],{stdio:"ignore",detached:true});
+     child.unref();
+  `,
+  ]);
+  console.log("Detached probe started");
+}
 const response = await fetch("http://impl-coordinator:4321/step", {
   method: "POST",
   headers: {

@@ -134,6 +134,19 @@ export async function verifyImplementationsBrowser(
       [implB],
     );
 
+    await db.query(
+      `INSERT INTO forgia_implementation_checkpoint
+       (id, implementation_id, job_id, seq, cycle, phase, status, summary, payload, created_at)
+       SELECT gen_random_uuid(), $1, $2, n, 1,
+         CASE n WHEN 501 THEN 'reviewer' ELSE 'planner' END,
+         CASE n WHEN 1 THEN 'aborted' WHEN 500 THEN 'failed' WHEN 501 THEN 'completed' ELSE 'started' END,
+         CASE n WHEN 501 THEN 'Revisione completata: changes_requested' ELSE '' END,
+         CASE n WHEN 501 THEN '{"verdict":"changes_requested"}' ELSE '{}' END::jsonb,
+         now() + n * interval '1 millisecond'
+       FROM generate_series(1,501) n`,
+      [implA, randomUUID()],
+    );
+
     await page.goto(`${base}/projects/${project.id}#implementations`);
     const search = page.getByLabel("Cerca nella tabella", { exact: true });
     await expect(
@@ -149,6 +162,39 @@ export async function verifyImplementationsBrowser(
 
     await expect(page.getByText("ui-a-msg-505", { exact: true })).toBeVisible();
     await expect(page.getByText("ui-a-msg-1", { exact: true })).toHaveCount(0);
+
+    const olderChecks = page.getByRole("button", {
+      name: "Carica checkpoint precedenti",
+    });
+    const aborted = page.getByText("Pianificatore · Annullata", {
+      exact: true,
+    });
+    await expect(aborted).toHaveCount(0);
+    await expect(
+      page.getByText("Sistema · Stato", { exact: true }).first(),
+    ).toBeVisible();
+    await expect(
+      page.getByText("Pianificatore · Fallita", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("Revisore · Completata", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("Correzioni richieste.", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText(/changes_requested/)).toHaveCount(0);
+    await olderChecks.click();
+    await expect(aborted).toHaveCount(1);
+    await expect(olderChecks).toHaveCount(0);
+    await expect(page.getByText("ui-a-msg-1", { exact: true })).toHaveCount(0);
+    const events = page.getByRole("article").filter({
+      hasText: /ui-a-msg-505|Pianificatore · Annullata|Correzioni richieste\./,
+    });
+    await expect(events).toHaveText([
+      /ui-a-msg-505/,
+      /Pianificatore · Annullata/,
+      /Correzioni richieste/,
+    ]);
 
     const loadOlder = page.getByRole("button", {
       name: "Carica messaggi precedenti",
@@ -180,6 +226,64 @@ export async function verifyImplementationsBrowser(
     );
     await expect(page.getByText("ui-a-msg-1", { exact: true })).toHaveCount(0);
     await expect(loadOlder).toHaveCount(0);
+
+    const queueId = randomUUID();
+    await insertImpl(queueId, "UI-3", "Ordine di avvio", "paused");
+    await expect(aborted).toHaveCount(0);
+    await expect(olderChecks).toHaveCount(0);
+    // Freeze first place without racing the scheduler or starting a real job.
+    const endpoint = new URL(
+      `/api/projects/${project.id}/implementations`,
+      base,
+    );
+    const matchesQueue = (url: URL) =>
+      (url.pathname === endpoint.pathname &&
+        url.searchParams.get("q") === "UI-3") ||
+      url.pathname === `${endpoint.pathname}/${queueId}`;
+    const queued = {
+      state: "queued",
+      activeJob: {
+        id: randomUUID(),
+        state: "queued",
+        queuePosition: 1,
+        queueLength: 2,
+      },
+    };
+    const [listResponse, detailResponse] = await Promise.all([
+      api.get(`${endpoint}?q=UI-3`, { headers }),
+      api.get(`${endpoint}/${queueId}`, { headers }),
+    ]);
+    assert.equal(listResponse.status(), 200);
+    assert.equal(detailResponse.status(), 200);
+    const list = await listResponse.json();
+    const detail = await detailResponse.json();
+    assert.equal(list.items[0].id, queueId);
+    Object.assign(list.items[0], queued);
+    Object.assign(detail, queued);
+    await page.route(matchesQueue, (route) =>
+      route.fulfill({
+        json:
+          new URL(route.request().url()).pathname === endpoint.pathname
+            ? list
+            : detail,
+      }),
+    );
+    try {
+      await page
+        .getByRole("button", { name: "Torna alle implementazioni" })
+        .click();
+      await search.fill("UI-3");
+      const row = page.getByRole("row").filter({ hasText: "Ordine di avvio" });
+      await expect(row).toContainText("Posizione indicativa 1");
+      await row.getByRole("button", { name: /UI-3 · Ordine di avvio/ }).click();
+      await expect(
+        page.getByText(
+          "Posizione indicativa 1. La posizione segue priorità e data di inserimento. Carico, quote e rinvii possono cambiare l’ordine di avvio.",
+        ),
+      ).toBeVisible();
+    } finally {
+      await page.unroute(matchesQueue);
+    }
   } finally {
     await db.query("DELETE FROM forgia_project WHERE client_id=$1", [
       client.id,

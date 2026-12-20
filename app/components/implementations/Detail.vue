@@ -10,8 +10,12 @@ import {
 import { formatActionError } from "~/utils/errors";
 import {
   implementationDiffKey,
+  implementationQueueLabel,
   implementationStatusMeta,
-  mergePaginatedMessages,
+  mergeTimelinePage,
+  checkpointMeta,
+  checkpointSummary,
+  timelineLabel,
   patchCheckLabel,
 } from "~/utils/implementations";
 
@@ -21,7 +25,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ back: []; deleted: [] }>();
 
-const { tx } = useAppLocale();
+const { tx, formatDate } = useAppLocale();
 const projectIdRef = toRef(props, "projectId");
 const implIdRef = toRef(props, "implementationId");
 const detailQuery = useImplementationDetail(projectIdRef, implIdRef);
@@ -51,10 +55,6 @@ const diffText = ref("");
 const diffLoading = ref(false);
 const diffError = ref("");
 const livePhase = ref("");
-const olderMessages = ref<ImplementationDetail["messages"]>([]);
-const olderMessagesHasMore = ref<boolean | null>(null);
-const loadingOlderMessages = ref(false);
-
 let streamAbort: AbortController | null = null;
 const request = useOrganizationFetch();
 
@@ -109,38 +109,74 @@ function repoDiffKey(repo: ImplementationRepoRecord): string {
   return implementationDiffKey(repo, data.value?.updatedAt);
 }
 
-const displayedMessages = computed(() =>
-  mergePaginatedMessages(olderMessages.value, data.value?.messages ?? []),
-);
-
-const hasOlderMessages = computed(() =>
-  olderMessagesHasMore.value !== null
-    ? olderMessagesHasMore.value
-    : Boolean(data.value?.messagesHasMore),
-);
-
-async function loadOlderMessages() {
-  const oldest = displayedMessages.value[0];
-  if (!oldest || loadingOlderMessages.value) return;
-  loadingOlderMessages.value = true;
-  try {
-    const res = await request<ImplementationDetail>(
-      `/api/projects/${props.projectId}/implementations/${props.implementationId}`,
-      { query: { beforeMessageSeq: oldest.seq, limit: 200 } },
-    );
-    const existing = new Set(olderMessages.value.map((m) => m.seq));
-    olderMessages.value = [
-      ...res.messages.filter((m) => !existing.has(m.seq)),
-      ...olderMessages.value,
-    ];
-    olderMessagesHasMore.value = res.messagesHasMore;
-  } catch (error) {
-    actionError.value = formatActionError(error);
-  } finally {
-    loadingOlderMessages.value = false;
+function timelinePage<K extends "messages" | "checkpoints">(
+  key: K,
+  cursor: "beforeMessageSeq" | "beforeCheckpointSeq",
+) {
+  type Entry = ImplementationDetail[K][number];
+  const older = shallowRef<Entry[]>([]);
+  const more = ref<boolean | null>(null);
+  const loading = ref(false);
+  const entries = computed(() =>
+    mergeTimelinePage<Entry>(older.value, data.value?.[key] ?? []),
+  );
+  const hasMore = computed(() => more.value ?? data.value?.[`${key}HasMore`]);
+  let pending: AbortController | undefined;
+  function reset() {
+    pending?.abort();
+    older.value = [];
+    more.value = null;
+    loading.value = false;
   }
+  watch([projectIdRef, implIdRef], reset);
+  onBeforeUnmount(reset);
+  async function load() {
+    const first = entries.value[0];
+    if (!first || loading.value) return;
+    const controller = new AbortController();
+    pending = controller;
+    loading.value = true;
+    try {
+      const res = await request<ImplementationDetail>(
+        `/api/projects/${props.projectId}/implementations/${props.implementationId}`,
+        {
+          query: { [cursor]: first.seq, limit: 200 },
+          signal: controller.signal,
+        },
+      );
+      if (controller.signal.aborted) return;
+      older.value = mergeTimelinePage<Entry>(res[key], entries.value);
+      more.value = res[`${key}HasMore`];
+    } catch (error) {
+      if (!controller.signal.aborted)
+        actionError.value = formatActionError(error);
+    } finally {
+      if (!controller.signal.aborted) loading.value = false;
+    }
+  }
+  return reactive({ entries, hasMore, loading, load });
 }
-
+const messages = timelinePage("messages", "beforeMessageSeq");
+const checkpoints = timelinePage("checkpoints", "beforeCheckpointSeq");
+const timeline = computed(() =>
+  [
+    ...messages.entries.map((entry) => ({
+      ...entry,
+      type: "message" as const,
+    })),
+    ...checkpoints.entries.map((entry) => ({
+      ...entry,
+      type: "checkpoint" as const,
+      meta: checkpointMeta(
+        entry,
+        data.value?.state === "running" &&
+          entry.jobId === data.value.activeJob?.id &&
+          entry.id === checkpoints.entries.at(-1)?.id,
+        tx,
+      ),
+    })),
+  ].sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+);
 watch(
   () => data.value?.revision,
   (revision) => {
@@ -163,8 +199,6 @@ watch(
     diffText.value = "";
     diffError.value = "";
     livePhase.value = "";
-    olderMessages.value = [];
-    olderMessagesHasMore.value = null;
   },
 );
 
@@ -461,7 +495,9 @@ function downloadPatchUrl(repo: ImplementationRepoRecord) {
           :icon="statusMeta(data.state).icon"
         >
           {{ statusMeta(data.state).label }}
-          <template v-if="livePhase"> · {{ livePhase }}</template>
+          <template v-if="livePhase">
+            · {{ timelineLabel(livePhase, tx) }}</template
+          >
         </AppStatusBadge>
         <AppStatusBadge status="neutral" icon="i-lucide-repeat">
           {{ tx("Cicli") }} {{ data.cycleCount }}/{{ data.maxReviewCycles }}
@@ -575,7 +611,12 @@ function downloadPatchUrl(repo: ImplementationRepoRecord) {
             v-if="data.activeJob?.queuePosition"
             class="ds-type-metadata ds-text-muted"
           >
-            {{ tx("Posizione in coda") }}: #{{ data.activeJob.queuePosition }}
+            {{ implementationQueueLabel(data.activeJob.queuePosition, tx) }}.
+            {{
+              tx(
+                "La posizione segue priorità e data di inserimento. Carico, quote e rinvii possono cambiare l’ordine di avvio.",
+              )
+            }}
           </span>
           <span v-if="data.usage" class="ds-type-metadata ds-text-muted">
             {{ tx("Token") }}: {{ data.usage.input + data.usage.cacheRead }} in
@@ -732,32 +773,66 @@ function downloadPatchUrl(repo: ImplementationRepoRecord) {
 
       <AppSection :title="tx('Timeline agenti e checkpoint')">
         <div class="flex flex-col ds-gap-compact">
-          <div v-if="hasOlderMessages" class="flex justify-start">
+          <div
+            v-if="messages.hasMore || checkpoints.hasMore"
+            class="flex flex-wrap ds-gap-compact"
+          >
             <UButton
+              v-if="messages.hasMore"
               variant="outline"
               color="neutral"
               size="sm"
-              :loading="loadingOlderMessages"
-              @click="loadOlderMessages"
+              :loading="messages.loading"
+              @click="messages.load"
+              >{{ tx("Carica messaggi precedenti") }}</UButton
             >
-              {{ tx("Carica messaggi precedenti") }}
-            </UButton>
+            <UButton
+              v-if="checkpoints.hasMore"
+              variant="outline"
+              color="neutral"
+              size="sm"
+              :loading="checkpoints.loading"
+              @click="checkpoints.load"
+              >{{ tx("Carica checkpoint precedenti") }}</UButton
+            >
           </div>
-          <div
-            v-for="msg in displayedMessages"
-            :key="msg.id"
+          <article
+            v-for="entry in timeline"
+            :key="entry.id"
             class="ds-card ds-stack-related"
           >
             <div class="flex flex-wrap items-center ds-gap-compact">
-              <AppStatusBadge status="neutral" icon="i-lucide-bot">
-                {{ msg.role }} · {{ msg.kind }}
-              </AppStatusBadge>
-              <span class="ds-type-metadata ds-text-muted">
-                {{ tx("Ciclo") }} {{ msg.cycle }}
-              </span>
+              <AppStatusBadge
+                v-if="entry.type === 'message'"
+                status="neutral"
+                icon="i-lucide-bot"
+                >{{ timelineLabel(entry.role, tx) }} ·
+                {{ timelineLabel(entry.kind, tx) }}</AppStatusBadge
+              >
+              <AppStatusBadge
+                v-else
+                :status="entry.meta.status"
+                :icon="entry.meta.icon"
+                >{{ timelineLabel(entry.phase, tx) }} ·
+                {{ entry.meta.label }}</AppStatusBadge
+              >
+              <span class="ds-type-metadata ds-text-muted"
+                >{{ tx("Ciclo") }} {{ entry.cycle }}</span
+              >
+              <time
+                class="ds-type-metadata ds-text-muted"
+                :datetime="entry.createdAt"
+                >{{ formatDate(entry.createdAt) }}</time
+              >
             </div>
-            <AppMarkdown :text="msg.content" />
-          </div>
+            <AppMarkdown
+              v-if="entry.type === 'message'"
+              :text="entry.content"
+            />
+            <p v-else-if="entry.status !== 'started'" class="ds-type-body">
+              {{ checkpointSummary(entry, tx) }}
+            </p>
+          </article>
         </div>
       </AppSection>
 

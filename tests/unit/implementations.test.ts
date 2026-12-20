@@ -1,3 +1,4 @@
+import { translateMessage } from "../../shared/i18n/messages.ts";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -18,8 +19,12 @@ import {
   type ImplementationRepoRecord,
 } from "../../shared/schemas/implementations.ts";
 import {
+  implementationQueueLabel,
   implementationDiffKey,
-  mergePaginatedMessages,
+  mergeTimelinePage,
+  checkpointMeta,
+  checkpointSummary,
+  timelineLabel,
 } from "../../app/utils/implementations.ts";
 import {
   emitImplementationEvent,
@@ -402,7 +407,7 @@ test("regression (Bug #7): encrypted diff artifacts roundtrip and delete cleanly
   await assert.rejects(() => readEncryptedDiffArtifact(UUID_1, UUID_2, UUID_3));
 });
 
-test("regression (Sol #5 & #6): implementationDiffKey invalidates on updates and mergePaginatedMessages deduplicates", () => {
+test("regression (Sol #5 & #6): implementationDiffKey invalidates on updates and mergeTimelinePage deduplicates", () => {
   const baseRepo: ImplementationRepoRecord = {
     id: UUID_1,
     repositoryId: UUID_2,
@@ -470,7 +475,7 @@ test("regression (Sol #5 & #6): implementationDiffKey invalidates on updates and
     metadata: {},
     createdAt: "2026-01-01T00:00:00.000Z",
   });
-  const merged = mergePaginatedMessages(
+  const merged = mergeTimelinePage(
     [mkMsg(1), mkMsg(2), mkMsg(3)],
     [mkMsg(3), mkMsg(4), mkMsg(5)],
   );
@@ -632,4 +637,62 @@ test("an overflowing stream fails closed while the initial snapshot is pending",
     },
   });
   assert.equal(ended, 1);
+});
+
+test("even first place in the implementation queue is indicative", () => {
+  for (const [locale, expected] of [
+    ["it", "Posizione indicativa 1"],
+    ["en", "Approximate position 1"],
+  ] as const) {
+    assert.equal(
+      implementationQueueLabel(1, (key, params) =>
+        translateMessage(locale, key, params),
+      ),
+      expected,
+    );
+  }
+});
+
+test("timeline localizes agent, event and checkpoint outcomes without exposing codes", () => {
+  const en = (key: string) => translateMessage("en", key);
+  const cp = {
+    id: "a",
+    jobId: "j",
+    seq: 1,
+    cycle: 1,
+    phase: "reviewer",
+    status: "completed",
+    createdAt: "2026-01-01T00:00:00Z",
+    summary: "Revisione completata: changes_requested",
+    payload: { verdict: "changes_requested" },
+  } as const;
+  assert.equal(timelineLabel("reviewer", en), "Reviewer");
+  assert.equal(timelineLabel("correction_request", en), "Correction request");
+  assert.equal(checkpointSummary(cp, en), "Changes requested.");
+  assert.equal(checkpointMeta(cp, false, en).status, "success");
+  const started = { ...cp, status: "started" } as const;
+  assert.equal(checkpointMeta(started, true, en).label, "In progress");
+  assert.equal(checkpointMeta(started, false, en).label, "Started");
+  assert.equal(
+    checkpointMeta({ ...cp, status: "failed" }, false, en).status,
+    "error",
+  );
+  assert.equal(
+    checkpointMeta({ ...cp, status: "aborted" }, false, en).label,
+    "Cancelled",
+  );
+  assert.equal(
+    checkpointMeta(
+      {
+        ...cp,
+        phase: "verify",
+        status: "aborted",
+        summary: "Controllo Git disattivato.",
+      },
+      false,
+      en,
+    ).label,
+    "Disabled",
+  );
+  assert.deepEqual(mergeTimelinePage([cp], [started]), [started]);
 });

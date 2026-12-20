@@ -6,7 +6,10 @@ import type {
 } from "#shared/schemas/implementations";
 import { implementationStateSchema } from "#shared/schemas/implementations";
 import { formatActionError } from "~/utils/errors";
-import { implementationStatusMeta } from "~/utils/implementations";
+import {
+  implementationQueueLabel,
+  implementationStatusMeta,
+} from "~/utils/implementations";
 
 const props = defineProps<{
   project: { id: string; state: string; capabilities: string[] };
@@ -167,7 +170,13 @@ defineExpose({
                 row.original.activeJob?.queuePosition
               "
             >
-              (#{{ row.original.activeJob.queuePosition }})
+              ·
+              {{
+                implementationQueueLabel(
+                  row.original.activeJob.queuePosition,
+                  tx,
+                )
+              }}
             </template>
           </AppStatusBadge>
         </template>

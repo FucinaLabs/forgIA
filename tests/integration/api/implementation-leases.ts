@@ -1,8 +1,16 @@
+import { cleanupRetiredSteps } from "../../../server/domains/implementations/step-workspace";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { once } from "node:events";
 import { createServer, type ServerResponse } from "node:http";
-import { mkdir, writeFile } from "node:fs/promises";
+import {
+  access,
+  mkdir,
+  open,
+  readFile,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type pg from "pg";
@@ -14,6 +22,10 @@ import {
   type JobLease,
 } from "../../../server/domains/implementations/lease";
 import { cancelImplementation } from "../../../server/domains/implementations/service";
+import { implementationWorkspacePath } from "../../../server/domains/repositories/git-workspace";
+import { prepareReviewedPublication } from "../../../server/domains/implementations/review";
+import { readEncryptedDiffArtifact } from "../../../server/domains/implementations/artifact-storage";
+import type { StoredImplementationRepoRow } from "../../../server/domains/implementations/store";
 import type { ImplStepInput } from "../../../shared/schemas/implementations";
 
 type Fixture = { impl: string; job: string; workspace: string; link: string };
@@ -84,6 +96,37 @@ export async function verifyLeaseFencing(
     assert.ok(first.input.repositories[0]?.path.includes(projectId));
     return { ...first, done };
   };
+  const delegate = async (step: Step, done: Promise<unknown>) => {
+    const incoming = waiting.promise;
+    step.response.end(
+      JSON.stringify({
+        role: "supervisor",
+        decision: {
+          action: "delegate",
+          targetRole: "coder",
+          task: "fixture",
+          rationale: "test",
+        },
+        skillVersion: "a".repeat(64),
+      }),
+    );
+    const coder = await Promise.race([
+      incoming,
+      done.then(() => {
+        throw Error("missing coder step");
+      }),
+    ]);
+    assert.equal(coder.input.role, "coder");
+    return coder;
+  };
+  const submit = (step: Step) =>
+    step.response.end(
+      JSON.stringify({
+        role: "coder",
+        summary: "applied",
+        skillVersion: "a".repeat(64),
+      }),
+    );
   const complete = (step: Step, summary: string) =>
     step.response.end(
       JSON.stringify({
@@ -112,6 +155,17 @@ export async function verifyLeaseFencing(
     const { job, impl } = await create();
     const a = await run();
     const old = await state(impl);
+    const scratch = join(
+      process.env.FORGIA_IMPL_WORKSPACES_DIR! + "-steps",
+      a.input.repositories[0]!.path,
+    );
+    await db.query(
+      "UPDATE public.forgia_implementation_step_cleanup SET next_attempt_at=now() WHERE job_id=$1",
+      [job],
+    );
+    await cleanupRetiredSteps();
+    await access(scratch);
+
     const lease = (
       await db.query<JobLease>(
         "SELECT * FROM public.forgia_implementation_job WHERE id=$1",
@@ -164,6 +218,14 @@ export async function verifyLeaseFencing(
     const successor = await state(impl);
     assert.notEqual(successor.lease_token, old.lease_token);
     await assert.rejects(renewLease(lease, signal), /lease-lost/);
+    const stagedFile = (step: Step) =>
+      join(
+        process.env.FORGIA_IMPL_WORKSPACES_DIR! + "-steps",
+        step.input.repositories[0]!.path,
+        "a.txt",
+      );
+    await writeFile(stagedFile(a), "uncommitted A");
+    const contentB = await readFile(stagedFile(b), "utf8");
     complete(a, "late result from A");
     await a.done;
     const after = await state(impl);
@@ -174,6 +236,18 @@ export async function verifyLeaseFencing(
       successor,
       "A cannot change B's running state or history",
     );
+    assert.equal(
+      contentB,
+      "base\n",
+      "A's stale writes cannot change B's workspace",
+    );
+    assert.notEqual(
+      a.input.repositories[0]?.path,
+      b.input.repositories[0]?.path,
+    );
+    assert.notEqual(a.input.sandboxId, b.input.sandboxId);
+    await assert.rejects(access(stagedFile(a)), { code: "ENOENT" });
+    await assert.rejects(access(stagedFile(b)), { code: "ENOENT" });
     const final = await state(impl);
     assert.equal(final.latest_summary, "result from B");
     assert.equal(final.job_state, "completed");
@@ -181,6 +255,121 @@ export async function verifyLeaseFencing(
     assert.equal(final.lease_token, null);
     assert.notEqual(a.input.sessionEpoch, b.input.sessionEpoch);
 
+    const coded = await create();
+    const displaced = await run();
+    const lateCoder = await delegate(displaced, displaced.done);
+    await writeFile(stagedFile(lateCoder), "work by expired coder");
+    await expire(coded.job);
+    await recoverExpiredLeases();
+    await db.query(
+      "UPDATE public.forgia_implementation_job SET retry_after=NULL WHERE id=$1",
+      [coded.job],
+    );
+    const current = await run();
+    const coder = await delegate(current, current.done);
+    assert.equal(await readFile(stagedFile(coder), "utf8"), "base\n");
+    const beforeLate = await state(coded.impl);
+    submit(lateCoder);
+    await displaced.done;
+    assert.deepEqual(await state(coded.impl), beforeLate);
+    assert.equal(
+      (
+        await db.query(
+          "SELECT workspace_generation FROM forgia_implementation_repo WHERE id=$1",
+          [coded.link],
+        )
+      ).rows[0].workspace_generation,
+      null,
+    );
+    await writeFile(stagedFile(coder), "accepted B\n");
+    await symlink(token, join(stagedFile(coder), "..", "untrusted-link"));
+    const retained = await open(stagedFile(coder), "r+");
+    const next = waiting.promise;
+    submit(coder);
+    const supervisor = await Promise.race([
+      next,
+      current.done.then(() => {
+        throw Error("coder did not checkpoint");
+      }),
+    ]);
+    await retained.write("late FD", 0, "utf8");
+    await retained.close();
+    assert.equal(
+      await readFile(stagedFile(supervisor), "utf8"),
+      "accepted B\n",
+    );
+    await assert.rejects(
+      access(join(stagedFile(supervisor), "..", "untrusted-link")),
+      { code: "ENOENT" },
+    );
+    complete(supervisor, "done");
+    await current.done;
+    const link = (
+      await db.query<StoredImplementationRepoRow>(
+        "SELECT * FROM forgia_implementation_repo WHERE id=$1",
+        [coded.link],
+      )
+    ).rows[0]!;
+    assert.equal(link.workspace_generation, coder.input.stepId);
+    assert.ok(link.diff_artifact_id);
+    const org = process.env.TEST_ORG_ID!;
+    assert.match(
+      await readEncryptedDiffArtifact(
+        org,
+        coded.impl,
+        link.id,
+        link.diff_artifact_id,
+      ),
+      /accepted B/,
+    );
+    const committed = implementationWorkspacePath(
+      org,
+      projectId,
+      coded.impl,
+      repoId,
+      link.workspace_generation,
+    );
+    assert.equal(
+      await readFile(join(committed, "a.txt"), "utf8"),
+      "accepted B\n",
+    );
+    const publish = await prepareReviewedPublication(
+      org,
+      projectId,
+      coded.impl,
+      [link],
+      "forgia/review",
+      "checked",
+    );
+    assert.ok(publish.commits?.get(link.id));
+    assert.equal(
+      await readFile(join(coded.workspace, "a.txt"), "utf8"),
+      "base\n",
+    );
+    // A coordinator crash may strand scratch entries after their job ends.
+    const orphan = crypto.randomUUID();
+    const path = join(
+      process.env.FORGIA_IMPL_WORKSPACES_DIR! + "-steps",
+      org,
+      projectId,
+      orphan,
+    );
+    await mkdir(path, { mode: 0o700 });
+    await db.query(
+      "INSERT INTO public.forgia_implementation_step_cleanup(step_id,organization_id,project_id,job_id,attempt,next_attempt_at) VALUES($1,$2,$3,$4,1,now())",
+      [orphan, org, projectId, coded.job],
+    );
+    await cleanupRetiredSteps();
+    await assert.rejects(access(path), { code: "ENOENT" });
+    await access(committed);
+    assert.equal(
+      (
+        await db.query(
+          "SELECT * FROM public.forgia_implementation_step_cleanup",
+        )
+      ).rowCount,
+      0,
+    );
     const cancelled = await create();
     const active = await run();
     await cancelImplementation(

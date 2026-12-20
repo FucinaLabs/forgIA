@@ -160,6 +160,11 @@ function readConfig() {
     ),
     implementation: {
       coordinatorUrl: process.env.FORGIA_IMPL_COORDINATOR_URL,
+      stepsDir:
+        process.env.FORGIA_IMPL_STEPS_DIR ||
+        (process.env.FORGIA_IMPL_WORKSPACES_DIR
+          ? process.env.FORGIA_IMPL_WORKSPACES_DIR + "-steps"
+          : "/var/lib/forgia/impl-steps"),
       workspacesDir:
         process.env.FORGIA_IMPL_WORKSPACES_DIR ||
         "/var/lib/forgia/impl-workspaces",

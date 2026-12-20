@@ -58,6 +58,7 @@ services:
       FORGIA_REPOS_DIR: /var/lib/forgia/repos
       FORGIA_FILES_DIR: /var/lib/forgia/files
       FORGIA_IMPL_WORKSPACES_DIR: /var/lib/forgia/impl-workspaces
+      FORGIA_IMPL_STEPS_DIR: /var/lib/forgia/impl-steps
       FORGIA_IMPL_WORKERS: ${FORGIA_IMPL_WORKERS:-1}
       FORGIA_IMPL_MAX_CONCURRENT_PER_ORG: ${FORGIA_IMPL_MAX_CONCURRENT_PER_ORG:-2}
       FORGIA_IMPL_MAX_CONCURRENT_PER_USER: ${FORGIA_IMPL_MAX_CONCURRENT_PER_USER:-1}
@@ -80,6 +81,7 @@ services:
       - pi-repos:/var/lib/forgia/repos
       - forgia-files:/var/lib/forgia/files
       - impl-workspaces:/var/lib/forgia/impl-workspaces
+      - impl-steps:/var/lib/forgia/impl-steps
     networks: [default, pi-control]
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
@@ -214,7 +216,6 @@ services:
       FORGIA_IMPL_STEP_TIMEOUT_MS: ${FORGIA_IMPL_STEP_TIMEOUT_MS:-900000}
       FORGIA_IMPL_MAX_TOOL_CALLS: ${FORGIA_IMPL_MAX_TOOL_CALLS:-150}
       FORGIA_IMPL_WORKSPACES_DIR: /workspaces
-      FORGIA_IMPL_SANDBOX_UID: "1001"
       FORGIA_PI_TOKEN_PREVIOUS: ${FORGIA_PI_TOKEN_PREVIOUS:-}
       PI_OFFLINE: "1"
     user: "0:0"
@@ -242,7 +243,7 @@ services:
       - /tmp:rw,nosuid,nodev,size=${FORGIA_IMPL_WORKER_TMP_MB:-512}m,mode=1777
     volumes:
       - pi-token:/run/secrets:ro
-      - impl-workspaces:/workspaces
+      - impl-steps:/workspaces
     networks: [pi-control, pi-egress]
     depends_on:
       runtime-secret:
@@ -295,7 +296,6 @@ services:
       FORGIA_IMPL_WORKERS: ${FORGIA_IMPL_WORKERS:-1}
       FORGIA_IMPL_STEP_TIMEOUT_MS: ${FORGIA_IMPL_STEP_TIMEOUT_MS:-900000}
       FORGIA_SESSIONS_DIR: /sessions
-      FORGIA_IMPL_WORKSPACES_DIR: /workspaces
       FORGIA_SESSION_ENCRYPTION_KEY: ${FORGIA_SESSION_ENCRYPTION_KEY:-${BETTER_AUTH_SECRET}}
       FORGIA_SESSION_KEY_ID: ${FORGIA_SESSION_KEY_ID:-k1}
       FORGIA_SESSION_PREVIOUS_KEYS: "${FORGIA_SESSION_PREVIOUS_KEYS:-}"
@@ -303,7 +303,6 @@ services:
     volumes:
       - pi-token:/run/secrets:ro
       - impl-sessions:/sessions
-      - impl-workspaces:/workspaces:ro
     networks: [pi-control]
     depends_on:
       runtime-secret:
@@ -349,6 +348,7 @@ volumes:
   pi-repos:
   pi-sessions:
   impl-workspaces:
+  impl-steps:
   impl-sessions:
   forgia-files:
 

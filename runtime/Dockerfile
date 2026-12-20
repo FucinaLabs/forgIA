@@ -37,7 +37,7 @@ CMD ["node", "worker-server.ts"]
 FROM node:26.13.1-bookworm-slim AS impl-worker-server
 RUN apt-get update && apt-get install -y --no-install-recommends git ripgrep ca-certificates && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 1001 --gid 1000 --no-create-home --shell /usr/sbin/nologin sandbox \
-    && mkdir -p /workspaces && chown node:node /workspaces && chmod 2775 /workspaces
+    && mkdir -p /workspaces && chown node:node /workspaces && chmod 0711 /workspaces
 WORKDIR /app/runtime
 ENV NODE_ENV=production PI_CODING_AGENT_DIR=/tmp/pi PI_OFFLINE=1
 COPY --from=dependencies /app/node_modules /app/node_modules

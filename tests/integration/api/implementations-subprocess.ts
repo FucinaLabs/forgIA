@@ -903,7 +903,35 @@ async function main() {
       true,
     );
     assert.match(
-      await readEncryptedDiffArtifact(orgId, diffImpl, diffRepoRow),
+      await readEncryptedDiffArtifact(
+        orgId,
+        diffImpl,
+        diffRepoRow,
+        repoSnapshot.diff_artifact_id,
+      ),
+      /changed/,
+    );
+    const previousArtifact = repoSnapshot.diff_artifact_id;
+    assert.ok(previousArtifact);
+    await writeFile(join(diffWs, "a.txt"), "uncommitted artifact\n");
+    await assert.rejects(
+      captureDiffSnapshots(db, diffJob, [repoSnapshot], policy, async () => {
+        throw Error("failed checkpoint");
+      }),
+      /failed checkpoint/,
+    );
+    const stillCurrent = await db.query(
+      "SELECT diff_artifact_id FROM forgia_implementation_repo WHERE id=$1",
+      [diffRepoRow],
+    );
+    assert.equal(stillCurrent.rows[0].diff_artifact_id, previousArtifact);
+    assert.match(
+      await readEncryptedDiffArtifact(
+        orgId,
+        diffImpl,
+        diffRepoRow,
+        previousArtifact,
+      ),
       /changed/,
     );
     await writeFile(join(diffWs, "a.txt"), "base\n");
@@ -918,7 +946,7 @@ async function main() {
       false,
     );
     await assert.rejects(() =>
-      readEncryptedDiffArtifact(orgId, diffImpl, diffRepoRow),
+      readEncryptedDiffArtifact(orgId, diffImpl, diffRepoRow, previousArtifact),
     );
 
     await writeFile(join(diffWs, "private.env"), "fixture-private");

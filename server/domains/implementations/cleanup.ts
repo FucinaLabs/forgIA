@@ -1,3 +1,4 @@
+import { cleanupRetiredSteps } from "./step-workspace";
 import { getOrganizationDatabase, getRootDatabase } from "../../lib/database";
 import { removeImplementationWorkspace } from "../repositories/git-workspace";
 import { deleteEncryptedImplementationArtifacts } from "./artifact-storage";
@@ -173,6 +174,16 @@ async function cleanupOrganizationImplementations(org: {
 }
 
 export async function cleanupImplementations(): Promise<void> {
+  await cleanupRetiredSteps().catch((error) =>
+    recordDiagnostic({
+      source: "server",
+      kind: "handled",
+      event: "impl-cleanup-failed",
+      operation: { area: "database", name: "cleanup.implementation-steps" },
+      organizationId: null,
+      error,
+    }),
+  );
   const orgs = (
     await getRootDatabase().query<{ id: string; schema_name: string }>(
       "SELECT id, schema_name FROM public.forgia_organization ORDER BY id",

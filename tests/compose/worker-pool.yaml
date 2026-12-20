@@ -5,8 +5,12 @@ services:
     cpus: 1
   impl-worker:
     image: forgia-impl-worker:pool-test
+    environment:
+      FORGIA_PI_FIXTURE: "1"
   impl-coordinator:
     image: forgia-impl-coordinator:pool-test
+    environment:
+      FORGIA_PI_FIXTURE: "1"
   forgia:
     image: forgia:pool-test
   ai-worker:

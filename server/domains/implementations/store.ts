@@ -86,6 +86,8 @@ export interface StoredImplementationRepoRow {
   pushed_at: Date | null;
   diff_stats: ImplementationRepoRecord["diffStats"];
   has_diff_artifact: boolean;
+  workspace_generation: string | null;
+  diff_artifact_id: string | null;
   last_error_code: string | null;
   has_saved_credential?: boolean;
   visibility?: "public" | "private" | null;

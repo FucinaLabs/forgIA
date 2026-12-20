@@ -22,14 +22,21 @@ function artifactAad(orgId: string, implementationId: string, name: string) {
   return `${orgId}:${implementationId}:${name}`;
 }
 
+function diffName(repoRowId: string, version?: string | null) {
+  assertUuid(repoRowId, "repoRowId");
+  if (!version) return `diff-${repoRowId}`;
+  assertUuid(version, "artifactVersion");
+  return `diff-${repoRowId}-${version}`;
+}
+
 export function writeEncryptedDiffArtifact(
   orgId: string,
   implementationId: string,
   repoRowId: string,
   diffText: string,
+  version?: string,
 ) {
-  assertUuid(repoRowId, "repoRowId");
-  const name = `diff-${repoRowId}`;
+  const name = diffName(repoRowId, version);
   return writeEncryptedStorageFile(
     artifactSegments(orgId, implementationId, name),
     "implementation-artifact",
@@ -42,9 +49,9 @@ export async function readEncryptedDiffArtifact(
   orgId: string,
   implementationId: string,
   repoRowId: string,
+  version?: string | null,
 ): Promise<string> {
-  assertUuid(repoRowId, "repoRowId");
-  const name = `diff-${repoRowId}`;
+  const name = diffName(repoRowId, version);
   const buffer = await readEncryptedStorageFile(
     artifactSegments(orgId, implementationId, name),
     "implementation-artifact",
@@ -57,9 +64,9 @@ export function deleteEncryptedDiffArtifact(
   orgId: string,
   implementationId: string,
   repoRowId: string,
+  version?: string | null,
 ) {
-  assertUuid(repoRowId, "repoRowId");
-  const name = `diff-${repoRowId}`;
+  const name = diffName(repoRowId, version);
   return deleteStorageFile(artifactSegments(orgId, implementationId, name));
 }
 

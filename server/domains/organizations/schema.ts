@@ -57,6 +57,7 @@ export function configureOrganizationMigrations(
     "058_implementations.sql",
     "060_implementation_unlimited_retention.sql",
     "062_implementation_repository_source.sql",
+    "064_implementation_workspace_versions.sql",
   ]);
   expectedBusinessMigrations = companyNames.size;
   const installationNames = new Set([
@@ -77,6 +78,8 @@ export function configureOrganizationMigrations(
     "057_monitor_settings.sql",
     "059_implementation_queue.sql",
     "061_implementation_job_queue_timeout.sql",
+    "063_implementation_step_identity.sql",
+    "065_implementation_step_cleanup.sql",
   ]);
   if (
     migrations.some(

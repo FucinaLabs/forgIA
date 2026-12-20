@@ -24,6 +24,7 @@ ENV NODE_ENV=production \
     PORT=3000
 
 RUN mkdir -p /var/lib/forgia/repos /var/lib/forgia/files /var/lib/forgia/impl-workspaces && chown node:node /var/lib/forgia/repos /var/lib/forgia/files /var/lib/forgia/impl-workspaces
+RUN install -d -o node -g node -m 0711 /var/lib/forgia/impl-steps
 COPY --from=build --chown=node:node /app/.output ./.output
 
 USER node

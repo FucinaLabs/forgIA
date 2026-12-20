@@ -748,8 +748,11 @@ export async function updateImplementationBranch(
       );
     }
     const repoIds = (
-      await db.query<{ repository_id: string | null }>(
-        "SELECT repository_id FROM forgia_implementation_repo WHERE implementation_id = $1",
+      await db.query<{
+        repository_id: string | null;
+        workspace_generation: string | null;
+      }>(
+        "SELECT repository_id,workspace_generation FROM forgia_implementation_repo WHERE implementation_id = $1",
         [implementationId],
       )
     ).rows;
@@ -762,6 +765,7 @@ export async function updateImplementationBranch(
           projectId,
           implementationId,
           repo.repository_id,
+          repo.workspace_generation,
         );
         if (await workspaceExists(wsDir)) {
           await switchWorkspaceBranch(wsDir, input.branchName);
@@ -861,9 +865,10 @@ export async function getImplementationDiff(
         id: string;
         repository_name: string;
         has_diff_artifact: boolean;
+        diff_artifact_id: string | null;
         diff_stats: { diffDigest?: string } | null;
       }>(
-        `SELECT id, repository_name, has_diff_artifact, diff_stats
+        `SELECT id, repository_name, has_diff_artifact,diff_artifact_id, diff_stats
          FROM forgia_implementation_repo
          WHERE implementation_id = $1 AND (repository_id = $2 OR id = $2)`,
         [implementationId, repositoryId],
@@ -884,6 +889,7 @@ export async function getImplementationDiff(
     info.orgId,
     implementationId,
     info.repo.id,
+    info.repo.diff_artifact_id,
   );
   if (
     info.repo.diff_stats?.diffDigest &&

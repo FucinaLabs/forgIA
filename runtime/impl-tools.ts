@@ -169,7 +169,7 @@ export function killProcessTree(pid: number | undefined): void {
 }
 
 export async function normalizeWorkspaceModes(dir: string): Promise<void> {
-  // Ensure files/directories created by sandbox UID 1001 stay group-writable/readable by ForgIA (gid 1000)
+  // Ensure files/directories created by the step UID stay group-writable/readable by ForgIA (gid 1000)
   // so diff/commit and cleanup never fail with EACCES even if a script ran chmod 0700 or mkdir -m 0755.
   const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
   for (const entry of entries) {

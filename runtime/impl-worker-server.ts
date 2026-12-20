@@ -1,4 +1,5 @@
 import http from "node:http";
+import { grantStep } from "./impl-sandbox.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 import { chmod, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -141,6 +142,7 @@ async function handleStepRequest(
   stepStartedAt = Date.now();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let turnTmpDir: string | undefined;
+  let gate: string | undefined;
   const guard = createWorkerRequestGuard({
     request,
     response,
@@ -162,35 +164,19 @@ async function handleStepRequest(
     timer = setTimeout(guard.cancel, effectiveTimeout);
     currentRole = parsed.data.role;
     turnTmpDir = await mkdtemp(join(tmpdir(), "forgia-impl-turn-"));
-    // Drop the worker child (and any coder bash commands) to an unprivileged sandbox UID with zero
-    // effective/permitted/inheritable/ambient capabilities so it cannot read
-    // /run/secrets/pi-runtime-token (1000:1000 0600), read /proc/<server-pid>/environ, or escalate back.
+    const sandbox = await grantStep(parsed.data, turnTmpDir);
+    gate = sandbox.gate;
+    if (guard.isStopped()) throw Error("aborted");
     const workerScript = new URL("impl-worker.ts", import.meta.url).pathname;
-    const sandboxUid = process.env.FORGIA_IMPL_SANDBOX_UID?.trim();
-    const useSandbox =
-      Boolean(sandboxUid) &&
-      /^\d+$/.test(sandboxUid!) &&
-      Number(sandboxUid) > 1000;
-    if (useSandbox) await chmod(turnTmpDir, 0o770);
-    const spawnCmd = useSandbox ? "setpriv" : process.execPath;
-    const spawnArgs = useSandbox
-      ? [
-          `--reuid=${sandboxUid}`,
-          "--regid=1000",
-          "--clear-groups",
-          "--inh-caps=-all",
-          "--ambient-caps=-all",
-          "--bounding-set=-all",
-          "--",
-          process.execPath,
-          workerScript,
-        ]
-      : [workerScript];
-    const processChild = spawn(spawnCmd, spawnArgs, {
-      stdio: ["pipe", "pipe", "ignore"],
-      detached: true,
-      env: buildChildEnv(turnTmpDir, effectiveTimeout),
-    });
+    const processChild = spawn(
+      "setpriv",
+      [...sandbox.args, process.execPath, workerScript],
+      {
+        stdio: ["pipe", "pipe", "ignore"],
+        detached: true,
+        env: buildChildEnv(turnTmpDir, effectiveTimeout),
+      },
+    );
     child = processChild;
     response.writeHead(200, {
       "content-type": "application/x-ndjson",
@@ -201,6 +187,8 @@ async function handleStepRequest(
       parsed.data,
       response,
     );
+    await chmod(gate, 0o700);
+    gate = undefined;
     writeStepNdjsonResult(response, outcome, guard.isStopped());
   } catch {
     stepsFailed += 1;
@@ -212,6 +200,7 @@ async function handleStepRequest(
         JSON.stringify({ status, failure: { error: errorCode } }) + "\n",
       );
   } finally {
+    if (gate) await chmod(gate, 0o700).catch(() => undefined);
     await cleanupWorkerTurnTemp({
       timer,
       turnTmpDir,

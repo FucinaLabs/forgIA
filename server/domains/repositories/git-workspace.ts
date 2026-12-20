@@ -49,10 +49,13 @@ export function implementationWorkspacePath(
   projectId: string,
   implementationId: string,
   repositoryId: string,
+  generation?: string | null,
 ): string {
   assertUuidPath(repositoryId, "repositoryId");
+  if (generation) assertUuidPath(generation, "generation");
   return join(
     implementationWorkspaceRoot(orgId, projectId, implementationId),
+    ...(generation ? ["versions", generation] : []),
     repositoryId,
   );
 }
@@ -78,6 +81,8 @@ function resolveProtectedGitDir(workspaceDir: string): string | null {
   const rel = relative(getConfig().implementation.workspacesDir, workspaceDir);
   if (!rel || rel.startsWith("..")) return null;
   const parts = rel.split(sep);
+  if (parts.length === 6 && parts[3] === "versions" && UUID_RE.test(parts[4]!))
+    parts.splice(3, 2);
   if (parts.length !== 4 || !parts.every((part) => UUID_RE.test(part))) {
     return null;
   }
@@ -157,6 +162,7 @@ async function runGitCommand(
       cwd,
       env: {
         ...buildGitEnv(options.remote),
+        GIT_OPTIONAL_LOCKS: "0",
         ...(options.indexFile ? { GIT_INDEX_FILE: options.indexFile } : {}),
       },
       stdio: ["ignore", "pipe", "pipe"],

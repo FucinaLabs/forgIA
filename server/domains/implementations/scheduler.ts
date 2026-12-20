@@ -29,6 +29,12 @@ import {
 import { watchLease } from "./lease-watch";
 import { recoverExpiredLeases } from "./lease-recovery";
 export { recoverExpiredLeases };
+import {
+  stageStep,
+  discardStep,
+  copyStepResult,
+  discardVersions,
+} from "./step-workspace";
 import { captureDiffSnapshots } from "./review";
 import { emitImplementationEvent } from "./events";
 import {
@@ -391,6 +397,7 @@ async function applyStepOutcome(params: {
   currentRow: StoredImplementationRow;
   diffSummary: string;
   output: Awaited<ReturnType<typeof executeImplStep>>;
+  candidate?: StoredImplementationRepoRow[];
 }): Promise<{
   done: boolean;
   currentRow: StoredImplementationRow;
@@ -452,47 +459,53 @@ async function applyStepOutcome(params: {
   }
 
   if (output.role === "coder") {
+    const candidate = params.candidate;
+    if (!candidate) throw Error("workspace-result-missing");
     diffSummary = await captureDiffSnapshots(
       orgDb,
       job,
-      repos,
+      candidate,
       currentRow.ai_exclusion_policy,
-    );
-    await withJobLease(orgDb, job, async (db) => {
-      await appendImplementationMessage(db, {
-        id: randomUUID(),
-        implementationId: job.implementation_id,
-        role: "coder",
-        cycle: currentRow.cycle_count,
-        kind: "implementation",
-        content: [
-          output.summary,
-          ...(output.testsRun ? [`\nTest eseguiti:\n${output.testsRun}`] : []),
-        ].join("\n"),
-        metadata: { skillVersion: output.skillVersion },
-      });
-      await appendImplementationCheckpoint(db, {
-        id: randomUUID(),
-        implementationId: job.implementation_id,
-        jobId: job.id,
-        cycle: currentRow.cycle_count,
-        phase: "coder",
-        status: "completed",
-        summary: "Modifiche implementate e diff aggiornato.",
-      });
-      currentRow = (
-        await db.query<StoredImplementationRow>(
-          `UPDATE forgia_implementation
+      async (db) => {
+        await appendImplementationMessage(db, {
+          id: randomUUID(),
+          implementationId: job.implementation_id,
+          role: "coder",
+          cycle: currentRow.cycle_count,
+          kind: "implementation",
+          content: [
+            output.summary,
+            ...(output.testsRun
+              ? [`\nTest eseguiti:\n${output.testsRun}`]
+              : []),
+          ].join("\n"),
+          metadata: { skillVersion: output.skillVersion },
+        });
+        await appendImplementationCheckpoint(db, {
+          id: randomUUID(),
+          implementationId: job.implementation_id,
+          jobId: job.id,
+          cycle: currentRow.cycle_count,
+          phase: "coder",
+          status: "completed",
+          summary: "Modifiche implementate e diff aggiornato.",
+        });
+        currentRow = (
+          await db.query<StoredImplementationRow>(
+            `UPDATE forgia_implementation
            SET latest_summary = $2, latest_review = NULL, usage = $3::jsonb, revision = revision + 1, updated_at = now()
            WHERE id = $1 RETURNING *`,
-          [
-            job.implementation_id,
-            output.summary,
-            updatedUsage ? JSON.stringify(updatedUsage) : null,
-          ],
-        )
-      ).rows[0]!;
-    });
+            [
+              job.implementation_id,
+              output.summary,
+              updatedUsage ? JSON.stringify(updatedUsage) : null,
+            ],
+          )
+        ).rows[0]!;
+      },
+    );
+    const previous = repos.splice(0, repos.length, ...candidate);
+    await discardVersions(job, previous).catch(schedulerFailure);
     emitImplementationEvent(job.implementation_id, {
       type: "checkpoint",
       phase: "coder",
@@ -685,7 +698,7 @@ async function buildStepInput(params: {
   diffSummary: string;
   stepTimeoutMs: number;
   remainingMs: number;
-}): Promise<ImplStepInput> {
+}): Promise<Omit<ImplStepInput, "sandboxId">> {
   const { orgDb, job, currentRow, repos, knowledge, role } = params;
   const { provider, model } = roleAiSelection(currentRow, role);
   const aiCreds = await acquireAi(currentRow.owner_id, provider, orgDb);
@@ -744,7 +757,7 @@ async function buildStepInput(params: {
           name: repo.repository_name,
           baseBranch: repo.base_branch,
           baseCommit: repo.base_commit,
-          path: `${job.organization_id}/${job.project_id}/${job.implementation_id}/${repo.repository_id}`,
+          path: `${job.organization_id}/${job.project_id}/${params.stepId}/${repo.repository_id}`,
           rules: snap?.rules ?? [],
         };
       }),
@@ -761,6 +774,92 @@ async function buildStepInput(params: {
     projectKnowledge: knowledge.projectKnowledge,
     organizationKnowledge: knowledge.organizationKnowledge,
   };
+}
+
+async function dispatchStep(
+  orgDb: pg.Pool,
+  job: ClaimedJob & { signal: AbortSignal },
+  repos: StoredImplementationRepoRow[],
+  stepInput: Omit<ImplStepInput, "sandboxId">,
+) {
+  const stepId = stepInput.stepId;
+  await withJobLease(orgDb, job, (db) =>
+    db.query(
+      `INSERT INTO public.forgia_implementation_step_cleanup
+     (step_id,organization_id,project_id,job_id,attempt) VALUES ($1,$2,$3,$4,$5)`,
+      [stepId, job.organization_id, job.project_id, job.id, job.attempts],
+    ),
+  );
+  await stageStep(job, stepId, repos, job.signal);
+  try {
+    const sandboxId = await withJobLease(orgDb, job, async (db) => {
+      await db.query(
+        "UPDATE forgia_implementation SET current_phase = $2, updated_at = now() WHERE id = $1",
+        [job.implementation_id, stepInput.role],
+      );
+      await appendImplementationCheckpoint(db, {
+        id: randomUUID(),
+        implementationId: job.implementation_id,
+        jobId: job.id,
+        cycle: stepInput.cycle,
+        phase: stepInput.role,
+        status: "started",
+        summary: `Avvio agente ${stepInput.role} (ciclo ${stepInput.cycle})`,
+      });
+      return (
+        await db.query<{ id: number }>(
+          "SELECT nextval('public.forgia_implementation_step_identity')::int AS id",
+        )
+      ).rows[0]!.id;
+    });
+    job.signal.throwIfAborted();
+    activeStepsByLease.set(job.lease_token, stepId);
+    emitImplementationEvent(job.implementation_id, {
+      type: "stage",
+      stage: "starting",
+      role: stepInput.role,
+      cycle: stepInput.cycle,
+    });
+
+    const controller = new AbortController();
+    const abort = () => {
+      controller.abort();
+      void abortImplStep(stepId);
+    };
+    job.signal.addEventListener("abort", abort, { once: true });
+    const abortTimer = setTimeout(abort, stepInput.timeoutMs!);
+    const streamRelay = relayStepStream(
+      job.implementation_id,
+      stepId,
+      controller.signal,
+    ).catch(() => undefined);
+    let output;
+    try {
+      output = await executeImplStep(
+        { ...stepInput, sandboxId },
+        controller.signal,
+      );
+    } finally {
+      job.signal.removeEventListener("abort", abort);
+      controller.abort();
+      clearTimeout(abortTimer);
+      await streamRelay;
+      activeStepsByLease.delete(job.lease_token);
+    }
+
+    job.signal.throwIfAborted();
+    if (output.role !== stepInput.role)
+      throw new ImplRuntimeError("worker-failed");
+
+    if (output.role !== "coder") return { output };
+    // Discard a late result before importing any bytes. The pointer change
+    // and the checkpoint are fenced again in one transaction after import.
+    await withJobLease(orgDb, job, async () => undefined);
+    const candidate = await copyStepResult(job, stepId, repos, job.signal);
+    return { output, candidate };
+  } finally {
+    await discardStep(job, stepId).catch(schedulerFailure);
+  }
 }
 
 export async function executeClaimedJob(claim: ClaimedJob): Promise<void> {
@@ -809,6 +908,7 @@ export async function executeClaimedJob(claim: ClaimedJob): Promise<void> {
         job.project_id,
         job.implementation_id,
         repo.repository_id,
+        repo.workspace_generation,
       );
       if (!(await workspaceExists(wsDir))) {
         await withJobLease(
@@ -870,58 +970,12 @@ export async function executeClaimedJob(claim: ClaimedJob): Promise<void> {
         remainingMs,
       });
 
-      await withJobLease(orgDb, job, async (db) => {
-        await db.query(
-          "UPDATE forgia_implementation SET current_phase = $2, updated_at = now() WHERE id = $1",
-          [job.implementation_id, nextRole],
-        );
-        await appendImplementationCheckpoint(db, {
-          id: randomUUID(),
-          implementationId: job.implementation_id,
-          jobId: job.id,
-          cycle: currentRow.cycle_count,
-          phase: nextRole,
-          status: "started",
-          summary: `Avvio agente ${nextRole} (ciclo ${currentRow.cycle_count})`,
-        });
-      });
-      job.signal.throwIfAborted();
-      activeStepsByLease.set(job.lease_token, stepId);
-      emitImplementationEvent(job.implementation_id, {
-        type: "stage",
-        stage: "starting",
-        role: nextRole,
-        cycle: currentRow.cycle_count,
-      });
-
-      const controller = new AbortController();
-      const abort = () => {
-        controller.abort();
-        void abortImplStep(stepId);
-      };
-      job.signal.addEventListener("abort", abort, { once: true });
-      const abortTimer = setTimeout(
-        abort,
-        Math.min(cfg.stepTimeoutMs, remainingMs),
+      const { output, candidate } = await dispatchStep(
+        orgDb,
+        job,
+        initial.repos,
+        stepInput,
       );
-      const streamRelay = relayStepStream(
-        job.implementation_id,
-        stepId,
-        controller.signal,
-      ).catch(() => undefined);
-      let output;
-      try {
-        output = await executeImplStep(stepInput, controller.signal);
-      } finally {
-        job.signal.removeEventListener("abort", abort);
-        controller.abort();
-        clearTimeout(abortTimer);
-        await streamRelay;
-        activeStepsByLease.delete(job.lease_token);
-      }
-
-      job.signal.throwIfAborted();
-      if (output.role !== nextRole) throw new ImplRuntimeError("worker-failed");
       const applied = await applyStepOutcome({
         orgDb,
         job,
@@ -929,6 +983,7 @@ export async function executeClaimedJob(claim: ClaimedJob): Promise<void> {
         currentRow,
         diffSummary,
         output,
+        candidate,
       });
       currentRow = applied.currentRow;
       diffSummary = applied.diffSummary;

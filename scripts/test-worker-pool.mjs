@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, rmSync, mkdirSync } from "node:fs";
+import {
+  readFileSync,
+  mkdtempSync,
+  writeFileSync,
+  rmSync,
+  mkdirSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -133,6 +139,25 @@ try {
   // Regression (Luna #1 & runtime-secret): verify token permissions and setpriv UID 1001 sandbox isolation on impl-worker.
   const implWorkerId = docker([...compose, "ps", "-q", "impl-worker"]);
   assert.ok(implWorkerId, "expected running impl-worker container");
+  const launch = config.services["impl-worker"].command;
+  assert.equal(launch.at(-1), "impl-worker-server.ts");
+  const mounts = JSON.parse(docker(["inspect", implWorkerId]))[0].Mounts;
+  assert.ok(
+    mounts.some(
+      (mount) =>
+        mount.Destination === "/workspaces" &&
+        mount.Name.endsWith("_impl-steps"),
+    ),
+  );
+  assert.ok(!mounts.some((mount) => mount.Name?.endsWith("_impl-workspaces")));
+  docker([
+    "exec",
+    implWorkerId,
+    ...launch.slice(0, -1),
+    "--input-type=module",
+    "-e",
+    readFileSync("runtime/tests/implementation-step-probe.mjs", "utf8"),
+  ]);
   const secretStat = JSON.parse(
     docker([
       "exec",

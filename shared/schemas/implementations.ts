@@ -721,7 +721,7 @@ const implWorkspaceRepoSchema = z.strictObject({
   name: z.string().min(1).max(160),
   baseBranch: z.string().min(1).max(255),
   baseCommit: z.string().regex(/^[a-f0-9]{40,64}$/),
-  // Relative to FORGIA_IMPL_WORKSPACES_DIR: <orgId>/<projectId>/<implId>/<repoId>
+  // Relative to FORGIA_IMPL_WORKSPACES_DIR: <orgId>/<projectId>/<stepId>/<repoId>
   path: z
     .string()
     .regex(/^[a-f0-9-]{36}\/[a-f0-9-]{36}\/[a-f0-9-]{36}\/[a-f0-9-]{36}$/),
@@ -733,6 +733,7 @@ const implWorkspaceRepoSchema = z.strictObject({
 
 export const implStepInputSchema = z.strictObject({
   stepId: z.uuid(),
+  sandboxId: z.number().int().min(2000).max(2147483647),
   implementationId: z.uuid(),
   sessionKey: z.uuid(),
   sessionEpoch: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).default(0),

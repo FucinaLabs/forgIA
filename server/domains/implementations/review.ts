@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import { withJobLease, type JobLease } from "./lease";
 import {
@@ -21,69 +22,111 @@ export async function captureDiffSnapshots(
   job: JobLease,
   repos: StoredImplementationRepoRow[],
   policy: StoredImplementationRow["ai_exclusion_policy"],
+  checkpoint?: (db: pg.PoolClient) => Promise<void>,
 ): Promise<string> {
   const summaries: string[] = [];
-  for (const repo of repos) {
-    const rules = policy.repositories.find(
-      (item) => item.id === repo.repository_id,
-    )?.rules;
-    if (!repo.repository_id || !rules)
-      throw new Error("review-repository-unavailable");
-    const dir = implementationWorkspacePath(
-      job.organization_id,
-      job.project_id,
-      job.implementation_id,
-      repo.repository_id,
-    );
-    job.signal?.throwIfAborted();
-    const snapshot = await readWorkspaceDiff(
-      dir,
-      repo.base_commit,
-      rules,
-    ).catch(() => null);
-    // Serialize the short local artifact replacement and metadata update with
-    // ownership changes. No Git, model or external requests under this lock.
-    await withJobLease(orgDb, job, async (db) => {
-      if (snapshot?.diffText) {
+  const prepared: {
+    repo: StoredImplementationRepoRow;
+    stats: StoredImplementationRepoRow["diff_stats"];
+    head: string | null;
+    version: string | null;
+  }[] = [];
+  let committing = false;
+  try {
+    for (const repo of repos) {
+      const rules = policy.repositories.find(
+        (item) => item.id === repo.repository_id,
+      )?.rules;
+      if (!repo.repository_id || !rules)
+        throw new Error("review-repository-unavailable");
+      const dir = implementationWorkspacePath(
+        job.organization_id,
+        job.project_id,
+        job.implementation_id,
+        repo.repository_id,
+        repo.workspace_generation,
+      );
+      job.signal?.throwIfAborted();
+      const snapshot = await readWorkspaceDiff(
+        dir,
+        repo.base_commit,
+        rules,
+      ).catch(() => null);
+      const version = snapshot?.diffText ? randomUUID() : null;
+      if (version && snapshot)
         await writeEncryptedDiffArtifact(
           job.organization_id,
           job.implementation_id,
           repo.id,
           snapshot.diffText,
+          version,
         );
-      } else {
-        await deleteEncryptedDiffArtifact(
-          job.organization_id,
-          job.implementation_id,
-          repo.id,
+      prepared.push({
+        repo,
+        stats: snapshot?.stats ?? null,
+        head: snapshot?.headCommit ?? null,
+        version,
+      });
+      if (!snapshot) {
+        summaries.push(
+          `Repository ${repo.repository_name}: diff non disponibile. Pubblicazione bloccata.`,
         );
+        continue;
       }
-      const updated = await db.query(
-        `UPDATE forgia_implementation_repo
-         SET diff_stats = $2::jsonb, head_commit = $3, has_diff_artifact = $4
-         WHERE id = $1 AND implementation_id = $5 AND repository_id = $6`,
-        [
-          repo.id,
-          snapshot ? JSON.stringify(snapshot.stats) : null,
-          snapshot?.headCommit ?? null,
-          !!snapshot?.diffText,
-          job.implementation_id,
-          repo.repository_id,
-        ],
-      );
-      if (!updated.rowCount) throw new Error("review-repository-unavailable");
-    });
-    if (!snapshot) {
+      const { stats, diffText } = snapshot;
       summaries.push(
-        `Repository ${repo.repository_name}: diff non disponibile. Pubblicazione bloccata.`,
+        `Repository ${repo.repository_name}: ${stats.filesChanged} file, +${stats.insertions} -${stats.deletions}` +
+          (diffText ? `\n${diffText.slice(0, 12_000)}` : ""),
       );
-      continue;
     }
-    const { stats, diffText } = snapshot;
-    summaries.push(
-      `Repository ${repo.repository_name}: ${stats.filesChanged} file, +${stats.insertions} -${stats.deletions}` +
-        (diffText ? `\n${diffText.slice(0, 12_000)}` : ""),
-    );
+    // Files have private, immutable names. Only a committed pointer makes
+    // a version visible. Keep all repositories and the coder outcome together.
+    await withJobLease(orgDb, job, async (db) => {
+      for (const { repo, stats, head, version } of prepared) {
+        const updated = await db.query(
+          `UPDATE forgia_implementation_repo SET diff_stats=$2, head_commit=$3,
+         has_diff_artifact=$4, diff_artifact_id=$5, workspace_generation=$6
+       WHERE id=$1 AND implementation_id=$7 AND repository_id=$8 AND push_state<>'pushed'`,
+          [
+            repo.id,
+            stats,
+            head,
+            !!version,
+            version,
+            repo.workspace_generation,
+            job.implementation_id,
+            repo.repository_id,
+          ],
+        );
+        if (!updated.rowCount) throw Error("review-repository-unavailable");
+      }
+      await checkpoint?.(db);
+      committing = true;
+    });
+  } catch (error) {
+    // If COMMIT may have reached PostgreSQL, the candidate could be live.
+    if (!committing)
+      for (const { repo, version } of prepared) {
+        if (version)
+          await deleteEncryptedDiffArtifact(
+            job.organization_id,
+            job.implementation_id,
+            repo.id,
+            version,
+          ).catch(() => undefined);
+      }
+    throw error;
+  }
+  for (const { repo, version } of prepared) {
+    if (repo.has_diff_artifact)
+      await deleteEncryptedDiffArtifact(
+        job.organization_id,
+        job.implementation_id,
+        repo.id,
+        repo.diff_artifact_id,
+      ).catch(() => undefined);
+    repo.has_diff_artifact = !!version;
+    repo.diff_artifact_id = version;
   }
   return summaries.join("\n\n").slice(0, 64_000);
 }
@@ -105,6 +148,7 @@ export async function prepareReviewedPublication(
       projectId,
       implementationId,
       repo.repository_id,
+      repo.workspace_generation,
     );
     if (!(await workspaceExists(dir)))
       return { repo, errorCode: "workspace-missing" } as const;
@@ -113,7 +157,12 @@ export async function prepareReviewedPublication(
       if (!repo.diff_stats || repo.has_diff_artifact !== needsArtifact)
         throw new Error("review-invalid");
       const diffText = repo.has_diff_artifact
-        ? await readEncryptedDiffArtifact(orgId, implementationId, repo.id)
+        ? await readEncryptedDiffArtifact(
+            orgId,
+            implementationId,
+            repo.id,
+            repo.diff_artifact_id,
+          )
         : "";
       const result = await commitWorkspaceChanges(dir, branch, message, {
         stats: repo.diff_stats,

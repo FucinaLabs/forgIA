@@ -1,0 +1,146 @@
+// Executed inside the disposable Compose worker under its normal supervisor identity.
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  writeFile,
+  readFile,
+  stat,
+} from "node:fs/promises";
+import { join } from "node:path";
+import { grantStep } from "file:///app/runtime/impl-sandbox.ts";
+import { resolveConfinedRepos } from "file:///app/runtime/repo-tools.ts";
+
+const org = randomUUID(),
+  project = randomUUID();
+async function step(sandboxId) {
+  const stepId = randomUUID(),
+    id = randomUUID();
+  const dir = [org, project, stepId].join("/");
+  const path = dir + "/" + id;
+  const gate = join("/workspaces", dir);
+  const repo = join(gate, id);
+  await mkdir(gate, { recursive: true, mode: 0o711 });
+  await chmod(gate, 0o700);
+  await mkdir(repo);
+  await chmod(repo, 0o2770);
+  await writeFile(join(repo, "readable"), "fixture", { mode: 0o660 });
+  const temp = await mkdtemp("/tmp/step-probe-");
+  const input = {
+    stepId,
+    sandboxId,
+    repositories: [
+      { id, path, name: "scope", commit: "a".repeat(40), rules: [] },
+    ],
+  };
+  const grant = await grantStep(input, temp);
+  assert.equal(grant.gate, gate);
+  assert.equal(
+    (await resolveConfinedRepos("/workspaces", input.repositories))[0].realRoot,
+    repo,
+  );
+  return { ...grant, temp, repo, sandboxId };
+}
+const a = await step(2201);
+const b = await step(2202);
+for (const [self, other] of [
+  [a, b],
+  [b, a],
+]) {
+  execFileSync(
+    "setpriv",
+    [
+      ...self.args,
+      process.execPath,
+      "--input-type=module",
+      "-e",
+      `
+ import assert from "node:assert/strict";
+ import {readFileSync,writeFileSync,realpathSync,chmodSync} from "node:fs";
+ const [id,own,temp,sibling,siblingTemp]=process.argv.slice(1);
+ assert.equal(process.getuid(),Number(id));
+ assert.equal(realpathSync(own),own);
+ assert.equal(readFileSync(own+"/readable","utf8"),"fixture");
+ writeFileSync(own+"/mine","ok");
+ writeFileSync(temp+"/mine","ok");
+ assert.throws(()=>readFileSync(sibling+"/readable"),{code:"EACCES"});
+ assert.throws(()=>writeFileSync(sibling+"/mine","changed"),{code:"EACCES"});
+ assert.throws(()=>writeFileSync(siblingTemp+"/mine","changed"),{code:"EACCES"});
+ assert.throws(()=>chmodSync(sibling+"/..",0o777));
+ assert.throws(()=>readFileSync("/run/secrets/pi-runtime-token"),{code:"EACCES"});
+ assert.match(readFileSync("/proc/self/status","utf8"),/^CapEff:\\s+0+$/m);
+ `,
+      String(self.sandboxId),
+      self.repo,
+      self.temp,
+      other.repo,
+      other.temp,
+    ],
+    { timeout: 5000 },
+  );
+}
+await chmod(a.gate, 0o700);
+execFileSync("setpriv", [
+  ...a.args,
+  "test",
+  "!",
+  "-r",
+  join(a.repo, "readable"),
+]);
+
+// Exercise the actual coordinator, worker server and credential drop.
+const stepId = randomUUID();
+const repoId = randomUUID();
+const sessionKey = randomUUID();
+const branch = "forgia/probe";
+const dir = [org, project, stepId].join("/");
+const gate = join("/workspaces", dir);
+await mkdir(gate, { mode: 0o700 });
+await mkdir(join(gate, repoId), { mode: 0o755 });
+const input = {
+  stepId,
+  sandboxId: 2203,
+  implementationId: sessionKey,
+  sessionKey,
+  sessionEpoch: 1,
+  role: "planner",
+  cycle: 0,
+  maxReviewCycles: 3,
+  branchName: branch,
+  timeoutMs: 30000,
+  provider: "fixture",
+  model: "fixture",
+  apiKey: "",
+  ticket: { id: "1", title: "Test", description: "Plan", status: "open" },
+  repositories: [
+    {
+      id: repoId,
+      name: "scope",
+      baseBranch: "main",
+      baseCommit: "a".repeat(40),
+      path: dir + "/" + repoId,
+      rules: [],
+    },
+  ],
+  task: "Plan the fixture",
+  context: { userFollowups: [], history: [] },
+};
+const response = await fetch("http://impl-coordinator:4321/step", {
+  method: "POST",
+  headers: {
+    "content-type": "application/json",
+    authorization:
+      "Bearer " +
+      (await readFile("/run/secrets/pi-runtime-token", "utf8")).trim(),
+  },
+  body: JSON.stringify(input),
+  signal: AbortSignal.timeout(35000),
+});
+const body = await response.json();
+assert.equal(response.status, 200, body.code ?? body.error);
+assert.equal(body.role, "planner");
+assert.ok(body.plan.length);
+assert.equal((await stat(gate)).mode & 0o777, 0o700);

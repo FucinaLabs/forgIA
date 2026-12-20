@@ -148,9 +148,9 @@ The multi-agent implementation module runs on a dedicated pool (`impl-coordinato
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `FORGIA_IMPL_WORKERS` | `1` | Replicas / concurrent implementation jobs (`1–32`). |
+| `FORGIA_IMPL_WORKERS` | `1` | Worker replicas and installation-wide ceiling for running implementation jobs (`1–32`). Use the same limits on all application replicas. |
 | `FORGIA_IMPL_MAX_CONCURRENT_PER_ORG` | `2` | Per-organization concurrent job ceiling (`1–32`). |
-| `FORGIA_IMPL_MAX_CONCURRENT_PER_USER` | `1` | Per-user concurrent job ceiling (`1–16`). |
+| `FORGIA_IMPL_MAX_CONCURRENT_PER_USER` | `1` | Concurrent job ceiling per user in each organization (`1–16`). |
 | `FORGIA_IMPL_WORKER_MEMORY_MB` | `2048` | Per-worker RAM ceiling in MiB. |
 | `FORGIA_IMPL_WORKER_CPUS` | `2` | Per-worker CPU limit. |
 | `FORGIA_IMPL_WORKER_PIDS` | `256` | Per-worker process/thread limit. |
@@ -164,7 +164,17 @@ The multi-agent implementation module runs on a dedicated pool (`impl-coordinato
 | `FORGIA_IMPL_ARTIFACT_UNPUSHED_DAYS` | `0` | Optional encrypted diff/log/session retention after cancel/failure (`0` = unlimited, `1–3650` days). Never deletes workspaces or DB checkpoints. |
 | `FORGIA_IMPL_SCHEDULER_ENABLED` | `true` | Enables the background persistent queue scheduler. |
 
-`impl-worker` mounts only `impl-workspaces` (no `impl-sessions` volume, no `FORGIA_SESSION_ENCRYPTION_KEY`, no `BETTER_AUTH_SECRET`, no PostgreSQL `default` network, no saved Git credentials, and no Docker socket) with open egress (`pi-egress`) for build/test dependencies and AI providers. Git metadata (`.git`) is stored via `--separate-git-dir` under `FORGIA_FILES_DIR/impl-git` on the `forgia-files` volume (never mounted inside `impl-worker`), so even renaming or creating a fake `.git/` inside the worktree cannot affect ForgIA Git operations. Only the `coder` role receives `bash`; `reviewer` is strictly read-only. Encrypted session records are stored exclusively by `impl-coordinator` on `pi-control`. `runtime-secret` initializes `/run/secrets/pi-runtime-token` owned by `1000:1000` with mode `0600`. `impl-worker-server` runs as UID `1000` (via `setpriv`) and spawns every `impl-worker.ts` child (and its `coder` `bash` subprocesses, kept in the same process group with `umask 0002`) as unprivileged UID `1001` (`sandbox`, GID `1000`) with zero capabilities, so `bash` cannot read `/run/secrets/pi-runtime-token` or `/proc/<server>/environ`. Parent UUID directories under `impl-workspaces` use mode `0711` to block listing. Residual limit: concurrent `coder` jobs inside the same `impl-worker` container still share UID `1001`, `/workspaces` (knowing another job's UUIDs), and `pi-egress` (container separation, not a VM or ephemeral container per job).
+### Step isolation and upgrades
+
+The web service owns durable `impl-workspaces`, protected Git metadata and encrypted diff files. Compose shares a separate `impl-steps` volume between web (`/var/lib/forgia/impl-steps`) and implementation workers (`/workspaces`). Keep these volumes separate. The coordinator stores session records in `impl-sessions` and has no workspace mount. Workers have no database network, Git credentials, session key or Docker socket. Their supervisor reads the runtime token from a read-only mount.
+
+Each agent step receives a new working copy. A successful coder step produces a separate durable version. Only a valid lease can select that version together with its encrypted diff and checkpoint. Uncommitted files from an interrupted step are discarded. Allow space for the original checkout, accepted version, temporary copies and build outputs. Copies can take time on large projects. Scratch cleanup is retried after interrupted runs. Inspect failed cleanup diagnostics and available disk space.
+
+Compose uses Linux, `/proc/self/fd` and Unix ownership. An installation-wide PostgreSQL sequence assigns a distinct numeric identity starting at 2000 to each step. The supervisor uses UID 1000 and the existing SETUID, SETGID and KILL capabilities. Children use the assigned UID and supplementary group with primary group 1000 and no capabilities. The supervisor grants traversal of only that step's directory. Custom user namespaces must map the assigned IDs. An unmapped ID prevents execution. Never reset the sequence or reuse identities while previous workers or scratch files exist.
+
+Before upgrading, drain the scheduler, stop old workers, and back up the database, keys, `forgia-files`, `impl-workspaces` and `impl-sessions` together. Upgrade all services together. Migrations 063–065 add the identity sequence, version references and a scratch cleanup queue. Older checkouts and diffs retain their original paths until replaced. Older application versions cannot read new version references. For rollback after accepting new work, preserve the current volumes and restore a matching backup in isolation for reconciliation before resuming. Never retry a pending external push automatically.
+
+Workers still share a container, temporary filesystem and network access to `pi-control` and `pi-egress`. Shell commands can read excluded files in their assigned copy. Keep untrusted builds on a dedicated host until process, resource and network isolation have also been validated.
 
 ### Reviewing and publishing implementation changes
 

@@ -49,36 +49,36 @@ export async function cleanupRepositoryCheckouts(): Promise<void> {
       return;
     throw error;
   }
-  const organizations = (
-    await getRootDatabase().query<{ id: string; schema_name: string }>(
-      "SELECT id,schema_name FROM public.forgia_organization",
-    )
-  ).rows;
-  const schemas = new Map(
-    organizations.map((row) => [row.id, row.schema_name]),
-  );
   let budget = 100;
   for await (const org of await opendir(root)) {
     if (!org.isDirectory() || !uuid.test(org.name)) continue;
+    const target = (
+      await getRootDatabase().query(
+        "SELECT schema_name,database_key FROM public.forgia_serving_organization WHERE id=$1",
+        [org.name],
+      )
+    ).rows[0];
+    if (!target) continue;
     for await (const project of await opendir(join(root, org.name))) {
       if (!project.isDirectory() || !uuid.test(project.name)) continue;
-      const schema = schemas.get(org.name);
-      const live = schema
-        ? await transaction(
-            async (db) => {
-              await lockProjects(db);
-              return new Set(
-                (
-                  await db.query<{ id: string }>(
-                    "SELECT id FROM forgia_repository WHERE project_id=$1",
-                    [project.name],
-                  )
-                ).rows.map((row) => row.id),
-              );
-            },
-            getOrganizationDatabase(org.name, schema),
-          )
-        : new Set<string>();
+      const live = await transaction(
+        async (db) => {
+          await lockProjects(db);
+          return new Set(
+            (
+              await db.query<{ id: string }>(
+                "SELECT id FROM forgia_repository WHERE project_id=$1",
+                [project.name],
+              )
+            ).rows.map((row) => row.id),
+          );
+        },
+        getOrganizationDatabase(
+          org.name,
+          target.schema_name,
+          target.database_key,
+        ),
+      );
       budget -= await sweepProjectCheckouts(
         join(root, org.name, project.name),
         live,

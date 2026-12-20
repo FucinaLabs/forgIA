@@ -75,7 +75,7 @@ const inventorySchema = z.strictObject({
   next: z.union([z.literal(""), z.uuid()]),
 });
 export async function reconcileRuntimeSessions(
-  databases: pg.Pool[],
+  databases: pg.Pool[] | ((ids: string[]) => Promise<pg.Pool[]>),
   rpc = sessionRequest,
 ) {
   const response = await rpc(`/sessions?after=${cursor}`, "GET");
@@ -84,7 +84,11 @@ export async function reconcileRuntimeSessions(
   // Complete every organization lookup before deleting anything. A failed
   // lookup must never be interpreted as an absent interview.
   const known = new Map<string, { epoch: number; state: string }>();
-  for (const database of databases) {
+  const targets =
+    typeof databases === "function"
+      ? await databases(inventory.ids)
+      : databases;
+  for (const database of targets) {
     const result = await database.query<{
       id: string;
       epoch: number;

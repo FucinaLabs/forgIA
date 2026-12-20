@@ -18,7 +18,11 @@ export async function companyPhotoDatabase(event: H3Event) {
   return {
     actor,
     company,
-    database: getOrganizationDatabase(company.id, company.schema_name),
+    database: getOrganizationDatabase(
+      company.id,
+      company.schema_name,
+      company.database_key,
+    ),
   };
 }
 export async function readOrganizationPhoto(event: H3Event) {

@@ -109,8 +109,12 @@ export function getOrganizationDatabase(
 ) {
   return scopedDatabase(id, schema, organizations, key);
 }
-export function getSchedulerOrganization(id: string, schema: string) {
-  return scopedDatabase(id, schema, background);
+export function getSchedulerOrganization(
+  id: string,
+  schema: string,
+  key = "local",
+) {
+  return scopedDatabase(id, schema, background, key);
 }
 export async function evictIdleOrganizationPools(maxIdleMs = 30000) {
   const counts = await Promise.all([

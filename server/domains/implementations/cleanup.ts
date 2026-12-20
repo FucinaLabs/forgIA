@@ -1,4 +1,4 @@
-import { cleanupRetiredSteps } from "./step-workspace";
+import { dueOrganizations, type WorkTarget } from "../../lib/periodic";
 import type { PoolClient } from "pg";
 import {
   getSchedulerOrganization,
@@ -8,7 +8,6 @@ import {
 import { removeImplementationWorkspace } from "../repositories/git-workspace";
 import { deleteEncryptedImplementationArtifacts } from "./artifact-storage";
 import { releaseImplRuntimeSession } from "./transport";
-import { recordDiagnostic } from "../audit/diagnostics";
 
 const PROTECTED_ARTIFACT_STATES = [
   "queued",
@@ -135,8 +134,13 @@ async function processCleanupTask(
 async function cleanupOrganizationImplementations(org: {
   id: string;
   schema_name: string;
+  database_key: string;
 }): Promise<void> {
-  const db = getSchedulerOrganization(org.id, org.schema_name);
+  const db = getSchedulerOrganization(
+    org.id,
+    org.schema_name,
+    org.database_key,
+  );
   // Mark expired workspaces ONLY for published implementations ('pushed').
   // Unpublished implementations (including paused, failed, cancelled) keep workspace
   // and checkpoints until explicit publication or deletion.
@@ -187,34 +191,11 @@ async function cleanupOrganizationImplementations(org: {
   }
 }
 
-export async function cleanupImplementations(): Promise<void> {
-  await cleanupRetiredSteps().catch((error) =>
-    recordDiagnostic({
-      source: "server",
-      kind: "handled",
-      event: "impl-cleanup-failed",
-      operation: { area: "database", name: "cleanup.implementation-steps" },
-      organizationId: null,
-      error,
-    }),
-  );
-  const orgs = (
-    await getSchedulerDatabase().query<{ id: string; schema_name: string }>(
-      "SELECT id, schema_name FROM public.forgia_organization ORDER BY id",
-    )
-  ).rows;
-  for (const org of orgs) {
-    try {
-      await cleanupOrganizationImplementations(org);
-    } catch (error) {
-      recordDiagnostic({
-        source: "server",
-        kind: "handled",
-        event: "impl-cleanup-failed",
-        operation: { area: "database", name: "cleanup.implementations" },
-        organizationId: org.id,
-        error,
-      });
-    }
-  }
+export async function cleanupImplementations(
+  target?: WorkTarget,
+): Promise<void> {
+  const orgs = target
+    ? [target]
+    : await dueOrganizations(getSchedulerDatabase());
+  for (const org of orgs) await cleanupOrganizationImplementations(org);
 }

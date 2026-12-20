@@ -22,7 +22,7 @@ export async function upgradeDatabase(
       [version],
     );
     await coordinator.query(
-      "UPDATE public.forgia_organization SET migration_state='pending' WHERE schema_version IS DISTINCT FROM $1",
+      "UPDATE public.forgia_organization SET migration_state='pending' WHERE database_key='local' AND schema_version IS DISTINCT FROM $1",
       [version],
     );
     const { rows } = await coordinator.query<{

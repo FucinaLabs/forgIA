@@ -354,7 +354,7 @@ async function restore(existing) {
         if (
           !(
             await sql(
-              "SELECT 1 FROM public.forgia_organization WHERE id=$1 AND schema_version=$2 AND migration_state='ready'",
+              "SELECT 1 FROM public.forgia_organization WHERE id=$1 AND schema_version=$2 AND migration_state='ready' AND database_key='local'",
               [id, org.schema_version],
             )
           ).length
@@ -511,7 +511,7 @@ try {
   }
   const org = (
     await sql(
-      "SELECT id,schema_name,display_name,schema_version FROM public.forgia_organization WHERE id=$1 AND migration_state='ready'",
+      "SELECT id,schema_name,display_name,schema_version FROM public.forgia_organization WHERE id=$1 AND migration_state='ready' AND database_key='local'",
       [id],
     )
   )[0];

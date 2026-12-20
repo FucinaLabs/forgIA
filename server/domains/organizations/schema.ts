@@ -59,6 +59,7 @@ export function configureOrganizationMigrations(
     "066_implementation_execution_access.sql",
     "067_implementation_recovery_index.sql",
     "069_directory_sync.sql",
+    "074_work_triggers.sql",
   ]);
   expectedBusinessMigrations = companyNames.size;
   const installationNames = new Set([
@@ -85,6 +86,8 @@ export function configureOrganizationMigrations(
     "070_upgrade_state.sql",
     "071_global_queue_summary.sql",
     "072_database_routes.sql",
+    "073_pending_work.sql",
+    "075_serving_queue.sql",
   ]);
   if (
     migrations.some(

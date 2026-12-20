@@ -1,3 +1,6 @@
+import { runPeriodic } from "../lib/periodic";
+import { cleanupRetiredSteps } from "../domains/implementations/step-workspace";
+import { runHousekeeping } from "../domains/organizations/housekeeping";
 import {
   closeDatabases,
   reportDatabaseUsage,
@@ -11,8 +14,8 @@ import {
   getMonitorSettings,
 } from "../domains/audit/monitor-settings";
 
-import { cleanupExpiredInterviews } from "../domains/interviews/attachments";
-import { cleanupImplementations } from "../domains/implementations/cleanup";
+import { reconcileInterviewInventory } from "../domains/interviews/attachments";
+
 import { cleanupRepositoryCheckouts } from "../domains/repositories/cleanup";
 import { cleanupRolePreviews } from "../domains/access/impersonation";
 import {
@@ -43,16 +46,20 @@ export default defineNitroPlugin(async (nitro) => {
   );
   if (!roles.rowCount)
     throw new Error("Unexpected application database privileges");
-  const metrics = setInterval(reportDatabaseUsage, 60_000);
+  const metrics = setInterval(() => {
+    reportDatabaseUsage();
+    void evictIdleOrganizationPools().catch(() => undefined);
+  }, 60_000);
   metrics.unref();
   let cleanupRunning = false;
-  const cleanup = setInterval(
-    () => {
-      if (cleanupRunning) return;
-      cleanupRunning = true;
-      void runWithDiagnosticOperation(
-        { area: "database", name: "cleanup.sessions-and-interviews" },
-        async () => {
+  const cleanup = setInterval(() => {
+    if (cleanupRunning) return;
+    cleanupRunning = true;
+    void runWithDiagnosticOperation(
+      { area: "database", name: "cleanup.sessions-and-interviews" },
+      async () => {
+        await runPeriodic(getRootDatabase(), "housekeeping", runHousekeeping);
+        await runPeriodic(getRootDatabase(), "cleanup", async () => {
           await getRootDatabase().query(
             `WITH limits AS (
       DELETE FROM forgia_rate_limit WHERE resets_at < now() - interval '1 day'
@@ -70,63 +77,38 @@ export default defineNitroPlugin(async (nitro) => {
     ) DELETE FROM "rateLimit" WHERE "lastRequest" < $1`,
             [Date.now() - 86400000],
           );
-          await cleanupExpiredInterviews();
-          await cleanupImplementations();
+          await cleanupRetiredSteps();
+          await reconcileInterviewInventory();
           await cleanupRepositoryCheckouts();
-          await reencryptRotatedRecords();
-          await evictIdleOrganizationPools();
+          await reencryptRotatedRecords(null);
+          await cleanupRolePreviews();
+          await cleanupDiagnostics(getRootDatabase());
           const monitorSettings = await getMonitorSettings({
             bypassCache: true,
           });
           await cleanupAuditLogs(monitorSettings.auditRetentionDays);
-        },
-        { missingContextReason: "Pulizia periodica schedulata in background." },
-      )
-        .catch((error) => {
-          console.error("ForgIA: pulizia delle sessioni scadute non riuscita.");
-          recordDiagnostic({
-            source: "server",
-            kind: "handled",
-            event: "cleanup-sessions-failed",
-            operation: {
-              area: "database",
-              name: "cleanup.sessions-and-interviews",
-            },
-            error,
-            organizationId: null,
-          });
-        })
-        .finally(() => {
-          cleanupRunning = false;
         });
-
-      void runWithDiagnosticOperation(
-        { area: "database", name: "cleanup.rolePreviews" },
-        async () => {
-          await cleanupRolePreviews();
-        },
-        { missingContextReason: "Pulizia periodica schedulata in background." },
-      ).catch(() => undefined);
-      void runWithDiagnosticOperation(
-        { area: "database", name: "cleanup.diagnostics" },
-        async () => {
-          await cleanupDiagnostics(getRootDatabase());
-        },
-        { missingContextReason: "Pulizia periodica schedulata in background." },
-      ).catch((error) => {
-        console.error("ForgIA: pulizia dei log tecnici non riuscita.");
+      },
+      { missingContextReason: "Pulizia periodica schedulata in background." },
+    )
+      .catch((error) => {
+        console.error("ForgIA: pulizia delle sessioni scadute non riuscita.");
         recordDiagnostic({
           source: "server",
           kind: "handled",
-          event: "cleanup-diagnostics-failed",
-          operation: { area: "database", name: "cleanup.diagnostics" },
+          event: "cleanup-sessions-failed",
+          operation: {
+            area: "database",
+            name: "cleanup.sessions-and-interviews",
+          },
           error,
           organizationId: null,
         });
+      })
+      .finally(() => {
+        cleanupRunning = false;
       });
-    },
-    60 * 60 * 1000,
-  );
+  }, 30_000);
   cleanup.unref();
   nitro.hooks.hook("close", async () => {
     clearInterval(metrics);

@@ -1,3 +1,4 @@
+import { dueOrganizations, type WorkTarget } from "../../lib/periodic";
 import { randomUUID } from "node:crypto";
 import { lstat, opendir, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -664,19 +665,18 @@ async function cleanupOrganizationInterviews(
   await cleanupOrphanAttachmentDirs(database, companyId);
 }
 
-export async function cleanupExpiredInterviews() {
-  const root = getRootDatabase();
-  const companies = (
-    await root.query<{ id: string; schema_name: string }>(
-      "SELECT id,schema_name FROM public.forgia_organization",
-    )
-  ).rows;
+export async function cleanupExpiredInterviews(org?: WorkTarget, budget = 100) {
+  const companies = org ? [org] : await dueOrganizations(getRootDatabase());
   const targets: { companyId: string; database: pg.Pool }[] = [];
   for (const company of companies) {
-    const database = getOrganizationDatabase(company.id, company.schema_name);
+    const database = getOrganizationDatabase(
+      company.id,
+      company.schema_name,
+      company.database_key,
+    );
     targets.push({ companyId: company.id, database });
   }
-  let cleanupBudget = 100;
+  let cleanupBudget = budget;
   for (const target of targets) {
     await cleanupOrganizationInterviews(target.database, target.companyId);
     cleanupBudget -= await drainSessionCleanup(
@@ -685,10 +685,33 @@ export async function cleanupExpiredInterviews() {
       cleanupBudget,
     );
   }
-  const databases = targets.map((t) => t.database);
+  return cleanupBudget;
+}
+
+export async function reconcileInterviewInventory() {
   if (getConfig().piCoordinatorUrl && getConfig().piTokenFile) {
     try {
-      await reconcileRuntimeSessions(databases);
+      await reconcileRuntimeSessions(async (ids) => {
+        const db = getRootDatabase();
+        // An unavailable or partially migrated schema may lack locator rows.
+        if (
+          (
+            await db.query(
+              "SELECT 1 FROM public.forgia_organization o WHERE NOT EXISTS (SELECT 1 FROM public.forgia_serving_organization s WHERE s.id=o.id) LIMIT 1",
+            )
+          ).rowCount
+        )
+          throw new Error("Incomplete runtime inventory");
+        const rows = (
+          await db.query(
+            "SELECT DISTINCT o.id,o.schema_name,o.database_key FROM public.forgia_interview_locator l JOIN public.forgia_serving_organization o ON o.id=l.organization_id WHERE l.interview_id=ANY($1::uuid[])",
+            [ids],
+          )
+        ).rows;
+        return rows.map((o) =>
+          getOrganizationDatabase(o.id, o.schema_name, o.database_key),
+        );
+      });
     } catch {
       recordDiagnostic({
         source: "server",

@@ -10,10 +10,15 @@ import type { JobLease } from "./lease";
 
 interface ExpiredJob extends JobLease {
   schema_name: string;
+  database_key: string;
 }
 
 async function recoverAttempt(job: ExpiredJob) {
-  const pool = getSchedulerOrganization(job.organization_id, job.schema_name);
+  const pool = getSchedulerOrganization(
+    job.organization_id,
+    job.schema_name,
+    job.database_key,
+  );
   const result = await transaction(async (db) => {
     const row = (
       await db.query<{ state: string; cycle_count: number }>(
@@ -98,7 +103,7 @@ async function recoverAttempt(job: ExpiredJob) {
 
 export async function recoverExpiredLeases() {
   const expired = await getSchedulerDatabase().query<ExpiredJob>(`
-  SELECT j.id,j.lease_token,j.organization_id,j.project_id,j.implementation_id,j.owner_id,o.schema_name
+  SELECT j.id,j.lease_token,j.organization_id,j.project_id,j.implementation_id,j.owner_id,o.schema_name,o.database_key
   FROM public.forgia_implementation_job j JOIN public.forgia_serving_organization o ON o.id=j.organization_id
   WHERE j.state='running' AND j.lease_expires_at<=now()
   ORDER BY j.lease_expires_at,j.id LIMIT 64`);

@@ -16,6 +16,11 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON public."user", public.account, public.se
  public.forgia_monitor_settings, public.forgia_rate_limit, public.forgia_installation_audit TO forgia_app;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO forgia_app;
 GRANT SELECT ON public.forgia_release,public.forgia_serving_organization,public.forgia_organization TO forgia_app, forgia_scheduler;
+GRANT SELECT,UPDATE ON public.forgia_periodic TO forgia_app,forgia_scheduler;
+GRANT SELECT ON public.forgia_recovery_due TO forgia_scheduler;
+GRANT SELECT ON public.forgia_interview_locator TO forgia_app;
+GRANT SELECT ON public.forgia_housekeeping TO forgia_scheduler;
+GRANT SELECT,INSERT,UPDATE ON public.forgia_housekeeping TO forgia_app;
 GRANT SELECT, UPDATE ON public.forgia_implementation_job TO forgia_scheduler;
 GRANT SELECT, UPDATE, DELETE ON public.forgia_implementation_step_cleanup TO forgia_scheduler;
 
@@ -61,13 +66,13 @@ BEGIN
   ELSIF NOT pg_has_role(login_name,'forgia_tenant','MEMBER') THEN
     RAISE EXCEPTION 'Invalid tenant login';
   END IF;
-  EXECUTE format('GRANT USAGE ON SCHEMA %I TO %I,forgia_scheduler,forgia_app',target,login_name);
+  EXECUTE format('GRANT USAGE ON SCHEMA %I TO %I,forgia_app',target,login_name);
   EXECUTE format('GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA %I TO %I',target,login_name);
   EXECUTE format('REVOKE ALL ON %I.forgia_migration,%I."user" FROM %I',target,target,login_name);
   EXECUTE format('GRANT SELECT ON %I."user" TO %I,forgia_app',target,login_name);
   EXECUTE format('GRANT USAGE ON ALL SEQUENCES IN SCHEMA %I TO %I',target,login_name);
   EXECUTE format('GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA %I TO %I',target,login_name);
-  EXECUTE format('GRANT SELECT(id,state,updated_at) ON %I.forgia_implementation TO forgia_scheduler',target);
+  EXECUTE format('REVOKE USAGE ON SCHEMA %I FROM forgia_scheduler',target);
   -- Installation administration and invite acceptance use a single transaction.
   PERFORM set_config('search_path',quote_ident(target),true);
   GRANT SELECT, INSERT, UPDATE, DELETE ON forgia_client_manager,forgia_client_person_capability,

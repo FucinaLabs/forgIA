@@ -22,6 +22,7 @@ export async function resolveResourceOrganization(
     const db = await getOrganizationDatabase(
       company.id,
       company.schema_name,
+      company.database_key,
     ).connect();
     try {
       const required = kind === "project" ? "projects.view" : "clients.view";

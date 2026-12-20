@@ -72,6 +72,22 @@ async function clearOrganization(
   );
 }
 
+async function removalTargets(
+  db: pg.PoolClient,
+  scope: "company" | "installation",
+  companyId: string,
+) {
+  const rows = (
+    await db.query<{ id: string; schema_name: string; available: boolean }>(
+      "SELECT o.id,o.schema_name,s.id IS NOT NULL AS available FROM public.forgia_organization o LEFT JOIN public.forgia_serving_organization s ON s.id=o.id WHERE ($1::uuid IS NULL OR o.id=$1) ORDER BY o.id",
+      [scope === "company" ? companyId : null],
+    )
+  ).rows;
+  if (!rows.length || rows.some((row) => !row.available))
+    fail(503, "Organizzazione non disponibile.");
+  return rows;
+}
+
 export async function removePerson(
   actorId: string,
   companyId: string,
@@ -116,23 +132,7 @@ export async function removePerson(
       ).rowCount
     )
       fail(409, "Deve rimanere almeno un amministratore di ForgIA.");
-    if (
-      scope !== "company" &&
-      (
-        await db.query(
-          "SELECT 1 FROM public.forgia_organization o WHERE NOT EXISTS (SELECT 1 FROM public.forgia_serving_organization s WHERE s.id=o.id) LIMIT 1",
-        )
-      ).rowCount
-    )
-      fail(503, "Organizzazione non disponibile.");
-    const companies = (
-      await db.query<{ id: string; schema_name: string }>(
-        scope === "company"
-          ? "SELECT id,schema_name FROM public.forgia_organization WHERE id=$1"
-          : "SELECT id,schema_name FROM public.forgia_organization ORDER BY id",
-        scope === "company" ? [companyId] : [],
-      )
-    ).rows;
+    const companies = await removalTargets(db, scope, companyId);
     for (const company of companies)
       await clearOrganization(
         db,

@@ -16,20 +16,28 @@ This development release requires a fresh database and a fresh set of volumes. K
 
 Only the PostgreSQL entrypoint bootstraps roles. The one-shot migrator assumes the non-login owner role. The web service receives the application and scheduler credentials. Tenant passwords are derived from the application password and organization UUID. A database login for one organization cannot access another schema. The web process remains a trusted boundary because it can derive all tenant logins.
 
-Before subsequent upgrades stop the old application and workers on **every replica** after draining operations. Take a consistent backup. Run `docker compose up --build -d --wait`. The migrator coordinates two sessions, checks installed SQL checksums and commits by schema. The web service checks readiness before serving traffic. Inspect failures with `docker compose logs migrator` and the following query from an administrative session.
+Before subsequent upgrades stop the old application and workers on **every replica** after draining operations. Take a consistent backup. Run `docker compose up --build -d --wait`. The migrator coordinates two sessions, checks installed SQL checksums and commits by schema. The web service checks the global release before serving traffic. A global migration error stops startup. If a tenant fails verification and another tenant can serve the exact release, the migrator logs `schema-upgrade-degraded` and exits successfully. Monitor this event even when Compose reports success. Inspect failures with `docker compose logs migrator` and the following query from an administrative session.
 
 ```sql
-SELECT id, migration_state, migration_ms, schema_version
+SELECT id, database_key, maintenance, migration_state, migration_ms, schema_version
 FROM public.forgia_organization ORDER BY migration_state, id;
 ```
 
-Correct the underlying problem and rerun the same migration image. A recorded migration missing from the release also blocks the upgrade. Never downgrade in place, edit a deployed migration or force the ready flag. Large indexes can block writes until commit. Keep a reserve for maintenance and recovery outside the web budgets. Each replica has a separate connection budget. The periodic `database-budget` diagnostic reports open and busy connections, queue depth, rejected requests and accumulated wait time in milliseconds.
+Correct the underlying problem and rerun the same migration image. A recorded migration missing from the release blocks the affected scope. Only ready, matching local schemas outside maintenance appear in `public.forgia_serving_organization`. Explicit requests for a suspended organization return HTTP 503. To suspend new requests and job claims for one organization, use an administrative psql session with its UUID in the `organization_id` variable.
+
+```sql
+UPDATE public.forgia_organization SET maintenance = true WHERE id = :'organization_id' RETURNING id;
+```
+
+Check the returned ID. Drain existing work before servicing the organization. Set the same flag to `false` to resume after verification. This flag persists across migrations. Keep `database_key` at its default `local`. Never downgrade in place, edit a deployed migration or force the ready flag. Large indexes can block writes until commit. Keep a reserve for maintenance and recovery outside the web budgets. Each replica has a separate connection budget. The periodic `database-budget` diagnostic reports open and busy connections, queue depth, rejected requests and accumulated wait time in milliseconds.
+
+Each process also logs `database-usage` by organization, database destination and source every minute with activity. Counters cover successful checkouts, failed acquisitions, time to acquire a connection (`waitMs`) and time held (`heldMs`). Aggregate across replicas. These durations include client time and cannot measure PostgreSQL CPU.
 
 ### Capacity rehearsal
 
 With the project Node version, `npm ci` and local Docker, run `npm run test:scale` on a test host with several GiB free. It creates a disposable PostgreSQL 17 cluster on loopback with two CPUs, 1 GiB RAM, default lock settings and query statistics enabled. Allow tens of minutes for the run.
 
-The benchmark provisions 100, 500 and 1,000 organizations incrementally. JSON output includes preparation time for each new batch, directory latency and query count, tenant query latency, sampled peak connections, database size and the time to apply a missing index. It injects a checksum mismatch into one schema and verifies recovery. The load uses two independent budgets of 12 tenant sessions in one process, 48 concurrent requests and a short synthetic SQL delay. This measures database behavior with minimal records. Validate your own hardware, history, file volumes and replica count separately.
+The benchmark provisions 100, 500 and 1,000 organizations incrementally. JSON output includes preparation time for each new batch, directory latency and query count, recovery candidate lookup latency, tenant query latency, sampled peak connections, database size and the time to apply a missing index. It injects a checksum mismatch into one schema and verifies recovery. The load uses two independent budgets of 12 tenant sessions in one process, 48 concurrent requests and a short synthetic SQL delay. This measures database behavior with minimal records. Validate your own hardware, history, file volumes and replica count separately.
 
 For large installations, rehearse a full dump and restore before upgrades. PostgreSQL may need additional shared lock capacity for operations spanning all schemas in one transaction. Size `max_locks_per_transaction` for the actual object count on both servers before the rehearsal. Changes to this setting require a database restart.
 

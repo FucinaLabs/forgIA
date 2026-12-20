@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import type pg from "pg";
 import { getConfig } from "../../lib/config";
-import { defaultOrganizationId } from "../organizations/schema";
+import { recoveryTargets, runPeriodic } from "../../lib/periodic";
 import {
   getSchedulerOrganization,
   getSchedulerDatabase,
@@ -80,11 +80,11 @@ interface ClaimedJob extends JobLease {
   max_attempts: number;
   resume_from_seq: number;
   schema_name: string;
+  database_key: string;
 }
 
 let lastStaleSweepAt = 0;
 
-const recoveryBatchSize = 32;
 const stalePushCondition =
   "i.state='pushing' AND i.updated_at < now() - interval '15 minutes'";
 function orphanCondition(parameter: number) {
@@ -92,50 +92,6 @@ function orphanCondition(parameter: number) {
     AND NOT EXISTS (SELECT 1 FROM public.forgia_implementation_job j
       WHERE j.organization_id=$${parameter} AND j.implementation_id=i.id
         AND j.state IN ('queued','running'))`;
-}
-
-type SweepOrganization = { id: string; schema_name: string };
-
-// Installation maintenance only. Probe for work without opening a connection
-// in every tenant pool. Return only registry IDs, never implementation data.
-async function recoveryCandidates(
-  root: pg.Pool,
-  batch: SweepOrganization[],
-): Promise<SweepOrganization[]> {
-  const valid = batch.filter(({ id, schema_name }) => {
-    // Never let PostgreSQL truncate a long identifier to another schema.
-    if (
-      /^organization_[a-z0-9_]+$/.test(schema_name) &&
-      schema_name.length <= 63 &&
-      (schema_name === "organization_default") ===
-        (id === defaultOrganizationId)
-    )
-      return true;
-    schedulerFailure(new Error("invalid-organization-scope"));
-    return false;
-  });
-  if (!valid.length) return [];
-  const checks = valid.map(({ schema_name }, index) => {
-    const schema = schema_name;
-    const id = "$" + (index + 1);
-    return `SELECT ${id}::uuid AS id WHERE EXISTS (
-      SELECT 1 FROM "${schema}".forgia_implementation i
-      WHERE (${stalePushCondition}) OR (${orphanCondition(index + 1)})
-    )`;
-  });
-  try {
-    const { rows } = await root.query<{ id: string }>(
-      checks.join(" UNION ALL "),
-      valid.map(({ id }) => id),
-    );
-    const ids = new Set(rows.map(({ id }) => id));
-    return valid.filter((org) => ids.has(org.id));
-  } catch (error) {
-    // One schema may still be migrating. Isolate that failure and keep
-    // sweeping the others through the normal, scoped path.
-    schedulerFailure(error);
-    return valid;
-  }
 }
 
 async function recoverStalePushes(db: pg.PoolClient) {
@@ -191,19 +147,22 @@ export async function recoverStaleImplementations(
   if (!force && now - lastStaleSweepAt < 60_000) return;
   lastStaleSweepAt = now;
   const root = getSchedulerDatabase();
-  const orgs = (
-    await root.query<SweepOrganization>(
-      "SELECT id, schema_name FROM public.forgia_serving_organization ORDER BY id",
-    )
-  ).rows;
-  const candidates: SweepOrganization[] = [];
-  for (let i = 0; i < orgs.length; i += recoveryBatchSize) {
-    const batch = orgs.slice(i, i + recoveryBatchSize);
-    candidates.push(...(await recoveryCandidates(root, batch)));
-  }
+  await runPeriodic(
+    root,
+    "recovery",
+    async () => recoverCandidates(root),
+    force,
+  );
+}
+async function recoverCandidates(root: pg.Pool) {
+  const candidates = await recoveryTargets(root);
   for (const org of candidates) {
     try {
-      const orgDb = getSchedulerOrganization(org.id, org.schema_name);
+      const orgDb = getSchedulerOrganization(
+        org.id,
+        org.schema_name,
+        org.database_key,
+      );
       const stalePush = await transaction(recoverStalePushes, orgDb);
       for (const row of stalePush) {
         emitImplementationEvent(org.id, row.id, {
@@ -304,7 +263,8 @@ export async function claimNextFairJob(): Promise<ClaimedJob | null> {
            WHERE j.state = 'queued' AND EXISTS (SELECT 1 FROM public.forgia_serving_organization s WHERE s.id=j.organization_id)
              AND j.cancel_requested = false
              AND (j.retry_after IS NULL OR j.retry_after <= now())
-             AND (SELECT coalesce(sum(cnt), 0) FROM org_load) < $6
+             AND (SELECT count(*) FROM public.forgia_implementation_job r WHERE r.state='running'
+               AND (r.lease_expires_at>now() OR EXISTS (SELECT 1 FROM public.forgia_serving_organization s WHERE s.id=r.organization_id))) < $6
              AND coalesce(ol.cnt, 0) < $1
              AND coalesce(ul.cnt, 0) < $2
              AND coalesce(pl.cnt, 0) < $7
@@ -333,7 +293,7 @@ export async function claimNextFairJob(): Promise<ClaimedJob | null> {
          WHERE j.id = c.id AND o.id = j.organization_id
          RETURNING j.id, j.organization_id, j.project_id, j.implementation_id, j.owner_id,
                    j.kind, j.lease_token, j.deadline_at, j.attempts, j.max_attempts,
-                   j.resume_from_seq, o.schema_name`,
+                   j.resume_from_seq, o.schema_name,o.database_key`,
         [
           cfg.maxConcurrentPerOrg,
           cfg.maxConcurrentPerUser,
@@ -893,6 +853,7 @@ export async function executeClaimedJob(claim: ClaimedJob): Promise<void> {
   const orgDb = getSchedulerOrganization(
     claim.organization_id,
     claim.schema_name,
+    claim.database_key,
   );
   const cfg = getConfig().implementation;
   const access: ExecutionAccess = { pool: orgDb };

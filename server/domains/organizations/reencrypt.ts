@@ -1,3 +1,4 @@
+import { dueOrganizations, type WorkTarget } from "../../lib/periodic";
 import type pg from "pg";
 import { getConfig } from "../../lib/config";
 import {
@@ -182,49 +183,53 @@ async function reencryptOrganizationDatabase(
   return updated;
 }
 
-export async function reencryptRotatedRecords(): Promise<number> {
+export async function reencryptRotatedRecords(
+  target?: WorkTarget | null,
+): Promise<number> {
   const root = getRootDatabase();
   const activeKeyId = getConfig().encryption.activeKeyId;
   let updated = 0;
 
-  await transaction(async (db) => {
-    const diagnostics = (
-      await db.query<{
-        id: string;
-        organizationId: string | null;
-        encrypted: Buffer;
-      }>(
-        `SELECT id::text, organization_id::text AS "organizationId", details_encrypted AS encrypted
+  if (!target)
+    await transaction(async (db) => {
+      const diagnostics = (
+        await db.query<{
+          id: string;
+          organizationId: string | null;
+          encrypted: Buffer;
+        }>(
+          `SELECT id::text, organization_id::text AS "organizationId", details_encrypted AS encrypted
          FROM public.forgia_diagnostic
          WHERE ${staleEnvelopeSql("details_encrypted", 2)}
          ORDER BY id
          LIMIT $1
          FOR UPDATE SKIP LOCKED`,
-        [BATCH_LIMIT, activeKeyId],
-      )
-    ).rows;
-    for (const row of diagnostics) {
-      const next = reencryptBytes(
-        row.encrypted,
-        "diagnostic",
-        row.organizationId || "installation",
-      );
-      if (!next.changed) continue;
-      await db.query(
-        "UPDATE public.forgia_diagnostic SET details_encrypted=$2 WHERE id=$1",
-        [row.id, next.payload],
-      );
-      updated++;
-    }
-  }, root);
+          [BATCH_LIMIT, activeKeyId],
+        )
+      ).rows;
+      for (const row of diagnostics) {
+        const next = reencryptBytes(
+          row.encrypted,
+          "diagnostic",
+          row.organizationId || "installation",
+        );
+        if (!next.changed) continue;
+        await db.query(
+          "UPDATE public.forgia_diagnostic SET details_encrypted=$2 WHERE id=$1",
+          [row.id, next.payload],
+        );
+        updated++;
+      }
+    }, root);
 
-  const companies = (
-    await root.query<{ id: string; schema_name: string }>(
-      "SELECT id, schema_name FROM public.forgia_organization",
-    )
-  ).rows;
+  const companies =
+    target === null ? [] : target ? [target] : await dueOrganizations(root);
   for (const company of companies) {
-    const db = getOrganizationDatabase(company.id, company.schema_name);
+    const db = getOrganizationDatabase(
+      company.id,
+      company.schema_name,
+      company.database_key,
+    );
     updated += await reencryptOrganizationDatabase(db, company.id);
   }
   return updated;

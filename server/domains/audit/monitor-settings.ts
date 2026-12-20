@@ -134,16 +134,4 @@ export async function cleanupAuditLogs(retentionDays: number | null) {
     "DELETE FROM public.forgia_installation_audit WHERE created_at < now() - make_interval(days => $1)",
     [retentionDays],
   );
-  const orgs = (
-    await db.query<{ id: string; schema_name: string }>(
-      "SELECT id, schema_name FROM public.forgia_organization",
-    )
-  ).rows;
-  for (const org of orgs) {
-    if (!/^organization_[a-z0-9_]+$/.test(org.schema_name)) continue;
-    await db.query(
-      `DELETE FROM "${org.schema_name}".forgia_audit WHERE created_at < now() - make_interval(days => $1)`,
-      [retentionDays],
-    );
-  }
 }

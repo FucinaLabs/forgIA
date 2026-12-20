@@ -2,6 +2,7 @@ import { randomUUID, randomBytes } from "node:crypto";
 import assert from "node:assert/strict";
 import pg from "pg";
 import { cluster, provision, appSecret } from "./cluster.mjs";
+import { recoveryTargets } from "../../server/lib/periodic.ts";
 import { ConnectionBudget } from "../../server/lib/connection-budget.ts";
 import { tenantLogin } from "../../server/lib/tenant-login.ts";
 
@@ -86,6 +87,15 @@ await cluster(async ({ web, run, migrate }) => {
         );
       const directoryQueries = (await calls()) - before;
       assert.equal(directoryQueries, directoryMs.length);
+      const recoveryMs = [];
+      await run(async (db) => {
+        for (let i = 0; i < 20; i++)
+          recoveryMs.push(
+            await measure(async () =>
+              assert.deepEqual(await recoveryTargets(db), []),
+            ),
+          );
+      });
       let peak = 0;
       const latency = [];
       const workloadMs = await measure(() =>
@@ -158,6 +168,7 @@ await cluster(async ({ web, run, migrate }) => {
           preparationMs,
           directoryQueries,
           directoryMs: stats(directoryMs),
+          recoveryMs: stats(recoveryMs),
           workloadMs,
           requestMs: stats(latency),
           peak,

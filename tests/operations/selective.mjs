@@ -1,3 +1,14 @@
+import pg from "pg";
+import { claimNextFairJob } from "../../server/domains/implementations/scheduler.ts";
+import { runHousekeeping } from "../../server/domains/organizations/housekeeping.ts";
+import { closeDatabases } from "../../server/lib/database.ts";
+import {
+  runPeriodic,
+  dueOrganizations,
+  finishWork,
+  recoveryTargets,
+  schedulePolicyChange,
+} from "../../server/lib/periodic.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID, randomBytes } from "node:crypto";
@@ -62,7 +73,7 @@ function action(
 }
 const data = "tenant-private-" + randomUUID();
 try {
-  await cluster(async ({ run, maintenance }) => {
+  await cluster(async ({ run, maintenance, web, scheduler, migrate }) => {
     const dir = join(root, "source");
     await setup(dir);
     await run(async (db) => {
@@ -91,6 +102,144 @@ try {
         [id, project, impl],
       );
     });
+    const url = new URL(web);
+    url.username = "forgia_scheduler";
+    url.password = scheduler;
+    const worker = new pg.Pool({ connectionString: url.href });
+    const app = new pg.Pool({ connectionString: web });
+    try {
+      const unexpected = async () => assert.fail("duplicate periodic work");
+      assert.equal(
+        await runPeriodic(app, "cleanup", async () => {
+          assert.equal(
+            await runPeriodic(worker, "cleanup", unexpected, true),
+            false,
+          );
+        }),
+        true,
+      );
+      assert.equal(await runPeriodic(worker, "cleanup", unexpected), false);
+      await assert.rejects(
+        runPeriodic(worker, "recovery", async () => {
+          throw Error("interrupted");
+        }),
+        /interrupted/,
+      );
+      assert.equal(await runPeriodic(app, "recovery", async () => {}), true);
+      await assert.rejects(
+        worker.query(`SELECT id FROM ${schema}.forgia_implementation`),
+        { code: "42501" },
+      );
+      await run(async (db) => {
+        const target = async () =>
+          (await dueOrganizations(app)).find((o) => o.id === id);
+        const initial = await target();
+        await db.query(
+          `UPDATE ${schema}.forgia_implementation SET state='pushing', updated_at=now()-interval '16 minutes'`,
+        );
+        await finishWork(app, initial, 3600);
+        assert.ok(await target());
+        assert.deepEqual(await recoveryTargets(worker), [
+          { id, schema_name: schema, database_key: "local" },
+        ]);
+        await db.query(
+          "UPDATE public.forgia_organization SET maintenance=true WHERE id=$1",
+          [id],
+        );
+        assert.equal(await target(), undefined);
+        assert.deepEqual(await recoveryTargets(worker), []);
+        await db.query(
+          "UPDATE public.forgia_organization SET maintenance=false WHERE id=$1",
+          [id],
+        );
+        await db.query(
+          `UPDATE ${schema}.forgia_implementation SET state='running',updated_at=now()`,
+        );
+        assert.deepEqual(await recoveryTargets(worker), []);
+        await finishWork(app, await target(), 3600);
+        assert.equal(await target(), undefined);
+        await schedulePolicyChange(app, "new-policy");
+        assert.ok(await target());
+        Object.assign(process.env, {
+          DATABASE_URL: web,
+          FORGIA_DB_SCHEDULER_PASSWORD: scheduler,
+          BETTER_AUTH_SECRET: randomBytes(32).toString("hex"),
+          FORGIA_BOOTSTRAP_TOKEN: randomBytes(32).toString("hex"),
+          FORGIA_FILES_DIR: join(dir, "files"),
+          FORGIA_REPOS_DIR: join(dir, "repos"),
+          FORGIA_IMPL_WORKSPACES_DIR: join(dir, "workspaces"),
+        });
+        try {
+          await db.query(
+            "UPDATE public.forgia_organization SET maintenance=true WHERE id=$1",
+            [other],
+          );
+          await db.query(
+            `INSERT INTO public.forgia_implementation_job(id,organization_id,project_id,implementation_id,owner_id,kind,state,deadline_at,lease_expires_at)
+            VALUES(gen_random_uuid(),$1,gen_random_uuid(),gen_random_uuid(),'fixture-admin','initial','running',now(),now()+interval '10 minutes')`,
+            [other],
+          );
+          assert.equal(await claimNextFairJob(), null);
+          await db.query(
+            "UPDATE public.forgia_implementation_job SET lease_expires_at=now()-interval '1 minute' WHERE organization_id=$1",
+            [other],
+          );
+          assert.equal(
+            (
+              await db.query(
+                "SELECT public.forgia_outstanding_count()::int AS n",
+              )
+            ).rows[0].n,
+            1,
+          );
+          assert.equal((await claimNextFairJob())?.organization_id, id);
+          await db.query(
+            "DELETE FROM public.forgia_implementation_job WHERE organization_id=$1",
+            [other],
+          );
+          await db.query(
+            "UPDATE public.forgia_implementation_job SET state='queued',worker_id=NULL,lease_token=NULL,lease_expires_at=NULL WHERE organization_id=$1",
+            [id],
+          );
+          await db.query(
+            "UPDATE public.forgia_organization SET maintenance=false WHERE id=$1",
+            [other],
+          );
+          await runHousekeeping();
+          assert.equal(
+            (
+              await db.query(
+                "SELECT count(*)::int AS n FROM public.forgia_housekeeping WHERE due_at>now()+interval '30 minutes'",
+              )
+            ).rows[0].n,
+            3,
+          );
+        } finally {
+          await closeDatabases();
+        }
+        const ledger = `${schema}.forgia_migration`;
+        const filter = "WHERE name='074_work_triggers.sql'";
+        const checksum = (
+          await db.query(`SELECT checksum FROM ${ledger} ${filter}`)
+        ).rows[0].checksum;
+        await db.query(`UPDATE ${ledger} SET checksum='fault' ${filter}`);
+        migrate();
+        const serving = async () =>
+          (
+            await app.query(
+              "SELECT id FROM public.forgia_serving_organization ORDER BY id",
+            )
+          ).rows.map((o) => o.id);
+        assert.deepEqual(await serving(), [bootstrap, other].sort());
+        await db.query(`UPDATE ${ledger} SET checksum=$1 ${filter}`, [
+          checksum,
+        ]);
+        migrate();
+        assert.equal((await serving()).length, 3);
+      });
+    } finally {
+      await Promise.all([worker.end(), app.end()]);
+    }
     for (const path of [
       "files/impl-git/" + id,
       "files/logos/" + id,

@@ -99,28 +99,32 @@ export async function verifyLeaseFencing(
     assert.ok(first.input.repositories[0]?.path.includes(projectId));
     return { ...first, done };
   };
-  const delegate = async (step: Step, done: Promise<unknown>) => {
+  const delegate = async (
+    step: Step,
+    done: Promise<unknown>,
+    targetRole: "coder" | "reviewer" = "coder",
+  ) => {
     const incoming = waiting.promise;
     step.response.end(
       JSON.stringify({
         role: "supervisor",
         decision: {
           action: "delegate",
-          targetRole: "coder",
+          targetRole,
           task: "fixture",
           rationale: "test",
         },
         skillVersion: "a".repeat(64),
       }),
     );
-    const coder = await Promise.race([
+    const delegated = await Promise.race([
       incoming,
       done.then(() => {
-        throw Error("missing coder step");
+        throw Error("missing delegated step");
       }),
     ]);
-    assert.equal(coder.input.role, "coder");
-    return coder;
+    assert.equal(delegated.input.role, targetRole);
+    return delegated;
   };
   const submit = (step: Step) =>
     step.response.end(
@@ -414,6 +418,73 @@ export async function verifyLeaseFencing(
       ).rowCount,
       0,
     );
+    for (const change of ["file", "pointer", "scratch", "none"]) {
+      const reviewed = await create();
+      await writeFile(join(reviewed.workspace, "a.txt"), "review this\n");
+      const first = await run();
+      const reviewer = await delegate(first, first.done, "reviewer");
+      await verifyShell(reviewer);
+      assert.equal(
+        await readFile(stagedFile(reviewer), "utf8"),
+        "review this\n",
+      );
+      if (change === "scratch")
+        await writeFile(stagedFile(reviewer), "changed in review\n");
+      if (change === "file")
+        await writeFile(join(reviewed.workspace, "a.txt"), "unreviewed\n");
+      if (change === "pointer")
+        await db.query(
+          "UPDATE forgia_implementation_repo SET diff_artifact_id=$2 WHERE id=$1",
+          [reviewed.link, crypto.randomUUID()],
+        );
+      const next = waiting.promise;
+      reviewer.response.end(
+        JSON.stringify({
+          role: "reviewer",
+          review: {
+            verdict: "approved",
+            summary: "approved by fixture",
+            criteriaMet: true,
+            findings: [],
+          },
+          skillVersion: "a".repeat(64),
+        }),
+      );
+      const after = await Promise.race([next, first.done.then(() => null)]);
+      if (after) complete(after, "done");
+      await first.done;
+      const result = (
+        await db.query(
+          `SELECT i.latest_review, i.state,i.last_error_code,r.diff_stats,r.base_commit,
+           (SELECT payload FROM forgia_implementation_checkpoint WHERE implementation_id=i.id AND phase='reviewer' AND status='completed') AS evidence
+          FROM forgia_implementation i JOIN forgia_implementation_repo r ON r.implementation_id=i.id WHERE i.id=$1`,
+          [reviewed.impl],
+        )
+      ).rows[0];
+      if (change === "none") {
+        assert.equal(result.state, "ready_for_review");
+        assert.equal(result.latest_review.verdict, "approved");
+        assert.deepEqual(result.evidence.repositories, [
+          {
+            repositoryId: repoId,
+            baseCommit: result.base_commit,
+            tree: result.diff_stats.reviewTree,
+            diffDigest: result.diff_stats.diffDigest,
+          },
+        ]);
+      } else {
+        assert.equal(
+          result.latest_review,
+          null,
+          "review cannot attest a different " + change,
+        );
+        assert.equal(result.evidence, null);
+        assert.equal(result.state, "paused");
+        assert.equal(result.last_error_code, "review-invalid");
+        assert.equal(after, null);
+      }
+    }
+
     const collision = await create();
     const displacedParent = await run();
     const writer = await delegate(displacedParent, displacedParent.done);

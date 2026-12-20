@@ -1,8 +1,10 @@
+import { ImplRuntimeError } from "./transport";
 import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import { withJobLease, type JobLease } from "./lease";
 import {
   commitWorkspaceChanges,
+  verifiedWorkspaceTree,
   implementationWorkspacePath,
   readWorkspaceDiff,
   workspaceExists,
@@ -117,7 +119,9 @@ export async function captureDiffSnapshots(
       }
     throw error;
   }
-  for (const { repo, version } of prepared) {
+  for (const { repo, version, stats, head } of prepared) {
+    repo.diff_stats = stats;
+    repo.head_commit = head;
     if (repo.has_diff_artifact)
       await deleteEncryptedDiffArtifact(
         job.organization_id,
@@ -129,6 +133,94 @@ export async function captureDiffSnapshots(
     repo.diff_artifact_id = version;
   }
   return summaries.join("\n\n").slice(0, 64_000);
+}
+
+async function readReview(
+  orgId: string,
+  implementationId: string,
+  repo: StoredImplementationRepoRow,
+) {
+  const stats = repo.diff_stats;
+  if (!stats || repo.has_diff_artifact !== stats.filesChanged > 0)
+    throw Error("review-invalid");
+  const diffText = repo.has_diff_artifact
+    ? await readEncryptedDiffArtifact(
+        orgId,
+        implementationId,
+        repo.id,
+        repo.diff_artifact_id,
+      )
+    : "";
+  return { stats, diffText, baseCommit: repo.base_commit };
+}
+
+// Git and encrypted artifact I/O stay outside the lease transaction. The
+// reviewer copy is reconstructed privately with protected originals restored.
+export async function verifyReviewTrees(
+  job: JobLease,
+  repos: StoredImplementationRepoRow[],
+) {
+  try {
+    for (const repo of repos) {
+      job.signal?.throwIfAborted();
+      if (!repo.repository_id) throw Error("review-invalid");
+      const dir = implementationWorkspacePath(
+        job.organization_id,
+        job.project_id,
+        job.implementation_id,
+        repo.repository_id,
+        repo.workspace_generation,
+      );
+      await verifiedWorkspaceTree(
+        dir,
+        await readReview(job.organization_id, job.implementation_id, repo),
+      );
+    }
+  } catch {
+    throw new ImplRuntimeError("review-invalid");
+  }
+}
+
+// Bind the verdict to the same set of rows while the attempt still owns
+// both locks. A changed artifact pointer also invalidates a delayed reply.
+export async function lockReviewEvidence(
+  db: pg.PoolClient,
+  implementationId: string,
+  repos: StoredImplementationRepoRow[],
+) {
+  const current = (
+    await db.query<StoredImplementationRepoRow>(
+      "SELECT * FROM forgia_implementation_repo WHERE implementation_id=$1 AND push_state<>'pushed' FOR SHARE",
+      [implementationId],
+    )
+  ).rows;
+  if (!repos.length || repos.length !== current.length)
+    throw new ImplRuntimeError("review-invalid");
+  return repos.map((repo) => {
+    const row = current.find((item) => item.id === repo.id);
+    const stats = repo.diff_stats;
+    if (
+      !row ||
+      !stats?.reviewTree ||
+      !stats.diffDigest ||
+      row.repository_id !== repo.repository_id ||
+      row.base_commit !== repo.base_commit ||
+      row.workspace_generation !== repo.workspace_generation ||
+      row.diff_artifact_id !== repo.diff_artifact_id ||
+      row.has_diff_artifact !== repo.has_diff_artifact ||
+      row.diff_stats?.reviewTree !== stats.reviewTree ||
+      row.diff_stats.diffDigest !== stats.diffDigest ||
+      row.diff_stats.truncated !== stats.truncated ||
+      row.diff_stats.filesChanged !== stats.filesChanged
+    )
+      throw new ImplRuntimeError("review-invalid");
+    return {
+      repositoryId: repo.repository_id,
+      baseCommit: repo.base_commit,
+      tree: stats.reviewTree,
+      diffDigest: stats.diffDigest,
+    };
+  });
 }
 
 export async function prepareReviewedPublication(
@@ -153,22 +245,8 @@ export async function prepareReviewedPublication(
     if (!(await workspaceExists(dir)))
       return { repo, errorCode: "workspace-missing" } as const;
     try {
-      const needsArtifact = (repo.diff_stats?.filesChanged ?? 0) > 0;
-      if (!repo.diff_stats || repo.has_diff_artifact !== needsArtifact)
-        throw new Error("review-invalid");
-      const diffText = repo.has_diff_artifact
-        ? await readEncryptedDiffArtifact(
-            orgId,
-            implementationId,
-            repo.id,
-            repo.diff_artifact_id,
-          )
-        : "";
-      const result = await commitWorkspaceChanges(dir, branch, message, {
-        stats: repo.diff_stats,
-        diffText,
-        baseCommit: repo.base_commit,
-      });
+      const review = await readReview(orgId, implementationId, repo);
+      const result = await commitWorkspaceChanges(dir, branch, message, review);
       commits.set(repo.id, result.commitSha);
     } catch {
       return { repo, errorCode: "review-invalid" } as const;

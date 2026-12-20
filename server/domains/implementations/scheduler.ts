@@ -36,7 +36,11 @@ import {
   copyStepResult,
   discardVersions,
 } from "./step-workspace";
-import { captureDiffSnapshots } from "./review";
+import {
+  captureDiffSnapshots,
+  verifyReviewTrees,
+  lockReviewEvidence,
+} from "./review";
 import { emitImplementationEvent } from "./events";
 import {
   abortImplStep,
@@ -529,6 +533,11 @@ async function applyStepOutcome(params: {
   if (output.role === "reviewer") {
     const nextCycle = currentRow.cycle_count + 1;
     await withJobLease(orgDb, job, async (db) => {
+      const repositories = await lockReviewEvidence(
+        db,
+        job.implementation_id,
+        repos,
+      );
       await appendImplementationMessage(db, {
         id: randomUUID(),
         implementationId: job.implementation_id,
@@ -551,7 +560,7 @@ async function applyStepOutcome(params: {
         phase: "reviewer",
         status: "completed",
         summary: `Revisione completata: ${output.review.verdict}`,
-        payload: { verdict: output.review.verdict },
+        payload: { verdict: output.review.verdict, repositories },
       });
       currentRow = (
         await db.query<StoredImplementationRow>(
@@ -789,6 +798,7 @@ async function dispatchStep(
   stepInput: Omit<ImplStepInput, "sandboxId">,
 ) {
   const stepId = stepInput.stepId;
+  if (stepInput.role === "reviewer") await verifyReviewTrees(job, repos);
   await withJobLease(orgDb, job, (db) =>
     db.query(
       `INSERT INTO public.forgia_implementation_step_cleanup
@@ -855,7 +865,8 @@ async function dispatchStep(
     if (output.role !== stepInput.role)
       throw new ImplRuntimeError("worker-failed");
 
-    if (output.role !== "coder") return { output };
+    if (output.role !== "coder" && output.role !== "reviewer")
+      return { output };
     // Discard a late result before importing any bytes. The pointer change
     // and the checkpoint are fenced again in one transaction after import.
     await withJobLease(orgDb, job, async () => undefined);
@@ -866,6 +877,15 @@ async function dispatchStep(
       stepInput.repositories,
       job.signal,
     );
+    if (output.role === "reviewer") {
+      try {
+        await verifyReviewTrees(job, candidate);
+        await verifyReviewTrees(job, repos);
+      } finally {
+        await discardVersions(job, candidate).catch(schedulerFailure);
+      }
+      return { output };
+    }
     return { output, candidate };
   } finally {
     await discardStep(job, stepId).catch(schedulerFailure);
@@ -894,10 +914,11 @@ export async function executeClaimedJob(claim: ClaimedJob): Promise<void> {
           )
         ).rows;
         await db.query(
-          "UPDATE forgia_implementation SET state = 'running', runtime_session_epoch=runtime_session_epoch+1, last_error_code = NULL, revision = revision + 1, updated_at = now() WHERE id = $1",
+          "UPDATE forgia_implementation SET state = 'running', runtime_session_epoch=runtime_session_epoch+1, latest_review=NULL, last_error_code = NULL, revision = revision + 1, updated_at = now() WHERE id = $1",
           [job.implementation_id],
         );
         row.runtime_session_epoch += 1;
+        row.latest_review = null;
         const knowledge = await loadKnowledgeEntries(
           db,
           job.organization_id,
@@ -1088,7 +1109,7 @@ async function interruptAttempt(
     job,
     async (db, row) => {
       await db.query(
-        `UPDATE forgia_implementation SET state='paused',last_error_code=$2,
+        `UPDATE forgia_implementation SET state='paused',last_error_code=$2,latest_review=CASE WHEN $2='review-invalid' THEN NULL ELSE latest_review END,
       revision=revision+1,updated_at=now() WHERE id=$1`,
         [job.implementation_id, code],
       );

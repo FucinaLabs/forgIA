@@ -433,6 +433,7 @@ export async function pushImplementation(
            SET state = $2,
                current_phase = $3,
                last_error_code = $4,
+               latest_review = CASE WHEN $4='review-invalid' THEN NULL ELSE latest_review END,
                workspace_status = CASE
                  WHEN $2 = 'pushed' AND workspace_retention_days = 0 THEN 'pending_cleanup'
                  ELSE workspace_status

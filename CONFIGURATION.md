@@ -186,6 +186,8 @@ There is no separate build-only mount or injection of runtime secrets into proje
 
 ### Reviewing and publishing implementation changes
 
+When a reviewer runs, the server verifies the private Git tree and encrypted patch before dispatch. It rechecks the durable version and the reconstructed reviewer copy before recording a verdict. The checkpoint stores the base commit, tree and patch digest per pending repository. A new execution clears the current verdict and retains review history. A mismatch pauses review. The reviewer can inspect permitted files and receives a bounded summary. This evidence identifies the snapshot and cannot establish completeness of the review or successful execution of build commands.
+
 The full patch and its Git tree are captured together. Approving a push checks the encrypted patch and the current tree of every pending repository before sending any changes. The commit uses the reviewed tree and original base, with the message chosen at confirmation. An unchanged repository uses the original base commit. The file summary lists up to 500 entries. The patch covers all changed paths, including both sides of renames.
 
 Publishing is blocked for missing or stale review data, changes to excluded paths, binary content, unsupported modes, invalid text or patches over 2 MiB per repository. Send a follow-up to refresh the review after correcting the cause. Existing unpublished workspaces from earlier versions also require a new review. Preserve both the working copies and their separate Git metadata when backing up.

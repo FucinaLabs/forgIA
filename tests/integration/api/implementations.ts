@@ -618,6 +618,18 @@ export async function verifyImplementations(input: {
       "push-drops",
       "synthetic-second",
     );
+    await db.query(
+      "UPDATE forgia_implementation SET latest_review=$2 WHERE id=$1",
+      [
+        dropImplId,
+        JSON.stringify({
+          verdict: "approved",
+          summary: "previous review",
+          findings: [],
+          criteriaMet: true,
+        }),
+      ],
+    );
     writeFixture(workFile, "after review\n");
     const changed = await requestApproval();
     assert.equal(changed.status(), 200, await changed.text());
@@ -625,6 +637,7 @@ export async function verifyImplementations(input: {
     assert.equal(blocked.state, "ready_for_review");
     assert.equal(blocked.lastErrorCode, "review-invalid");
     assert.equal(blocked.pendingPush, null);
+    assert.equal(blocked.latestReview, null);
     assert.equal(blocked.repositories[0].diffStats, null);
     writeFixture(workFile, "v2\n");
     // A new review restores eligibility. Replaying the previous revision must still fail.

@@ -488,17 +488,16 @@ export async function readWorkspaceDiff(
   };
 }
 
-export async function commitWorkspaceChanges(
+type WorkspaceReview = {
+  baseCommit: string;
+  stats: ImplementationDiffStats;
+  diffText: string;
+};
+
+export async function verifiedWorkspaceTree(
   workspaceDir: string,
-  branchName: string,
-  message: string,
-  review: {
-    baseCommit: string;
-    stats: ImplementationDiffStats;
-    diffText: string;
-  },
-): Promise<{ commitSha: string; committed: boolean }> {
-  if (!isValidGitBranchName(branchName)) throw new Error("branch-invalid");
+  review: WorkspaceReview,
+) {
   const { baseCommit, stats, diffText } = review;
   const tree = stats.reviewTree;
   if (
@@ -511,6 +510,18 @@ export async function commitWorkspaceChanges(
   ) {
     throw new Error("review-invalid");
   }
+  return tree;
+}
+
+export async function commitWorkspaceChanges(
+  workspaceDir: string,
+  branchName: string,
+  message: string,
+  review: WorkspaceReview,
+): Promise<{ commitSha: string; committed: boolean }> {
+  if (!isValidGitBranchName(branchName)) throw new Error("branch-invalid");
+  const { baseCommit, stats } = review;
+  const tree = await verifiedWorkspaceTree(workspaceDir, review);
   if (!stats.filesChanged) return { commitSha: baseCommit, committed: false };
   // The message is supplied at approval time. Never read the worktree for the
   // commit: its parent and all bytes and modes come from the reviewed objects.

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 const { designUi } = useDesignSystem();
 const { tx, localizedSchema } = useAppLocale();
+const hydrationReady = useHydrationReady();
 import { recoverySchema, signInSchema, totpSchema } from "~/schemas/identity";
 const { refreshIdentity } = useIdentity();
 const router = useRouter();
@@ -72,6 +73,7 @@ onBeforeUnmount(() => {
         </p>
       </div>
       <UForm
+        :disabled="!hydrationReady"
         :key="challenge ? String(recovery) : 'password'"
         :schema="localizedSchema(schema)"
         :state="state"
@@ -123,6 +125,7 @@ onBeforeUnmount(() => {
         <AppNotice color="error" :description="error" />
         <UButton
           type="submit"
+          :disabled="!hydrationReady"
           block
           :loading="busy"
           trailing-icon="i-lucide-arrow-right"

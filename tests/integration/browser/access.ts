@@ -1,6 +1,37 @@
 import assert from "node:assert/strict";
 import type { Page } from "@playwright/test";
 import { setColorMode } from "../../support/color-mode";
+
+// Check the server-rendered controls while the client cannot handle submits.
+// Only synthetic cookies cross into this fresh context. Never type a secret.
+export async function verifyIdentityBeforeHydration(page: Page) {
+  const browser = page.context().browser();
+  assert.ok(browser);
+  const context = await browser.newContext({ javaScriptEnabled: false });
+  try {
+    await context.addCookies(await page.context().cookies(page.url()));
+    const fresh = await context.newPage();
+    const url = new URL(page.url());
+    await fresh.goto(url.href);
+    assert.equal(new URL(fresh.url()).pathname, url.pathname);
+    const form = fresh
+      .locator("form")
+      .filter({ has: fresh.locator('input[type="password"]') });
+    assert.equal(await form.count(), 1);
+    assert.equal(
+      await form.locator("input:enabled").count(),
+      0,
+      url.pathname + " editable before hydration",
+    );
+    assert.ok(
+      await form.locator('button[type="submit"]').isDisabled(),
+      url.pathname + " submittable before hydration",
+    );
+  } finally {
+    await context.close();
+  }
+}
+
 export async function verifyAccessBrowser(
   admin: Page,
   member: Page,

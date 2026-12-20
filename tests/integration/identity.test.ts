@@ -31,7 +31,10 @@ import {
   encryptLegacyDiagnostics,
 } from "../../server/domains/audit/diagnostics";
 import { createBrowserDiagnostics } from "../support/browser-diagnostics";
-import { verifyAccessBrowser } from "./browser/access";
+import {
+  verifyAccessBrowser,
+  verifyIdentityBeforeHydration,
+} from "./browser/access";
 import { verifyClientsBrowser } from "./browser/clients";
 import { verifyProjectsBrowser } from "./browser/projects";
 import { verifyPreferencesBrowser } from "./browser/preferences";
@@ -1412,6 +1415,7 @@ test(
             await page
               .getByRole("heading", { name: "Crea il primo amministratore" })
               .waitFor();
+            await verifyIdentityBeforeHydration(page);
             // The heading is SSR-rendered; wait for the mounted app before
             // entering a draft that must survive a color-mode change.
             await setColorMode(page, "light");
@@ -1452,34 +1456,36 @@ test(
               .getByRole("heading", { name: "Configura l’app autenticatore" })
               .waitFor();
             async function enroll(target: typeof page) {
-              await target
-                .getByLabel("Conferma la tua password")
-                .fill(password);
-              await target
-                .getByRole("button", { name: "Collega autenticatore" })
-                .click();
-              await target
-                .locator(".manual-secret")
-                .waitFor({ state: "attached" });
-              const secret = await target
-                .locator(".manual-secret")
-                .textContent();
+              async function connect() {
+                await target
+                  .getByLabel("Conferma la tua password")
+                  .fill(password);
+                const [response] = await Promise.all([
+                  target.waitForResponse(
+                    (response) =>
+                      new URL(response.url()).pathname ===
+                        "/api/auth/two-factor/enable" &&
+                      response.request().method() === "POST",
+                  ),
+                  target
+                    .getByRole("button", { name: "Collega autenticatore" })
+                    .click(),
+                ]);
+                assert.equal(response.status(), 200, "MFA enrollment response");
+                const secret = await target
+                  .locator(".manual-secret")
+                  .textContent();
+                assert.ok(secret, "Enrollment must display a manual key");
+                return secret;
+              }
+              const secret = await connect();
+              await verifyIdentityBeforeHydration(target);
               await target.reload();
               await target
                 .getByRole("heading", { name: "Configura l’app autenticatore" })
                 .waitFor();
-              await target
-                .getByLabel("Conferma la tua password")
-                .fill(password);
-              await target
-                .getByRole("button", { name: "Collega autenticatore" })
-                .click();
-              await target
-                .locator(".manual-secret")
-                .waitFor({ state: "attached" });
               assert.ok(
-                secret ===
-                  (await target.locator(".manual-secret").textContent()),
+                secret === (await connect()),
                 "Reloading must keep the scanned key valid",
               );
               await target
@@ -2419,6 +2425,7 @@ test(
             await accountItem(page, "Esci");
             await page.waitForURL(base + "/login");
             await page.getByRole("heading", { name: "Accedi" }).waitFor();
+            await verifyIdentityBeforeHydration(page);
             await page
               .getByLabel("Email", { exact: true })
               .fill("anna@example.test");

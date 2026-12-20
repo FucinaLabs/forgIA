@@ -1,5 +1,6 @@
 <script setup lang="ts">
 const { tx, localizedSchema } = useAppLocale();
+const hydrationReady = useHydrationReady();
 import { setupSchema } from "~/schemas/identity";
 const { refreshIdentity } = useIdentity();
 const router = useRouter();
@@ -42,6 +43,7 @@ onBeforeUnmount(() => {
       </p>
     </div>
     <UForm
+      :disabled="!hydrationReady"
       :schema="localizedSchema(setupSchema)"
       :state="state"
       class="ds-stack-group"
@@ -113,6 +115,7 @@ onBeforeUnmount(() => {
       <AppNotice color="error" :description="error" />
       <UButton
         type="submit"
+        :disabled="!hydrationReady"
         block
         :loading="busy"
         trailing-icon="i-lucide-arrow-right"

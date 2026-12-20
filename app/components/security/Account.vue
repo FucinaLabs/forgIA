@@ -1,6 +1,7 @@
 <script setup lang="ts">
 const { designUi } = useDesignSystem();
 const { tx, localizedSchema } = useAppLocale();
+const hydrationReady = useHydrationReady();
 import { passwordSchema, totpSchema } from "~/schemas/identity";
 const { identity } = useIdentity();
 const {
@@ -55,6 +56,7 @@ const title = computed(() =>
           }}
         </p>
         <UForm
+          :disabled="!hydrationReady"
           :schema="localizedSchema(passwordSchema)"
           :state="credentials"
           class="ds-mt-section ds-stack-group"
@@ -76,6 +78,7 @@ const title = computed(() =>
           <AppFormActions
             ><UButton
               type="submit"
+              :disabled="!hydrationReady"
               :loading="busy"
               trailing-icon="i-lucide-arrow-right"
             >
@@ -122,6 +125,7 @@ const title = computed(() =>
           >
         </details>
         <UForm
+          :disabled="!hydrationReady"
           :schema="localizedSchema(totpSchema)"
           :state="verification"
           class="ds-stack-group"
@@ -142,6 +146,7 @@ const title = computed(() =>
           <AppFormActions
             ><UButton
               type="submit"
+              :disabled="!hydrationReady"
               :loading="busy"
               trailing-icon="i-lucide-shield-check"
             >
@@ -188,6 +193,7 @@ const title = computed(() =>
             }}
           </p>
           <UForm
+            :disabled="!hydrationReady"
             :schema="localizedSchema(passwordSchema)"
             :state="credentials"
             class="w-full ds-stack-section"
@@ -213,6 +219,7 @@ const title = computed(() =>
                 <AppFormActions
                   ><UButton
                     type="submit"
+                    :disabled="!hydrationReady"
                     color="neutral"
                     variant="outline"
                     :loading="busy"

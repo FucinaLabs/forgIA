@@ -20,7 +20,7 @@ export default defineEventHandler(async (event) => {
     if (
       !(
         await client.query(
-          "SELECT id FROM public.forgia_organization WHERE id=$1",
+          "SELECT id FROM public.forgia_serving_organization WHERE id=$1",
           [id],
         )
       ).rowCount

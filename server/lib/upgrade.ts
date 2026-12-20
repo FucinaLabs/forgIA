@@ -8,6 +8,7 @@ export async function upgradeDatabase(
   scripts: Script[],
   prepare?: (client: pg.PoolClient) => Promise<void>,
   authorize?: (client: pg.PoolClient, id: string) => Promise<void>,
+  allowPartial = false,
 ) {
   const { installation, business, version } =
     configureOrganizationMigrations(scripts);
@@ -17,13 +18,19 @@ export async function upgradeDatabase(
     await migrate(pool, installation);
     await prepare?.(coordinator);
     await coordinator.query(
+      "INSERT INTO public.forgia_release(version) VALUES($1) ON CONFLICT(singleton) DO UPDATE SET version=excluded.version",
+      [version],
+    );
+    await coordinator.query(
       "UPDATE public.forgia_organization SET migration_state='pending' WHERE schema_version IS DISTINCT FROM $1",
       [version],
     );
     const { rows } = await coordinator.query<{
       id: string;
       schema_name: string;
-    }>("SELECT id,schema_name FROM public.forgia_organization ORDER BY id");
+    }>(
+      "SELECT id,schema_name FROM public.forgia_organization WHERE database_key='local' ORDER BY id",
+    );
     const second = await pool.connect();
     let failed = 0;
     try {
@@ -73,8 +80,18 @@ export async function upgradeDatabase(
         }
       }
       const results = await Promise.allSettled([run(coordinator), run(second)]);
-      if (failed || results.some((r) => r.status === "rejected"))
+      if (
+        results.some((r) => r.status === "rejected") ||
+        (failed &&
+          (!allowPartial ||
+            !(
+              await coordinator.query(
+                "SELECT 1 FROM public.forgia_serving_organization LIMIT 1",
+              )
+            ).rowCount))
+      )
         throw new Error("Schema upgrade incomplete");
+      if (failed) console.warn("schema-upgrade-degraded", failed);
     } finally {
       second.release(true);
     }

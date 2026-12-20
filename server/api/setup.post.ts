@@ -28,6 +28,14 @@ export default defineEventHandler(async (event) => {
   await transaction(async (client) => {
     await client.query("SELECT pg_advisory_xact_lock(50481501)");
     if (
+      !(
+        await client.query(
+          "SELECT 1 FROM public.forgia_serving_organization WHERE schema_name='organization_default'",
+        )
+      ).rowCount
+    )
+      fail(503, "Organizzazione non disponibile.");
+    if (
       (
         await client.query(
           "SELECT id FROM organization_default.forgia_instance",

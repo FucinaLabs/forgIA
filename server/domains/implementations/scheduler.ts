@@ -193,7 +193,7 @@ export async function recoverStaleImplementations(
   const root = getSchedulerDatabase();
   const orgs = (
     await root.query<SweepOrganization>(
-      "SELECT id, schema_name FROM public.forgia_organization ORDER BY id",
+      "SELECT id, schema_name FROM public.forgia_serving_organization ORDER BY id",
     )
   ).rows;
   const candidates: SweepOrganization[] = [];
@@ -301,7 +301,7 @@ export async function claimNextFairJob(): Promise<ClaimedJob | null> {
            LEFT JOIN org_load ol ON ol.organization_id = j.organization_id
            LEFT JOIN user_load ul ON ul.organization_id = j.organization_id AND ul.owner_id = j.owner_id
            LEFT JOIN project_load pl ON pl.organization_id = j.organization_id AND pl.project_id = j.project_id
-           WHERE j.state = 'queued'
+           WHERE j.state = 'queued' AND EXISTS (SELECT 1 FROM public.forgia_serving_organization s WHERE s.id=j.organization_id)
              AND j.cancel_requested = false
              AND (j.retry_after IS NULL OR j.retry_after <= now())
              AND (SELECT coalesce(sum(cnt), 0) FROM org_load) < $6
@@ -329,7 +329,7 @@ export async function claimNextFairJob(): Promise<ClaimedJob | null> {
                ELSE j.deadline_at
              END,
              updated_at = now()
-         FROM candidate c, public.forgia_organization o
+         FROM candidate c, public.forgia_serving_organization o
          WHERE j.id = c.id AND o.id = j.organization_id
          RETURNING j.id, j.organization_id, j.project_id, j.implementation_id, j.owner_id,
                    j.kind, j.lease_token, j.deadline_at, j.attempts, j.max_attempts,

@@ -15,7 +15,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON public."user", public.account, public.se
  public.forgia_recovery_token, public.forgia_diagnostic, public.forgia_runtime_turn_metric,
  public.forgia_monitor_settings, public.forgia_rate_limit, public.forgia_installation_audit TO forgia_app;
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO forgia_app;
-GRANT SELECT ON public.forgia_organization TO forgia_app, forgia_scheduler;
+GRANT SELECT ON public.forgia_release,public.forgia_serving_organization,public.forgia_organization TO forgia_app, forgia_scheduler;
 GRANT SELECT, UPDATE ON public.forgia_implementation_job TO forgia_scheduler;
 GRANT SELECT, UPDATE, DELETE ON public.forgia_implementation_step_cleanup TO forgia_scheduler;
 

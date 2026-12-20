@@ -84,6 +84,7 @@ export function configureOrganizationMigrations(
     "068_organization_directory.sql",
     "070_upgrade_state.sql",
     "071_global_queue_summary.sql",
+    "072_database_routes.sql",
   ]);
   if (
     migrations.some(

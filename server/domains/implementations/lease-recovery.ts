@@ -99,7 +99,7 @@ async function recoverAttempt(job: ExpiredJob) {
 export async function recoverExpiredLeases() {
   const expired = await getSchedulerDatabase().query<ExpiredJob>(`
   SELECT j.id,j.lease_token,j.organization_id,j.project_id,j.implementation_id,j.owner_id,o.schema_name
-  FROM public.forgia_implementation_job j JOIN public.forgia_organization o ON o.id=j.organization_id
+  FROM public.forgia_implementation_job j JOIN public.forgia_serving_organization o ON o.id=j.organization_id
   WHERE j.state='running' AND j.lease_expires_at<=now()
   ORDER BY j.lease_expires_at,j.id LIMIT 64`);
   let failure: unknown;

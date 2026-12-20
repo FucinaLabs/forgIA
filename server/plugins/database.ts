@@ -1,5 +1,6 @@
 import {
   closeDatabases,
+  reportDatabaseUsage,
   evictIdleOrganizationPools,
   getRootDatabase,
 } from "../lib/database";
@@ -33,15 +34,17 @@ export default defineNitroPlugin(async (nitro) => {
   );
   const { version } = configureOrganizationMigrations(migrations);
   const pending = await getRootDatabase().query(
-    "SELECT 1 FROM public.forgia_organization WHERE schema_version IS DISTINCT FROM $1 OR migration_state<>'ready' LIMIT 1",
+    "SELECT 1 FROM public.forgia_release WHERE version=$1",
     [version],
   );
-  if (pending.rowCount) throw new Error("Incomplete database upgrade");
+  if (!pending.rowCount) throw new Error("Incomplete database upgrade");
   const roles = await getRootDatabase().query(
     "SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolname='forgia_app' AND NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolbypassrls)",
   );
   if (!roles.rowCount)
     throw new Error("Unexpected application database privileges");
+  const metrics = setInterval(reportDatabaseUsage, 60_000);
+  metrics.unref();
   let cleanupRunning = false;
   const cleanup = setInterval(
     () => {
@@ -126,6 +129,7 @@ export default defineNitroPlugin(async (nitro) => {
   );
   cleanup.unref();
   nitro.hooks.hook("close", async () => {
+    clearInterval(metrics);
     clearInterval(cleanup);
     await closeDatabases();
   });

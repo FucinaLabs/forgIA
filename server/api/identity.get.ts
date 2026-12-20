@@ -6,6 +6,13 @@ import type { Identity } from "../../shared/types/identity";
 import { readGlobalAccess } from "../domains/access/service";
 
 export default defineEventHandler(async (event): Promise<Identity> => {
+  if (!event.context.organization)
+    return {
+      state: "anonymous",
+      instanceName: "ForgIA",
+      user: null,
+      capabilities: [],
+    };
   let instance = (
     await getDatabase().query("SELECT name FROM forgia_instance WHERE id = 1")
   ).rows[0];
@@ -32,15 +39,18 @@ export default defineEventHandler(async (event): Promise<Identity> => {
   if (!event.context.organizationMember && companies.length) {
     const company = (
       await getRootDatabase().query(
-        "SELECT id,schema_name FROM public.forgia_organization WHERE id=$1",
+        "SELECT id,schema_name,database_key FROM public.forgia_serving_organization WHERE id=$1",
         [companies[0]!.id],
       )
     ).rows[0];
+    if (!company) throw createError({ statusCode: 503 });
     event.context.organization = company;
     instance = (
-      await getOrganizationDatabase(company.id, company.schema_name).query(
-        "SELECT name FROM forgia_instance WHERE id=1",
-      )
+      await getOrganizationDatabase(
+        company.id,
+        company.schema_name,
+        company.database_key,
+      ).query("SELECT name FROM forgia_instance WHERE id=1")
     ).rows[0];
     const updated = await currentSession(event);
     if (updated) session.user = updated.user;

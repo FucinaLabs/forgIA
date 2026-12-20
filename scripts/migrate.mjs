@@ -61,6 +61,7 @@ try {
         result.rowCount ? null : loginVerifier(id, secret),
       ]);
     },
+    true,
   );
 } finally {
   await pool.end();

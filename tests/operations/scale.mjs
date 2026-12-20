@@ -177,7 +177,7 @@ await cluster(async ({ web, run, migrate }) => {
       await db.query(
         `UPDATE ${schema}.forgia_migration SET checksum='fault' WHERE name='067_implementation_recovery_index.sql'`,
       );
-      assert.throws(migrate);
+      migrate();
       assert.deepEqual(
         (
           await db.query(

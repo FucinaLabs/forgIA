@@ -76,12 +76,25 @@ export function getSchedulerDatabase() {
     options: "-c search_path=public",
   }));
 }
-function scopedDatabase(id: string, schema: string, budget: ConnectionBudget) {
+// Endpoints come only from trusted configuration, never from registry text or HTTP.
+function databaseEndpoint(key: string, local: string) {
+  if (key !== "local") throw new Error("Unknown database destination");
+  return local;
+}
+function scopedDatabase(
+  id: string,
+  schema: string,
+  budget: ConnectionBudget,
+  key = "local",
+) {
   if (!/^organization_[a-z0-9_]+$/.test(schema) || !/^[a-f0-9-]{36}$/.test(id))
     throw new Error("Invalid company database scope");
-  return budget.scope(id + ":" + schema, () =>
+  return budget.scope(key + ":" + id + ":" + schema, () =>
     createPool("organization", {
-      connectionString: resolveLogin(getConfig().databaseUrl, id),
+      connectionString: resolveLogin(
+        databaseEndpoint(key, getConfig().databaseUrl),
+        id,
+      ),
       max: 1,
       application_name: "forgia:" + id,
       idleTimeoutMillis: 30000,
@@ -89,8 +102,12 @@ function scopedDatabase(id: string, schema: string, budget: ConnectionBudget) {
     }),
   );
 }
-export function getOrganizationDatabase(id: string, schema: string) {
-  return scopedDatabase(id, schema, organizations);
+export function getOrganizationDatabase(
+  id: string,
+  schema: string,
+  key = "local",
+) {
+  return scopedDatabase(id, schema, organizations, key);
 }
 export function getSchedulerOrganization(id: string, schema: string) {
   return scopedDatabase(id, schema, background);
@@ -109,11 +126,34 @@ export async function evictIdleOrganizationPools(maxIdleMs = 30000) {
   );
   return counts[0] + counts[1];
 }
+export function reportDatabaseUsage() {
+  for (const [source, budget] of [
+    ["web", organizations],
+    ["background", background],
+  ] as const) {
+    for (const { key, ...values } of budget.drainUsage()) {
+      const [destination, organizationId] = key.split(":");
+      console.info(
+        JSON.stringify({
+          event: "database-usage",
+          source,
+          destination,
+          organizationId,
+          ...values,
+        }),
+      );
+    }
+  }
+}
 export function getDatabase() {
   const event = getContext<{ event: H3Event }>("nitro-app").tryUse()?.event;
   const company = event?.context.organization;
   if (!company) throw new Error("Missing organization database context");
-  return getOrganizationDatabase(company.id, company.schema_name);
+  return getOrganizationDatabase(
+    company.id,
+    company.schema_name,
+    (company as { database_key?: string }).database_key,
+  );
 }
 
 export function getLockDatabase() {
@@ -173,7 +213,7 @@ export async function identityTransaction<T>(
 ) {
   return transaction(async (client) => {
     const scope = await client.query(
-      "SELECT set_config('search_path',quote_ident(schema_name),true),set_config('forgia.organization_id',id::text,true) FROM public.forgia_organization WHERE id=$1",
+      "SELECT set_config('search_path',quote_ident(schema_name),true),set_config('forgia.organization_id',id::text,true) FROM public.forgia_serving_organization WHERE id=$1",
       [id],
     );
     if (scope.rowCount !== 1) throw new Error("Unknown organization");

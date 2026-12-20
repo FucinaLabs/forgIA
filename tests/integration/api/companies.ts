@@ -110,6 +110,41 @@ export async function verifyCompanies(input: {
     await admin.get("/api/admin/overview", { headers }),
   );
   assert.equal(createdOverview.settings.description, createdDescription);
+  for (const [field, value, restore] of [
+    ["maintenance", true, false],
+    ["database_key", "unknown", "local"],
+  ] as const) {
+    await db.query(
+      "UPDATE public.forgia_organization SET " + field + "=$2 WHERE id=$1",
+      [company.id, value],
+    );
+    try {
+      assert.equal(
+        (await admin.get("/api/clients", { headers })).status(),
+        503,
+      );
+      assert.equal(
+        (
+          await admin.get("/api/clients", {
+            headers: { "x-forgia-organization": first },
+          })
+        ).status(),
+        200,
+      );
+      assert.equal(await directory(), undefined);
+      assert.equal(
+        (
+          await admin.get("/api/organizations/" + company.id + "/photo")
+        ).status(),
+        404,
+      );
+    } finally {
+      await db.query(
+        "UPDATE public.forgia_organization SET " + field + "=$2 WHERE id=$1",
+        [company.id, restore],
+      );
+    }
+  }
   const updatedDescription = "Descrizione aggiornata dell'organizzazione";
   await json(
     await admin.patch("/api/admin/settings", {
@@ -339,6 +374,15 @@ export async function verifyCompanies(input: {
       )
     ).rows[0].migration_state,
     "failed",
+  );
+  assert.equal((await admin.get("/api/clients", { headers })).status(), 503);
+  assert.equal(
+    (
+      await admin.get("/api/clients", {
+        headers: { "x-forgia-organization": first },
+      })
+    ).status(),
+    200,
   );
   await db.query(
     "UPDATE " + ledger + " SET checksum=$1 WHERE name='029_fixed_roles.sql'",

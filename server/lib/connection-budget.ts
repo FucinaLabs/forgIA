@@ -29,6 +29,28 @@ class ScopedPool extends pg.Pool {
 export class ConnectionBudget {
   private slots: Slot[] = [];
   private queue: Request[] = [];
+  private usage = new Map<
+    string,
+    { checkouts: number; waitMs: number; heldMs: number; failures: number }
+  >();
+  private sample(key: string, failed: boolean, wait: number, held: number) {
+    const row = this.usage.get(key) ?? {
+      checkouts: 0,
+      waitMs: 0,
+      heldMs: 0,
+      failures: 0,
+    };
+    if (failed) row.failures++;
+    else row.checkouts++;
+    row.waitMs += wait;
+    row.heldMs += held;
+    this.usage.set(key, row);
+  }
+  drainUsage() {
+    const rows = Array.from(this.usage, ([key, usage]) => ({ key, ...usage }));
+    this.usage.clear();
+    return rows;
+  }
   private closing = false;
   private retiring = 0;
   private rejected = 0;
@@ -52,7 +74,15 @@ export class ConnectionBudget {
     };
   }
   scope(key: string, create: () => pg.Pool): pg.Pool {
-    return new ScopedPool(() => this.acquire(key, create));
+    return new ScopedPool(async () => {
+      const start = Date.now();
+      try {
+        return await this.acquire(key, create);
+      } catch (error) {
+        this.sample(key, true, Date.now() - start, 0);
+        throw error;
+      }
+    });
   }
   private drain() {
     if (this.closing) return;
@@ -137,9 +167,11 @@ export class ConnectionBudget {
     };
     try {
       const client = await slot.pool.connect();
+      const acquired = Date.now();
       const release = client.release.bind(client);
       client.release = (err) => {
         release(err);
+        this.sample(key, false, acquired - start, Date.now() - acquired);
         done();
       };
       return client;

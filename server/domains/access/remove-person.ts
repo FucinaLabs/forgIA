@@ -116,6 +116,15 @@ export async function removePerson(
       ).rowCount
     )
       fail(409, "Deve rimanere almeno un amministratore di ForgIA.");
+    if (
+      scope !== "company" &&
+      (
+        await db.query(
+          "SELECT 1 FROM public.forgia_organization o WHERE NOT EXISTS (SELECT 1 FROM public.forgia_serving_organization s WHERE s.id=o.id) LIMIT 1",
+        )
+      ).rowCount
+    )
+      fail(503, "Organizzazione non disponibile.");
     const companies = (
       await db.query<{ id: string; schema_name: string }>(
         scope === "company"

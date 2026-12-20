@@ -32,6 +32,11 @@ test("physical slots remain bounded across tenants, waiters time out and failure
   assert.equal(c.database, "c");
   assert.equal(peak, 2);
   assert.equal(budget.stats().rejected, 2);
+  const usage = budget.drainUsage();
+  assert.equal(usage.find((row) => row.key === "a")?.checkouts, 1);
+  assert.equal(usage.find((row) => row.key === "broken")?.failures, 1);
+  assert.equal(usage.find((row) => row.key === "c")?.failures, 1);
+  assert.deepEqual(budget.drainUsage(), []);
   b.release();
   c.release();
   assert.equal(await budget.evict(0), 2);

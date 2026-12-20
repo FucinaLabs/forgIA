@@ -18,7 +18,7 @@ export async function accessibleOrganizationRecords(personId: string) {
       revision: number;
     }>(
       `
-    SELECT c.id,c.schema_name,c.display_name AS name,c.has_photo AS "hasPhoto",c.photo_revision AS revision FROM public.forgia_organization c
+    SELECT c.id,c.schema_name,c.display_name AS name,c.has_photo AS "hasPhoto",c.photo_revision AS revision FROM public.forgia_serving_organization c
     WHERE EXISTS (SELECT 1 FROM public."user" u WHERE u.id=$1 AND u."isAdmin")
        OR EXISTS (SELECT 1 FROM public.forgia_organization_member m WHERE m.organization_id=c.id AND m.person_id=$1)
     ORDER BY c.created_at,c.id`,

@@ -290,7 +290,7 @@ export async function cleanupRetiredSteps() {
   >(`
   WITH due AS (
     SELECT s.step_id FROM public.forgia_implementation_step_cleanup s
-    WHERE s.next_attempt_at<=now() AND NOT EXISTS (
+    WHERE EXISTS(SELECT 1 FROM public.forgia_serving_organization o WHERE o.id=s.organization_id) AND s.next_attempt_at<=now() AND NOT EXISTS (
       SELECT 1 FROM public.forgia_implementation_job j WHERE j.id=s.job_id
       AND j.state='running' AND j.attempts=s.attempt)
     ORDER BY s.next_attempt_at LIMIT 32 FOR UPDATE OF s SKIP LOCKED

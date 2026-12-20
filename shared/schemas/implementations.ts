@@ -442,6 +442,12 @@ export function implementationErrorMessage(code: unknown): string {
       return implementationErrorMessages.cancelled;
     case "workspace-missing":
       return implementationErrorMessages.workspaceMissing;
+    case "workspace-bytes":
+      return "Il workspace supera il limite di spazio per la copia. Verifica la dimensione dei repository e dei file generati prima di riprendere.";
+    case "workspace-entries":
+      return "Il workspace contiene troppi file o cartelle. Verifica i repository e i file generati prima di riprendere.";
+    case "workspace-depth":
+      return "Il workspace supera la profondità massima delle cartelle. Verifica i percorsi prima di riprendere.";
     case "git-clone-failed":
       return implementationErrorMessages.gitCloneFailed;
     case "git-push-failed":

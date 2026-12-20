@@ -73,7 +73,7 @@ export async function verifyLeaseFencing(
   const address = server.address();
   assert.ok(address && typeof address !== "string");
   const url = "http://127.0.0.1:" + address.port;
-  const execute = () =>
+  const execute = (limits: Record<string, string> = {}) =>
     promisify(execFile)(
       process.execPath,
       ["--import", "tsx", process.argv[1]!, "--execute"],
@@ -84,12 +84,13 @@ export async function verifyLeaseFencing(
           FORGIA_IMPL_COORDINATOR_URL: url,
           FORGIA_PI_TOKEN_FILE: token,
           FORGIA_IMPL_SCHEDULER_ENABLED: "false",
+          ...limits,
         },
       },
     );
-  const run = async () => {
+  const run = async (limits?: Record<string, string>) => {
     const step = waiting.promise;
-    const done = execute();
+    const done = execute(limits);
     const first = await Promise.race([
       step,
       done.then(() => {
@@ -484,6 +485,91 @@ export async function verifyLeaseFencing(
         assert.equal(result.last_error_code, "review-invalid");
         assert.equal(after, null);
       }
+    }
+
+    const oversized = await create();
+    await Promise.race([
+      execute({ FORGIA_IMPL_MAX_COPY_ENTRIES: "1" }),
+      waiting.promise.then(() => {
+        throw Error("dispatched an oversized workspace");
+      }),
+    ]);
+    assert.equal(
+      (await state(oversized.impl)).last_error_code,
+      "workspace-entries",
+    );
+    assert.equal(
+      (
+        await db.query(
+          "SELECT step_id FROM public.forgia_implementation_step_cleanup WHERE job_id=$1",
+          [oversized.job],
+        )
+      ).rowCount,
+      0,
+    );
+
+    const quotaCases = [
+      { limits: { FORGIA_IMPL_MAX_COPY_MB: "1" }, code: "workspace-bytes" },
+      {
+        limits: { FORGIA_IMPL_MAX_COPY_ENTRIES: "8" },
+        code: "workspace-entries",
+      },
+      { limits: { FORGIA_IMPL_MAX_COPY_DEPTH: "3" }, code: "workspace-depth" },
+    ] as const;
+    for (const { limits, code } of quotaCases) {
+      const fixture = await create();
+      const initial = await run(limits);
+      const writer = await delegate(initial, initial.done);
+      const path = join(stagedFile(writer), "..");
+      if (code === "workspace-bytes") {
+        // The visible file fits exactly. Restoring private files would overflow.
+        await writeFile(stagedFile(writer), Buffer.alloc(1024 * 1024, 97));
+      } else if (code === "workspace-entries") {
+        for (let i = 0; i < 7; i++) await mkdir(join(path, "empty-" + i));
+      } else {
+        await mkdir(join(path, "one/two/three/four"), { recursive: true });
+      }
+      submit(writer);
+      await Promise.race([
+        initial.done,
+        waiting.promise.then(() => {
+          throw Error("accepted output over quota: " + code);
+        }),
+      ]);
+      const stopped = await state(fixture.impl);
+      assert.equal(stopped.state, "paused");
+      assert.equal(stopped.job_state, "failed");
+      assert.equal(stopped.last_error_code, code);
+      assert.equal(
+        (
+          await db.query(
+            "SELECT workspace_generation FROM forgia_implementation_repo WHERE id=$1",
+            [fixture.link],
+          )
+        ).rows[0].workspace_generation,
+        null,
+      );
+      await assert.rejects(access(path), { code: "ENOENT" });
+      await assert.rejects(
+        access(
+          implementationWorkspacePath(
+            org,
+            projectId,
+            fixture.impl,
+            repoId,
+            writer.input.stepId,
+          ),
+        ),
+        { code: "ENOENT" },
+      );
+      assert.equal(
+        await readFile(join(fixture.workspace, "a.txt"), "utf8"),
+        "base\n",
+      );
+      assert.equal(
+        await readFile(join(fixture.workspace, ".env"), "utf8"),
+        "synthetic-redacted",
+      );
     }
 
     const collision = await create();

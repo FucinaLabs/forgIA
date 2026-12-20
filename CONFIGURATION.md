@@ -160,6 +160,9 @@ The multi-agent implementation module runs on a dedicated pool (`impl-coordinato
 | `FORGIA_IMPL_MAX_OUTSTANDING_PER_ORG` | `64` | Queued plus running jobs per organization (`1–100000`). |
 | `FORGIA_IMPL_MAX_OUTSTANDING_PER_PROJECT` | `32` | Queued plus running jobs per project in each organization (`1–100000`). |
 | `FORGIA_IMPL_MAX_OUTSTANDING_PER_USER` | `16` | Queued plus running jobs per user in each organization (`1–100000`). |
+| `FORGIA_IMPL_MAX_COPY_MB` | `2048` | Logical MiB per workspace copy, across repositories (`1–1048576`). |
+| `FORGIA_IMPL_MAX_COPY_ENTRIES` | `250000` | Files and directories per copy across repositories (`1–10000000`). |
+| `FORGIA_IMPL_MAX_COPY_DEPTH` | `64` | Maximum relative path depth, with top-level entries at depth 1 (`1–128`). |
 | `FORGIA_IMPL_DEFAULT_TIMEOUT_MS` | `3600000` | Default total job timeout (1 min–8 h), overridable per project. |
 | `FORGIA_IMPL_STEP_TIMEOUT_MS` | `900000` | Timeout for a single agent step (`supervisor`/`planner`/`coder`/`reviewer`). |
 | `FORGIA_IMPL_MAX_REVIEW_CYCLES` | `3` | Default max review/correction cycles (`1–20`), overridable per project. |
@@ -174,6 +177,10 @@ Use identical admission limits on all application replicas. A new implementation
 The application checks before contacting the ticket provider and again when committing the job. Simultaneous requests can still prepare repositories before one is refused. Allow disk space for these copies and for retained workspaces.
 
 ### Step isolation and upgrades
+
+The web service enforces the copy limits across all repositories in a step, separately for staging and importing the result. Import includes the protected files restored from the previous private version. File sizes are logical bytes, including holes in sparse files. Directory traversal is bounded too. Skipped entries count toward the scan limit, with a second scan allowance for restoring protected files. An oversized copy pauses the implementation. The last accepted workspace remains available. Check the repositories, generated output and configured limits before resuming.
+
+These settings do not reserve disk space, limit the initial Git clone or cap writes by a running build. Limit storage on the host and monitor free space on the workspace and scratch volumes.
 
 The web service owns durable `impl-workspaces`, protected Git metadata and encrypted diff files. Compose shares a separate `impl-steps` volume between web (`/var/lib/forgia/impl-steps`) and implementation workers (`/workspaces`). Keep these volumes separate. The coordinator stores session records in `impl-sessions` and has no workspace mount. Workers have no database network, Git credentials, session key or Docker socket. Their supervisor reads the runtime token from a read-only mount.
 

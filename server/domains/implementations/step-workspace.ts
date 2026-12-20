@@ -1,11 +1,20 @@
 import { constants } from "node:fs";
-import { chmod, copyFile, mkdir, open, readdir, rm } from "node:fs/promises";
+import {
+  chmod,
+  copyFile,
+  mkdir,
+  open,
+  opendir,
+  rm,
+  type FileHandle,
+} from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { getRootDatabase } from "../../lib/database";
 import { getConfig } from "../../lib/config";
 import { assertUuid } from "../../lib/file-storage";
 import { implementationWorkspacePath } from "../repositories/git-workspace";
 import type { JobLease } from "./lease";
+import { ImplRuntimeError } from "./transport";
 import type { StoredImplementationRepoRow } from "./store";
 
 import { createAiExclusionMatcher } from "../../../shared/ai-exclusions";
@@ -35,7 +44,77 @@ function visibleFiles(repositories: Repositories, id: string): View {
   };
 }
 
-async function copyRegularFile(src: string, dest: string) {
+// One budget across all repositories. Import also walks the previous private
+// version to restore excluded paths. Bound traversal even for skipped entries.
+class CopyBudget {
+  private bytes: number;
+  private entries: number;
+  private visits: number;
+  private readonly depth: number;
+  readonly buffer?: Buffer;
+
+  constructor(phase: "stage" | "import") {
+    const cfg = getConfig().implementation;
+    this.bytes = cfg.maxCopyMb * 1024 * 1024;
+    this.entries = cfg.maxCopyEntries;
+    this.visits = this.entries * (phase === "import" ? 2 : 1);
+    this.depth = cfg.maxCopyDepth;
+    if (phase === "import") this.buffer = Buffer.alloc(512 * 1024);
+  }
+
+  visit(depth: number) {
+    if (--this.visits < 0) throw new ImplRuntimeError("workspace-entries");
+    if (depth > this.depth) throw new ImplRuntimeError("workspace-depth");
+  }
+
+  addEntries(count = 1) {
+    this.entries -= count;
+    if (this.entries < 0) throw new ImplRuntimeError("workspace-entries");
+  }
+
+  addBytes(size: number) {
+    if (size > this.bytes) throw new ImplRuntimeError("workspace-bytes");
+    this.bytes -= size;
+  }
+}
+
+// An open descriptor left by a worker could still grow while we are reading.
+// Never issue a copy of unbounded length from a worker-controlled inode.
+async function copyBoundedFile(
+  file: FileHandle,
+  dest: string,
+  size: number,
+  buffer: Buffer,
+  signal: AbortSignal,
+) {
+  const target = await open(dest, "wx", 0o600);
+  try {
+    let remaining = size;
+    while (remaining > 0) {
+      signal.throwIfAborted();
+      const { bytesRead } = await file.read(
+        buffer,
+        0,
+        Math.min(remaining, buffer.length),
+        null,
+      );
+      if (!bytesRead) throw Error("workspace-file-changed");
+      await target.writeFile(buffer.subarray(0, bytesRead));
+      remaining -= bytesRead;
+    }
+    if ((await file.stat()).size !== size)
+      throw Error("workspace-file-changed");
+  } finally {
+    await target.close();
+  }
+}
+
+async function copyRegularFile(
+  src: string,
+  dest: string,
+  budget: CopyBudget,
+  signal: AbortSignal,
+) {
   const file = await open(
     src,
     constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
@@ -43,15 +122,28 @@ async function copyRegularFile(src: string, dest: string) {
   try {
     const stat = await file.stat();
     if (!stat.isFile()) throw Error("workspace-file-unsupported");
-    await copyFile(
-      "/proc/self/fd/" + file.fd,
-      dest,
-      constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE,
-    );
+    budget.addBytes(stat.size);
+    if (budget.buffer) {
+      await copyBoundedFile(file, dest, stat.size, budget.buffer, signal);
+    } else {
+      await copyFile(
+        "/proc/self/fd/" + file.fd,
+        dest,
+        constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE,
+      );
+    }
     await chmod(dest, stat.mode & 0o100 ? 0o770 : 0o660);
   } finally {
     await file.close();
   }
+}
+
+async function restoreParents(target: string, budget: CopyBudget) {
+  // A worker can remove a visible parent of a protected file. Count every
+  // directory we need to recreate, starting with mkdir's first new path.
+  const created = await mkdir(target, { recursive: true, mode: 0o700 });
+  if (created)
+    budget.addEntries(target.slice(created.length).split("/").length);
 }
 
 // The source may have untrusted writers. Open each path component relative to
@@ -61,8 +153,10 @@ async function copyDirectory(
   source: string,
   target: string,
   signal: AbortSignal,
+  budget: CopyBudget,
   view?: View,
   relative = "",
+  depth = 1,
 ) {
   signal.throwIfAborted();
   const handle = await open(
@@ -75,8 +169,9 @@ async function copyDirectory(
       await mkdir(target, { mode: 0o770 });
       await chmod(target, 0o2770);
     }
-    for (const entry of await readdir(pinned, { withFileTypes: true })) {
+    for await (const entry of await opendir(pinned)) {
       signal.throwIfAborted();
+      budget.visit(depth);
       if (entry.name === ".git" || entry.isSymbolicLink()) continue;
       const src = join(pinned, entry.name);
       const dest = join(target, entry.name);
@@ -84,26 +179,28 @@ async function copyDirectory(
       const excluded = view?.excluded(path, entry.isDirectory());
       // The second pass reads only from the previous private generation.
       // Re-create missing parents, but fail if an ancestor became a file.
-      if (view?.restore) {
-        if (!excluded) {
-          if (entry.isDirectory())
-            await copyDirectory(src, dest, signal, view, path);
-          continue;
-        }
-        await mkdir(target, { recursive: true, mode: 0o700 });
-      } else if (excluded) continue;
+      if (view?.restore && !excluded) {
+        if (entry.isDirectory())
+          await copyDirectory(src, dest, signal, budget, view, path, depth + 1);
+        continue;
+      }
+      if (view?.restore) await restoreParents(target, budget);
+      else if (excluded) continue;
+      budget.addEntries();
       if (entry.isDirectory()) {
         await copyDirectory(
           src,
           dest,
           signal,
+          budget,
           view?.restore ? undefined : view,
           path,
+          depth + 1,
         );
         continue;
       }
       if (!entry.isFile()) throw Error("workspace-file-unsupported");
-      await copyRegularFile(src, dest);
+      await copyRegularFile(src, dest, budget, signal);
     }
   } finally {
     await handle.close();
@@ -131,6 +228,7 @@ export async function stageStep(
   signal: AbortSignal,
 ) {
   const root = stepDirectory(job, stepId);
+  const budget = new CopyBudget("stage");
   await mkdir(dirname(root), { recursive: true, mode: 0o711 });
   // Only the trusted supervisor can open the gate to the assigned step GID.
   await mkdir(root, { mode: 0o700 });
@@ -148,6 +246,7 @@ export async function stageStep(
         source,
         join(root, repo.repository_id),
         signal,
+        budget,
         visibleFiles(repositories, repo.repository_id),
       );
     }
@@ -207,6 +306,7 @@ export async function copyStepResult(
   signal: AbortSignal,
 ) {
   const root = stepDirectory(job, stepId);
+  const budget = new CopyBudget("import");
   await chmod(root, 0o700);
   const versioned = repos.map((repo) => ({
     ...repo,
@@ -231,8 +331,17 @@ export async function copyStepResult(
         repo.workspace_generation,
       );
       const view = visibleFiles(repositories, repo.repository_id);
-      await copyDirectory(join(root, repo.repository_id), dir, signal, view);
-      await copyDirectory(previous, dir, signal, { ...view, restore: true });
+      await copyDirectory(
+        join(root, repo.repository_id),
+        dir,
+        signal,
+        budget,
+        view,
+      );
+      await copyDirectory(previous, dir, signal, budget, {
+        ...view,
+        restore: true,
+      });
     }
   } catch (error) {
     await discardVersions(job, versioned);

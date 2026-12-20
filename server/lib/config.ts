@@ -211,6 +211,14 @@ function readConfig() {
         1,
         100000,
       ),
+      maxCopyMb: readBoundedInt("FORGIA_IMPL_MAX_COPY_MB", 2048, 1, 1048576),
+      maxCopyEntries: readBoundedInt(
+        "FORGIA_IMPL_MAX_COPY_ENTRIES",
+        250000,
+        1,
+        10000000,
+      ),
+      maxCopyDepth: readBoundedInt("FORGIA_IMPL_MAX_COPY_DEPTH", 64, 1, 128),
       defaultTimeoutMs: readBoundedInt(
         "FORGIA_IMPL_DEFAULT_TIMEOUT_MS",
         3600000,

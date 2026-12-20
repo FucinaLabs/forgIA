@@ -74,7 +74,7 @@ export async function assertClientProjectCreation(
 }
 export async function projectAudit(
   db: pg.PoolClient,
-  actorId: string,
+  actorId: string | null,
   action: string,
   id: string,
   details: {

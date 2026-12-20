@@ -1,3 +1,5 @@
+import { settlePublication } from "./publication-state";
+import { projectAudit } from "../projects/policy";
 import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import type pg from "pg";
@@ -137,6 +139,52 @@ async function recoveryCandidates(
   }
 }
 
+async function recoverStalePushes(db: pg.PoolClient) {
+  const { rows } = await db.query<{
+    id: string;
+    project_id: string;
+    pending: boolean;
+    pending_repo_id: string | null;
+  }>(
+    `SELECT id,project_id,pending_push IS NOT NULL AS pending,pending_push->>'repositoryId' AS pending_repo_id
+FROM forgia_implementation i WHERE ${stalePushCondition} FOR UPDATE SKIP LOCKED`,
+  );
+  const events = [];
+  for (const { id, project_id, pending, pending_repo_id } of rows) {
+    if (pending) {
+      await db.query(
+        `UPDATE forgia_implementation SET state='uncertain', last_error_code='git-push-uncertain',
+revision=revision+1,updated_at=now() WHERE id=$1`,
+        [id],
+      );
+      await db.query(
+        `UPDATE forgia_implementation_repo SET push_state='uncertain',last_error_code='git-push-uncertain'
+WHERE implementation_id=$1 AND (repository_id::text=$2 OR push_state='pushing')`,
+        [id, pending_repo_id],
+      );
+      events.push({ id, state: "uncertain", code: "git-push-uncertain" });
+      continue;
+    }
+    await db.query(
+      `UPDATE forgia_implementation_repo SET push_state='failed',last_error_code='git-push-failed'
+WHERE implementation_id=$1 AND push_state='pushing'`,
+      [id],
+    );
+    if (await settlePublication(db, id, project_id, "git-push-failed")) {
+      await projectAudit(
+        db,
+        null,
+        "project.implementation.push.completed",
+        project_id,
+        { implementationId: id },
+      );
+      events.push({ id, state: "pushed", code: undefined });
+    } else
+      events.push({ id, state: "ready_for_review", code: "git-push-failed" });
+  }
+  return events;
+}
+
 export async function recoverStaleImplementations(
   force = false,
 ): Promise<void> {
@@ -157,43 +205,7 @@ export async function recoverStaleImplementations(
   for (const org of candidates) {
     try {
       const orgDb = getOrganizationDatabase(org.id, org.schema_name);
-      const stalePush = await transaction(async (db) => {
-        const rows = (
-          await db.query<{
-            id: string;
-            state: "uncertain" | "ready_for_review";
-            code: string;
-            pending_repo_id: string | null;
-          }>(
-            `UPDATE forgia_implementation i
-             SET state = CASE WHEN pending_push IS NOT NULL THEN 'uncertain' ELSE 'ready_for_review' END,
-                 current_phase = CASE WHEN pending_push IS NOT NULL THEN current_phase ELSE 'awaiting_user' END,
-                 last_error_code = CASE WHEN pending_push IS NOT NULL THEN 'git-push-uncertain' ELSE 'git-push-failed' END,
-                 revision = revision + 1,
-                 updated_at = now()
-             WHERE ${stalePushCondition}
-             RETURNING id, state, last_error_code AS code, pending_push->>'repositoryId' AS pending_repo_id`,
-          )
-        ).rows;
-        for (const row of rows) {
-          if (row.state === "uncertain") {
-            await db.query(
-              `UPDATE forgia_implementation_repo
-               SET push_state = 'uncertain', last_error_code = 'git-push-uncertain'
-               WHERE implementation_id = $1 AND (repository_id::text = $2 OR push_state = 'pushing')`,
-              [row.id, row.pending_repo_id],
-            );
-          } else {
-            await db.query(
-              `UPDATE forgia_implementation_repo
-               SET push_state = 'failed', last_error_code = 'git-push-failed'
-               WHERE implementation_id = $1 AND push_state = 'pushing'`,
-              [row.id],
-            );
-          }
-        }
-        return rows;
-      }, orgDb);
+      const stalePush = await transaction(recoverStalePushes, orgDb);
       for (const row of stalePush) {
         emitImplementationEvent(org.id, row.id, {
           type: "state",

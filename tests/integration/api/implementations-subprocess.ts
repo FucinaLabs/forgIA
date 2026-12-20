@@ -889,6 +889,23 @@ async function main() {
 
     // 4. Regression (Mai Code #3): recoverStaleImplementations updates pushing repo push_state and orphaned queued rows.
     const staleTime = new Date(Date.now() - 20 * 60_000).toISOString();
+    // Last receipt committed but the process died before settling the batch.
+    const published = await insertImpl(projectId, {
+      state: "pushing",
+      phase: "push",
+      updatedAt: staleTime,
+    });
+    const receipt = await insertRepoRow(published, repoId, {
+      pushState: "pushed",
+    });
+    await db.query(
+      "UPDATE forgia_implementation_repo SET pushed_commit=$2,pushed_at=now(),pushed_branch=(SELECT branch_name FROM forgia_implementation WHERE id=$3) WHERE id=$1",
+      [receipt, BASE_SHA, published],
+    );
+    await db.query(
+      "UPDATE forgia_implementation SET artifact_retention_pushed_days=1 WHERE id=$1",
+      [published],
+    );
     const staleUncImpl = await insertImpl(projectId, {
       state: "pushing",
       phase: "push",
@@ -957,6 +974,28 @@ async function main() {
     );
     await recoverStaleImplementations(true);
     assert.equal(await otherState(), "paused");
+    assert.deepEqual(
+      (
+        await db.query(
+          `SELECT state,current_phase,revision,workspace_status,artifacts_expire_at>now() AS retained,
+        (SELECT clean_workspace FROM forgia_implementation_cleanup WHERE implementation_id=i.id) AS cleanup,
+        (SELECT count(*)::int FROM forgia_audit WHERE action='project.implementation.push.completed' AND details->>'implementationId'=i.id::text) AS audits
+       FROM forgia_implementation i WHERE id=$1`,
+          [published],
+        )
+      ).rows,
+      [
+        {
+          state: "pushed",
+          current_phase: "done",
+          revision: 1,
+          workspace_status: "pending_cleanup",
+          retained: true,
+          cleanup: true,
+          audits: 1,
+        },
+      ],
+    );
     assert.equal(
       (await db.query("SHOW search_path")).rows[0].search_path,
       "public",

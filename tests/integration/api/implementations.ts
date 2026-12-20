@@ -75,6 +75,9 @@ async function runImplementationsSubprocess(input: {
           FORGIA_BOOTSTRAP_TOKEN: input.bootstrapToken,
           FORGIA_FILES_DIR: filesDir,
           FORGIA_IMPL_WORKSPACES_DIR: workspacesDir,
+          FORGIA_IMPL_WORKERS: "1",
+          FORGIA_IMPL_MAX_CONCURRENT_PER_USER: "2",
+          FORGIA_IMPL_MAX_CONCURRENT_PER_ORG: "2",
           TEST_ORG_ID: DEFAULT_ORG_ID,
           TEST_ADMIN_ID: input.adminId,
         },
@@ -625,8 +628,15 @@ export async function verifyImplementations(input: {
     await db.query("DELETE FROM forgia_client WHERE id=$1", [client.id]);
   }
 
+  // The web scheduler must not claim records from the concurrency fixtures.
+  // This database lives on the test-only PostgreSQL tmpfs.
+  const queueUrl = new URL(input.databaseUrl);
+  if (queueUrl.pathname !== "/forgia_test")
+    throw new Error("Missing integration database");
+  await db.query("CREATE DATABASE forgia_queue_test");
+  queueUrl.pathname = "/forgia_queue_test";
   await runImplementationsSubprocess({
-    databaseUrl: input.databaseUrl,
+    databaseUrl: queueUrl.href,
     adminId,
     authSecret: input.authSecret,
     bootstrapToken: input.bootstrapToken,

@@ -3,7 +3,6 @@ import type { PoolClient } from "pg";
 import {
   currentOrganizationId,
   getDatabase,
-  getRootDatabase,
   transaction,
 } from "../../lib/database";
 import { decryptValue, repositoryIdentity } from "../../lib/encryption";
@@ -50,20 +49,25 @@ import {
   kickImplementationScheduler,
 } from "./scheduler";
 
-async function enqueueJob(params: {
-  jobId: string;
-  orgId: string;
-  projectId: string;
-  implementationId: string;
-  ownerId: string;
-  kind: "initial" | "followup" | "resume";
-  timeoutMs: number;
-  resumeFromSeq?: number;
-}) {
-  await getRootDatabase().query(
+async function enqueueJob(
+  db: PoolClient,
+  params: {
+    jobId: string;
+    orgId: string;
+    projectId: string;
+    implementationId: string;
+    ownerId: string;
+    kind: "initial" | "followup" | "resume";
+    timeoutMs: number;
+    resumeFromSeq?: number;
+  },
+) {
+  const queued = await db.query(
     `INSERT INTO public.forgia_implementation_job
        (id, organization_id, project_id, implementation_id, owner_id, kind, state, deadline_at, timeout_ms, resume_from_seq)
-     VALUES ($1, $2, $3, $4, $5, $6, 'queued', now() + interval '30 days', $7, $8)`,
+     VALUES ($1, $2, $3, $4, $5, $6, 'queued', now() + interval '30 days', $7, $8)
+     ON CONFLICT (organization_id, implementation_id) WHERE state IN ('queued','running')
+     DO NOTHING`,
     [
       params.jobId,
       params.orgId,
@@ -75,6 +79,11 @@ async function enqueueJob(params: {
       params.resumeFromSeq ?? 0,
     ],
   );
+  if (!queued.rowCount)
+    fail(
+      409,
+      "Un’altra esecuzione è ancora in corso o in chiusura. Riprova tra pochi secondi.",
+    );
 }
 
 export async function createImplementation(
@@ -283,6 +292,7 @@ export async function createImplementation(
     })),
   };
 
+  let readyToCommit = false;
   try {
     await transaction(async (db) => {
       await lockProjects(db);
@@ -393,28 +403,26 @@ export async function createImplementation(
           implementationId,
         },
       );
-    }, database);
-
-    await enqueueJob({
-      jobId,
-      orgId: prepared.orgId,
-      projectId,
-      implementationId,
-      ownerId: actor,
-      kind: "initial",
-      timeoutMs: prepared.timeoutMs,
-    });
-  } catch (error) {
-    await database
-      .query("DELETE FROM forgia_implementation WHERE id = $1", [
+      await enqueueJob(db, {
+        jobId,
+        orgId: prepared.orgId,
+        projectId,
         implementationId,
-      ])
-      .catch(() => undefined);
-    await removeImplementationWorkspace(
-      prepared.orgId,
-      projectId,
-      implementationId,
-    ).catch(() => undefined);
+        ownerId: actor,
+        kind: "initial",
+        timeoutMs: prepared.timeoutMs,
+      });
+      readyToCommit = true;
+    }, database);
+  } catch (error) {
+    // After COMMIT has been attempted, losing the acknowledgement does not
+    // prove rollback. A committed job may already own the workspace.
+    if (!readyToCommit)
+      await removeImplementationWorkspace(
+        prepared.orgId,
+        projectId,
+        implementationId,
+      ).catch(() => undefined);
     throw error;
   }
 
@@ -439,7 +447,6 @@ async function enqueueOwnerJob(params: {
     row: StoredImplementationRow,
   ) => Promise<{
     resumeFromSeq: number;
-    messageId?: string;
   }>;
 }) {
   const database = getDatabase();
@@ -453,7 +460,7 @@ async function enqueueOwnerJob(params: {
       params.revision,
     );
     const activeJob = (
-      await getRootDatabase().query<{ id: string }>(
+      await db.query<{ id: string }>(
         `SELECT id FROM public.forgia_implementation_job
          WHERE organization_id = $1 AND implementation_id = $2 AND state IN ('queued', 'running')
          LIMIT 1`,
@@ -466,93 +473,23 @@ async function enqueueOwnerJob(params: {
         "L’annullamento o l’esecuzione precedente è ancora in chiusura. Riprova tra pochi secondi.",
       );
     }
-    const snapshot = {
-      state: row.state,
-      current_phase: row.current_phase,
-      default_provider: row.default_provider,
-      default_model: row.default_model,
-      role_models: row.role_models,
-      cycle_count: row.cycle_count,
-      last_error_code: row.last_error_code,
-      workspace_expire_at: row.workspace_expire_at,
-      artifacts_expire_at: row.artifacts_expire_at,
-      expectedRevision: row.revision + 1,
-    };
-    const { resumeFromSeq, messageId } = await params.prepare(db, row);
+    const { resumeFromSeq } = await params.prepare(db, row);
     await db.query(
       "DELETE FROM forgia_implementation_cleanup WHERE implementation_id = $1",
       [params.implementationId],
     );
-    return {
-      orgId,
-      resumeFromSeq,
-      messageId,
-      snapshot,
-      timeoutMs: row.timeout_ms,
-    };
-  }, database);
-
-  try {
-    await enqueueJob({
+    await enqueueJob(db, {
       jobId,
-      orgId: result.orgId,
+      orgId,
       projectId: params.projectId,
       implementationId: params.implementationId,
       ownerId: params.actor,
       kind: params.kind,
-      timeoutMs: result.timeoutMs,
-      resumeFromSeq: result.resumeFromSeq,
+      timeoutMs: row.timeout_ms,
+      resumeFromSeq,
     });
-  } catch (error) {
-    // Compensate org-schema state so failed queue inserts never leave a wedged 'queued' row.
-    await transaction(async (db) => {
-      if (result.messageId) {
-        await db.query(
-          "DELETE FROM forgia_implementation_message WHERE id = $1 AND implementation_id = $2",
-          [result.messageId, params.implementationId],
-        );
-      }
-      await db.query(
-        `UPDATE forgia_implementation
-         SET state = $2,
-             current_phase = $3,
-             default_provider = $4,
-             default_model = $5,
-             role_models = $6::jsonb,
-             cycle_count = $7,
-             last_error_code = $8,
-             workspace_expire_at = $9,
-             artifacts_expire_at = $10,
-             revision = revision + 1,
-             updated_at = now()
-         WHERE id = $1 AND state = 'queued' AND revision = $11`,
-        [
-          params.implementationId,
-          result.snapshot.state,
-          result.snapshot.current_phase,
-          result.snapshot.default_provider,
-          result.snapshot.default_model,
-          JSON.stringify(result.snapshot.role_models ?? {}),
-          result.snapshot.cycle_count,
-          result.snapshot.last_error_code,
-          result.snapshot.workspace_expire_at,
-          result.snapshot.artifacts_expire_at,
-          result.snapshot.expectedRevision,
-        ],
-      );
-    }, database).catch(() => undefined);
-    const pgCode =
-      error && typeof error === "object" && "code" in error
-        ? String((error as { code?: unknown }).code)
-        : undefined;
-    if (pgCode === "23505") {
-      fail(
-        409,
-        "Un’altra esecuzione è ancora in corso o in chiusura. Riprova tra pochi secondi.",
-      );
-    }
-    throw error;
-  }
+    return { orgId };
+  }, database);
   emitImplementationEvent(params.implementationId, {
     type: "state",
     state: "queued",
@@ -598,9 +535,8 @@ export async function followupImplementation(
       }
       const { defaultProvider, defaultModel, roleModels } =
         await applyAiSelectionOverrides(db, actor, row, input);
-      const messageId = randomUUID();
       const seq = await appendImplementationMessage(db, {
-        id: messageId,
+        id: randomUUID(),
         implementationId,
         role: "user",
         cycle: row.cycle_count,
@@ -629,7 +565,7 @@ export async function followupImplementation(
         projectId,
         { implementationId },
       );
-      return { resumeFromSeq: seq, messageId };
+      return { resumeFromSeq: seq };
     },
   });
 }
@@ -682,9 +618,8 @@ export async function resumeImplementation(
           JSON.stringify(roleModels),
         ],
       );
-      const messageId = randomUUID();
       await appendImplementationMessage(db, {
-        id: messageId,
+        id: randomUUID(),
         implementationId,
         role: "system",
         cycle: row.cycle_count,
@@ -698,7 +633,7 @@ export async function resumeImplementation(
         projectId,
         { implementationId },
       );
-      return { resumeFromSeq: lastSeq, messageId };
+      return { resumeFromSeq: lastSeq };
     },
   });
 }
@@ -756,18 +691,17 @@ export async function cancelImplementation(
       projectId,
       { implementationId },
     );
-    return { orgId };
-  }, database);
-
-  await getRootDatabase().query(
-    `UPDATE public.forgia_implementation_job
+    await db.query(
+      `UPDATE public.forgia_implementation_job
      SET cancel_requested = true,
          state = CASE WHEN state = 'queued' THEN 'cancelled' ELSE state END,
          finished_at = CASE WHEN state = 'queued' THEN now() ELSE finished_at END,
          updated_at = now()
      WHERE organization_id = $1 AND implementation_id = $2 AND state IN ('queued', 'running')`,
-    [res.orgId, implementationId],
-  );
+      [orgId, implementationId],
+    );
+    return { orgId };
+  }, database);
   const stepId = activeStepIdForImplementation(implementationId);
   if (stepId) await abortImplStep(stepId);
   emitImplementationEvent(implementationId, {
@@ -869,7 +803,7 @@ export async function deleteImplementation(
   revision: number,
 ) {
   const database = getDatabase();
-  const orgId = await transaction(async (db) => {
+  await transaction(async (db) => {
     const { orgId: currentOrg, row } = await lockOwnerImplementation(
       db,
       actor,
@@ -891,18 +825,14 @@ export async function deleteImplementation(
     await projectAudit(db, actor, "project.implementation.deleted", projectId, {
       implementationId,
     });
-    return currentOrg;
+    await db.query(
+      `UPDATE public.forgia_implementation_job
+       SET cancel_requested=true, state='cancelled', finished_at=now(),
+           lease_token=NULL, lease_expires_at=NULL, updated_at=now()
+       WHERE organization_id=$1 AND implementation_id=$2 AND state IN ('queued','running')`,
+      [currentOrg, implementationId],
+    );
   }, database);
-
-  await getRootDatabase().query(
-    `UPDATE public.forgia_implementation_job
-     SET cancel_requested = true,
-         state = CASE WHEN state IN ('queued','running') THEN 'cancelled' ELSE state END,
-         finished_at = COALESCE(finished_at, now()),
-         updated_at = now()
-     WHERE organization_id = $1 AND implementation_id = $2`,
-    [orgId, implementationId],
-  );
   const stepId = activeStepIdForImplementation(implementationId);
   if (stepId) await abortImplStep(stepId);
   return { ok: true as const };

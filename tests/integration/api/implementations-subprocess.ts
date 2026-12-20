@@ -1,9 +1,20 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
+import { promisify } from "node:util";
 import { randomUUID } from "node:crypto";
-import { access, mkdir, writeFile } from "node:fs/promises";
+import { access, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { closeDatabases, getRootDatabase } from "../../../server/lib/database";
+import {
+  closeDatabases,
+  getRootDatabase,
+  getOrganizationDatabase,
+  transaction,
+} from "../../../server/lib/database";
+import { migrate } from "../../../server/lib/migrations";
+import {
+  configureOrganizationMigrations,
+  initializeOrganization,
+} from "../../../server/domains/organizations/schema";
 import {
   encryptValue,
   repositoryIdentity,
@@ -21,6 +32,8 @@ import {
   recoverStaleImplementations,
 } from "../../../server/domains/implementations/scheduler";
 import {
+  cancelImplementation,
+  followupImplementation,
   deleteImplementation,
   resumeImplementation,
 } from "../../../server/domains/implementations/service";
@@ -30,10 +43,52 @@ import {
 } from "../../../server/domains/implementations/store";
 import { implementationWorkspacePath } from "../../../server/domains/repositories/git-workspace";
 
+if (new URL(process.env.DATABASE_URL!).pathname !== "/forgia_queue_test")
+  throw new Error("Use only the isolated test database");
 const orgId = process.env.TEST_ORG_ID!;
 const adminId = process.env.TEST_ADMIN_ID!;
 const filesDir = process.env.FORGIA_FILES_DIR!;
 const db = getRootDatabase();
+
+async function initializeQueueFixture() {
+  const directory = "server/database/migrations";
+  const files = (await readdir(directory))
+    .filter((name) => name.endsWith(".sql"))
+    .sort();
+  const migrations = await Promise.all(
+    files.map(async (name) => ({
+      name,
+      sql: await readFile(join(directory, name), "utf8"),
+    })),
+  );
+  configureOrganizationMigrations(migrations);
+  await migrate(db, migrations);
+  await db.query(
+    'INSERT INTO public."user"(id,name,email,"isAdmin") VALUES($1,$2,$3,true)',
+    [adminId, "Queue fixture", "queue@fixture.test"],
+  );
+  await db.query(
+    "INSERT INTO public.forgia_organization_member(organization_id,person_id,is_admin) VALUES($1,$2,true) ON CONFLICT DO NOTHING",
+    [orgId, adminId],
+  );
+}
+
+async function claimInAnotherProcess(workers = 1, orgLimit = 2, userLimit = 2) {
+  const { stdout } = await promisify(execFile)(
+    process.execPath,
+    ["--import", "tsx", process.argv[1]!, "--claim"],
+    {
+      timeout: 15000,
+      env: {
+        ...process.env,
+        FORGIA_IMPL_WORKERS: String(workers),
+        FORGIA_IMPL_MAX_CONCURRENT_PER_ORG: String(orgLimit),
+        FORGIA_IMPL_MAX_CONCURRENT_PER_USER: String(userLimit),
+      },
+    },
+  );
+  return stdout.trim() || null;
+}
 const BASE_SHA = "a".repeat(40);
 const EMPTY_POLICY = JSON.stringify({
   version: 1,
@@ -61,9 +116,10 @@ async function insertImpl(
     pendingPush?: Record<string, unknown> | null;
     updatedAt?: string | null;
   } = {},
+  database = db,
 ) {
   const id = randomUUID();
-  await db.query(
+  await database.query(
     `INSERT INTO forgia_implementation(
        id, project_id, owner_id, connection_id, connection_revision, system_revision,
        external_ticket_id, ticket_snapshot, branch_name, state, revision, current_phase,
@@ -125,6 +181,7 @@ async function insertJob(
   implId: string,
   opts: {
     kind?: string;
+    organizationId?: string;
     state?: string;
     attempts?: number;
     maxAttempts?: number;
@@ -149,7 +206,7 @@ async function insertJob(
      )`,
     [
       id,
-      orgId,
+      opts.organizationId ?? orgId,
       projectId,
       implId,
       adminId,
@@ -241,6 +298,150 @@ async function main() {
     await db.query(
       "UPDATE public.forgia_implementation_job SET state='completed', lease_token=NULL, lease_expires_at=NULL WHERE id=$1",
       [sol4Job],
+    );
+
+    // A real queue write error must also roll back tenant rows, revisions, messages and cleanup.
+    const rejected = await insertImpl(projectId, { state: "paused" });
+    const active = await insertImpl(projectId, { state: "queued" });
+    const activeJob = await insertJob(projectId, active, {
+      state: "running",
+      leaseToken: randomUUID(),
+      leaseExpiresAt: new Date(Date.now() + 60_000),
+    });
+    await db.query(
+      "INSERT INTO forgia_implementation_cleanup(implementation_id,project_id,clean_workspace,clean_session,clean_artifacts,requested_at,next_attempt_at) VALUES($1,$2,false,true,true,now(),now()+interval '1 day')",
+      [rejected, projectId],
+    );
+    const beforeFailure = async () =>
+      (
+        await db.query(
+          `SELECT i.id, i.state, i.revision,
+            (SELECT count(*) FROM forgia_implementation_message m WHERE m.implementation_id=i.id) AS messages,
+            (SELECT count(*) FROM forgia_implementation_cleanup c WHERE c.implementation_id=i.id) AS cleanups
+       FROM forgia_implementation i WHERE i.id=ANY($1::uuid[]) ORDER BY i.id`,
+          [[rejected, active]],
+        )
+      ).rows;
+    const before = await beforeFailure();
+    await db.query(`ALTER TABLE public.forgia_implementation_job ADD CONSTRAINT fixture_queue_error
+      CHECK (kind NOT IN ('resume','followup') AND NOT cancel_requested) NOT VALID`);
+    try {
+      await assert.rejects(
+        resumeImplementation(adminId, projectId, rejected, {
+          action: "resume",
+          revision: 0,
+        }),
+        { code: "23514" },
+      );
+      assert.deepEqual(await beforeFailure(), before);
+      await assert.rejects(
+        followupImplementation(adminId, projectId, rejected, {
+          action: "followup",
+          revision: 0,
+          message: "Synthetic follow-up",
+        }),
+        { code: "23514" },
+      );
+      assert.deepEqual(await beforeFailure(), before);
+      await assert.rejects(
+        cancelImplementation(adminId, projectId, active, 0),
+        { code: "23514" },
+      );
+      assert.deepEqual(await beforeFailure(), before);
+      await assert.rejects(
+        deleteImplementation(adminId, projectId, active, 0),
+        { code: "23514" },
+      );
+      assert.deepEqual(await beforeFailure(), before);
+    } finally {
+      await db.query(
+        "ALTER TABLE public.forgia_implementation_job DROP CONSTRAINT fixture_queue_error",
+      );
+    }
+    await db.query(
+      "UPDATE public.forgia_implementation_job SET state='cancelled',lease_token=NULL,lease_expires_at=NULL WHERE id=$1",
+      [activeJob],
+    );
+    await db.query(
+      "UPDATE forgia_implementation SET state='cancelled' WHERE id=$1",
+      [active],
+    );
+
+    // Two independent claim transactions compete for the last installation slot.
+    const queuedIds = await Promise.all([
+      insertImpl(projectId),
+      insertImpl(projectId),
+    ]);
+    const jobs = await Promise.all(
+      queuedIds.map((id) => insertJob(projectId, id)),
+    );
+    const claims = await Promise.all([
+      claimInAnotherProcess(),
+      claimInAnotherProcess(),
+    ]);
+    assert.equal(claims.filter(Boolean).length, 1);
+    assert.equal(await claimNextFairJob(), null);
+    const running = claims.find((claim) => !!claim)!;
+    assert.ok(jobs.includes(running));
+    // With another installation slot, each independent budget still applies.
+    assert.equal(await claimInAnotherProcess(2, 1, 2), null);
+    assert.equal(await claimInAnotherProcess(2, 2, 1), null);
+    const otherOrg = randomUUID();
+    const otherSchema = "organization_" + otherOrg.replaceAll("-", "");
+    await transaction(async (client) => {
+      await client.query(
+        "INSERT INTO public.forgia_organization(id,schema_name) VALUES($1,$2)",
+        [otherOrg, otherSchema],
+      );
+      await initializeOrganization(
+        client,
+        otherOrg,
+        otherSchema,
+        "Other tenant",
+      );
+    }, db);
+    const otherDb = getOrganizationDatabase(otherOrg, otherSchema);
+    await otherDb.query(
+      "INSERT INTO forgia_client(id,name) VALUES($1,'Other client')",
+      [clientId],
+    );
+    await otherDb.query(
+      "INSERT INTO forgia_project(id,client_id,name,description) VALUES($1,$2,'Other project','')",
+      [projectId, clientId],
+    );
+    const otherImpl = await insertImpl(projectId, {}, otherDb);
+    const otherJob = await insertJob(projectId, otherImpl, {
+      organizationId: otherOrg,
+    });
+    assert.equal(await claimInAnotherProcess(2, 1, 1), otherJob);
+    const activeOrgs = await db.query(
+      "SELECT DISTINCT organization_id FROM public.forgia_implementation_job WHERE state='running'",
+    );
+    assert.deepEqual(
+      new Set(activeOrgs.rows.map((row) => row.organization_id)),
+      new Set([orgId, otherOrg]),
+    );
+    await db.query(
+      "UPDATE public.forgia_implementation_job SET state='completed',lease_token=NULL,lease_expires_at=NULL WHERE id=$1",
+      [otherJob],
+    );
+    await otherDb.query(
+      "UPDATE forgia_implementation SET state='paused' WHERE id=$1",
+      [otherImpl],
+    );
+    await db.query(
+      "UPDATE public.forgia_implementation_job SET state='completed',lease_token=NULL,lease_expires_at=NULL WHERE id=$1",
+      [running],
+    );
+    const next = await claimNextFairJob();
+    assert.ok(next && jobs.includes(next.id) && next.id !== running);
+    await db.query(
+      "UPDATE public.forgia_implementation_job SET state='completed',lease_token=NULL,lease_expires_at=NULL WHERE id=$1",
+      [next.id],
+    );
+    await db.query(
+      "UPDATE forgia_implementation SET state='paused' WHERE id=ANY($1::uuid[])",
+      [queuedIds],
     );
 
     // 2. Regression (Sol #6): getImplementationDetail returns newest N items in ascending order with cursor pagination.
@@ -818,4 +1019,14 @@ async function main() {
   }
 }
 
-await main();
+if (process.argv[2] === "--claim") {
+  try {
+    const claim = await claimNextFairJob();
+    if (claim) process.stdout.write(claim.id);
+  } finally {
+    await closeDatabases();
+  }
+} else {
+  await initializeQueueFixture();
+  await main();
+}

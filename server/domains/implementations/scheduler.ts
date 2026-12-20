@@ -317,6 +317,13 @@ export async function claimNextFairJob(): Promise<ClaimedJob | null> {
   const root = getRootDatabase();
   const leaseToken = randomUUID();
   return transaction(async (db) => {
+    // SKIP LOCKED protects a single candidate, not the aggregate budgets.
+    // Count in a fresh statement after gaining the installation-wide lock.
+    await db.query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED");
+    const lock = await db.query<{ acquired: boolean }>(
+      "SELECT pg_try_advisory_xact_lock(50481504) AS acquired",
+    );
+    if (!lock.rows[0]?.acquired) return null;
     // Fair scheduling: prioritize organizations and users with fewer currently running jobs.
     const row = (
       await db.query<ClaimedJob>(
@@ -338,12 +345,13 @@ export async function claimNextFairJob(): Promise<ClaimedJob | null> {
            WHERE j.state = 'queued'
              AND j.cancel_requested = false
              AND (j.retry_after IS NULL OR j.retry_after <= now())
+             AND (SELECT coalesce(sum(cnt), 0) FROM org_load) < $6
              AND coalesce(ol.cnt, 0) < $1
              AND coalesce(ul.cnt, 0) < $2
            ORDER BY coalesce(ol.cnt, 0) ASC,
                     coalesce(ul.cnt, 0) ASC,
                     j.priority DESC,
-                    j.created_at ASC
+                    j.created_at ASC, j.id ASC
            LIMIT 1
            FOR UPDATE OF j SKIP LOCKED
          )
@@ -372,6 +380,7 @@ export async function claimNextFairJob(): Promise<ClaimedJob | null> {
           WORKER_ID,
           leaseToken,
           LEASE_SECONDS,
+          cfg.workers,
         ],
       )
     ).rows[0];

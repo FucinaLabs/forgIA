@@ -1,3 +1,4 @@
+import { implementationPolicyCurrent } from "./file-policy";
 import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { getDatabase, transaction } from "../../lib/database";
@@ -70,6 +71,19 @@ export async function pushImplementation(
     (input.gitTokens ?? []).map((item) => [item.repositoryId, item]),
   );
 
+  const checkPolicy = async (db: PoolClient, organizationId: string) => {
+    if (
+      !(await implementationPolicyCurrent(db, {
+        organizationId,
+        projectId,
+        implementationId,
+      }))
+    )
+      fail(
+        409,
+        "Le esclusioni AI sono cambiate. Avvia una nuova implementazione.",
+      );
+  };
   // Step 1: Lock and transition implementation to pushing (ADR-0003).
   const initial = await transaction(async (db) => {
     const { orgId, row } = await lockOwnerImplementation(
@@ -102,6 +116,7 @@ export async function pushImplementation(
       fail(409, "Tutti i repository sono già stati pubblicati.");
     }
     await publicationSources(db, orgId, projectId, implementationId, targets);
+    await checkPolicy(db, orgId);
     const branchName = input.branchName ?? row.branch_name;
     const hasAnyPushed = repos.some((repo) => repo.push_state === "pushed");
     if (hasAnyPushed && branchName !== row.branch_name) {
@@ -185,6 +200,7 @@ export async function pushImplementation(
     );
     if (row.state !== "pushing" || row.branch_name !== initial.branchName)
       fail(409, "L’operazione di push non è più attiva.");
+    await checkPolicy(db, initial.orgId);
     return row;
   }
 

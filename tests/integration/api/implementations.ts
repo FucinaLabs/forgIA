@@ -1,3 +1,4 @@
+import { DEFAULT_AI_EXCLUSIONS } from "../../../shared/schemas/ai-exclusions";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -522,7 +523,23 @@ export async function verifyImplementations(input: {
           metadata: {},
         }),
         branchDrop,
-        JSON.stringify({ version: 1, capturedAt: null, repositories: [] }),
+        JSON.stringify({
+          version: 1,
+          capturedAt: null,
+          repositories: [
+            {
+              id: dropRepo.id,
+              rules: [
+                ...DEFAULT_AI_EXCLUSIONS,
+                ...(
+                  await db.query(
+                    "SELECT rules FROM forgia_ai_exclusions WHERE id=1",
+                  )
+                ).rows[0].rules,
+              ],
+            },
+          ],
+        }),
       ],
     );
     await db.query(
@@ -543,6 +560,16 @@ export async function verifyImplementations(input: {
       admin.post(implementationUrl, {
         data: { action: "push", revision: 0, confirmed: true },
       });
+    await db.query(
+      "UPDATE forgia_repository SET ai_exclusions=$2 WHERE id=$1",
+      [dropRepo.id, JSON.stringify(["f.txt"])],
+    );
+    const restricted = await requestApproval();
+    assert.equal(restricted.status(), 409, await restricted.text());
+    await db.query(
+      "UPDATE forgia_repository SET ai_exclusions='[]' WHERE id=$1",
+      [dropRepo.id],
+    );
     await db.query(
       "UPDATE forgia_repository SET reference_branch='develop',revision=revision+1 WHERE id=$1",
       [dropRepo.id],

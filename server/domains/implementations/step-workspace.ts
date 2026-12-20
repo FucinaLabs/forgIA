@@ -8,6 +8,52 @@ import { implementationWorkspacePath } from "../repositories/git-workspace";
 import type { JobLease } from "./lease";
 import type { StoredImplementationRepoRow } from "./store";
 
+import { createAiExclusionMatcher } from "../../../shared/ai-exclusions";
+import {
+  AI_EXCLUSION_FILE,
+  DEFAULT_AI_EXCLUSIONS,
+} from "../../../shared/schemas/ai-exclusions";
+import type { ImplStepInput } from "../../../shared/schemas/implementations";
+
+type Repositories = ImplStepInput["repositories"];
+type View = {
+  excluded: ReturnType<typeof createAiExclusionMatcher>;
+  restore: boolean;
+};
+function visibleFiles(repositories: Repositories, id: string): View {
+  const repository = repositories.find((item) => item.id === id);
+  if (!repository) throw Error("workspace-missing");
+  return {
+    excluded: createAiExclusionMatcher([
+      ...new Set([
+        ...DEFAULT_AI_EXCLUSIONS,
+        "/" + AI_EXCLUSION_FILE,
+        ...repository.rules,
+      ]),
+    ]),
+    restore: false,
+  };
+}
+
+async function copyRegularFile(src: string, dest: string) {
+  const file = await open(
+    src,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  );
+  try {
+    const stat = await file.stat();
+    if (!stat.isFile()) throw Error("workspace-file-unsupported");
+    await copyFile(
+      "/proc/self/fd/" + file.fd,
+      dest,
+      constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE,
+    );
+    await chmod(dest, stat.mode & 0o100 ? 0o770 : 0o660);
+  } finally {
+    await file.close();
+  }
+}
+
 // The source may have untrusted writers. Open each path component relative to
 // a pinned directory on Linux. A subsequent rename cannot redirect a copy to
 // the web container's secrets. Never share an inode with an accepted version.
@@ -15,6 +61,8 @@ async function copyDirectory(
   source: string,
   target: string,
   signal: AbortSignal,
+  view?: View,
+  relative = "",
 ) {
   signal.throwIfAborted();
   const handle = await open(
@@ -23,34 +71,39 @@ async function copyDirectory(
   );
   try {
     const pinned = "/proc/self/fd/" + handle.fd;
-    await mkdir(target, { mode: 0o770 });
-    await chmod(target, 0o2770);
+    if (!view?.restore) {
+      await mkdir(target, { mode: 0o770 });
+      await chmod(target, 0o2770);
+    }
     for (const entry of await readdir(pinned, { withFileTypes: true })) {
       signal.throwIfAborted();
       if (entry.name === ".git" || entry.isSymbolicLink()) continue;
       const src = join(pinned, entry.name);
       const dest = join(target, entry.name);
+      const path = join(relative, entry.name);
+      const excluded = view?.excluded(path, entry.isDirectory());
+      // The second pass reads only from the previous private generation.
+      // Re-create missing parents, but fail if an ancestor became a file.
+      if (view?.restore) {
+        if (!excluded) {
+          if (entry.isDirectory())
+            await copyDirectory(src, dest, signal, view, path);
+          continue;
+        }
+        await mkdir(target, { recursive: true, mode: 0o700 });
+      } else if (excluded) continue;
       if (entry.isDirectory()) {
-        await copyDirectory(src, dest, signal);
+        await copyDirectory(
+          src,
+          dest,
+          signal,
+          view?.restore ? undefined : view,
+          path,
+        );
         continue;
       }
       if (!entry.isFile()) throw Error("workspace-file-unsupported");
-      const file = await open(
-        src,
-        constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-      );
-      try {
-        const stat = await file.stat();
-        if (!stat.isFile()) throw Error("workspace-file-unsupported");
-        await copyFile(
-          "/proc/self/fd/" + file.fd,
-          dest,
-          constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE,
-        );
-        await chmod(dest, stat.mode & 0o100 ? 0o770 : 0o660);
-      } finally {
-        await file.close();
-      }
+      await copyRegularFile(src, dest);
     }
   } finally {
     await handle.close();
@@ -74,6 +127,7 @@ export async function stageStep(
   job: JobLease,
   stepId: string,
   repos: StoredImplementationRepoRow[],
+  repositories: Repositories,
   signal: AbortSignal,
 ) {
   const root = stepDirectory(job, stepId);
@@ -90,7 +144,12 @@ export async function stageStep(
         repo.repository_id,
         repo.workspace_generation,
       );
-      await copyDirectory(source, join(root, repo.repository_id), signal);
+      await copyDirectory(
+        source,
+        join(root, repo.repository_id),
+        signal,
+        visibleFiles(repositories, repo.repository_id),
+      );
     }
   } catch (error) {
     await discardStep(job, stepId);
@@ -144,6 +203,7 @@ export async function copyStepResult(
   job: JobLease,
   stepId: string,
   repos: StoredImplementationRepoRow[],
+  repositories: Repositories,
   signal: AbortSignal,
 ) {
   const root = stepDirectory(job, stepId);
@@ -153,7 +213,7 @@ export async function copyStepResult(
     workspace_generation: stepId,
   }));
   try {
-    for (const repo of versioned) {
+    for (const repo of repos) {
       if (!repo.repository_id) throw Error("workspace-missing");
       const dir = implementationWorkspacePath(
         job.organization_id,
@@ -163,7 +223,16 @@ export async function copyStepResult(
         stepId,
       );
       await mkdir(dirname(dir), { recursive: true, mode: 0o700 });
-      await copyDirectory(join(root, repo.repository_id), dir, signal);
+      const previous = implementationWorkspacePath(
+        job.organization_id,
+        job.project_id,
+        job.implementation_id,
+        repo.repository_id,
+        repo.workspace_generation,
+      );
+      const view = visibleFiles(repositories, repo.repository_id);
+      await copyDirectory(join(root, repo.repository_id), dir, signal, view);
+      await copyDirectory(previous, dir, signal, { ...view, restore: true });
     }
   } catch (error) {
     await discardVersions(job, versioned);

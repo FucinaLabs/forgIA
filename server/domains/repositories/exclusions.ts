@@ -86,10 +86,13 @@ async function repositoryFileRules(
   projectId: string,
   repositoryId: string,
 ): Promise<string[]> {
-  const path = join(
+  return exclusionFileRules(
     repositoryCheckoutPath(await organizationId(db), projectId, repositoryId),
-    AI_EXCLUSION_FILE,
   );
+}
+
+export async function exclusionFileRules(directory: string): Promise<string[]> {
+  const path = join(directory, AI_EXCLUSION_FILE);
   let handle: FileHandle | undefined;
   try {
     handle = await open(
@@ -206,11 +209,12 @@ export function updateRepositoryExclusions(
 export async function captureExclusionPolicy(
   db: pg.PoolClient,
   projectId: string,
+  repositoryIds?: string[],
 ): Promise<InterviewExclusionPolicy> {
   const rows = (
     await db.query<{ id: string; rules: string[] }>(
-      "SELECT id,ai_exclusions AS rules FROM forgia_repository WHERE project_id=$1 ORDER BY id",
-      [projectId],
+      "SELECT id,ai_exclusions AS rules FROM forgia_repository WHERE project_id=$1 AND ($2::uuid[] IS NULL OR id=ANY($2)) ORDER BY id",
+      [projectId, repositoryIds ?? null],
     )
   ).rows;
   const common = [

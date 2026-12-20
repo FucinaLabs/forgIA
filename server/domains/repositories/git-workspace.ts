@@ -1,3 +1,4 @@
+import { AI_EXCLUSION_FILE } from "../../../shared/schemas/ai-exclusions";
 import { spawn } from "node:child_process";
 import { isUtf8 } from "node:buffer";
 import {
@@ -216,17 +217,22 @@ async function runGitCommand(
   });
 }
 
-async function sanitizeAndPrepareWorktree(dir: string): Promise<void> {
-  // Single pass: remove symlinks and grant gid 1000 (impl-worker sandbox UID 1001) write access.
+async function sanitizeAndPrepareWorktree(
+  dir: string,
+  root = true,
+): Promise<void> {
+  // Never silently strip a malformed root policy from the clone.
   await chmod(dir, 0o2775).catch(() => undefined);
   const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
   for (const entry of entries) {
     if (entry.name === ".git") continue;
+    if (root && entry.name === AI_EXCLUSION_FILE && !entry.isFile())
+      throw Error("workspace-invalid-policy");
     const full = join(dir, entry.name);
     if (entry.isSymbolicLink()) {
       await rm(full, { force: true }).catch(() => undefined);
     } else if (entry.isDirectory()) {
-      await sanitizeAndPrepareWorktree(full);
+      await sanitizeAndPrepareWorktree(full, false);
     } else if (entry.isFile()) {
       const info = await lstat(full).catch(() => null);
       if (info) await chmod(full, info.mode | 0o020).catch(() => undefined);

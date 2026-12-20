@@ -1,3 +1,4 @@
+import { captureImplementationPolicy } from "./file-policy";
 import { pinExecutionAccess } from "./execution-access";
 import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
@@ -196,7 +197,11 @@ export async function createImplementation(
       };
     });
 
-    const policy = await captureExclusionPolicy(db, projectId);
+    const policy = await captureExclusionPolicy(
+      db,
+      projectId,
+      input.repositoryIds,
+    );
     const settings = await resolveEffectiveSettings(db, projectId);
     const timeoutMs = input.timeoutMs ?? settings.effective.timeoutMs;
     const maxReviewCycles =
@@ -296,12 +301,11 @@ export async function createImplementation(
     await transaction(async (db) => {
       await lockProjects(db);
       await authorizeProjectImplementationWrite(db, actor, projectId);
-      const filteredPolicy = {
-        capturedAt: prepared.policy.capturedAt,
-        repositories: prepared.policy.repositories.filter((repo) =>
-          input.repositoryIds.includes(repo.id),
-        ),
-      };
+      const filteredPolicy = await captureImplementationPolicy(
+        db,
+        { organizationId: prepared.orgId, projectId, implementationId },
+        prepared.policy,
+      );
       await db.query(
         `INSERT INTO forgia_implementation (
            id, project_id, owner_id, connection_id, connection_revision, system_revision,

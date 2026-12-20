@@ -2107,6 +2107,7 @@
   "Usa percorsi relativi e i caratteri * e ?. Le negazioni non sono ammesse.": "Use relative paths and the * and ? wildcards. Negations are not allowed.",
   "Le esclusioni superano il limite consentito.": "The exclusions exceed the allowed size.",
   "Usa una regola per riga, con percorsi relativi e i caratteri * e ?. Le negazioni non sono ammesse.": "Use one rule per line, with relative paths and the * and ? wildcards. Negations are not allowed.",
+  "Le esclusioni AI sono cambiate. Avvia una nuova implementazione.": "AI exclusions have changed. Start a new implementation.",
   "Le esclusioni AI sono cambiate. Ricarica prima di salvare.": "AI exclusions have changed. Reload before saving.",
   "Il file .forgiaignore deve essere un file UTF-8 di massimo 8 KiB con regole valide.": "The .forgiaignore file must be a UTF-8 file of at most 8 KiB containing valid rules.",
   "I repository del progetto sono cambiati. Avvia una nuova intervista per applicare le esclusioni AI correnti.": "The project repositories have changed. Start a new interview to apply the current AI exclusions.",

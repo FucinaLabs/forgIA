@@ -796,7 +796,7 @@ async function dispatchStep(
       [stepId, job.organization_id, job.project_id, job.id, job.attempts],
     ),
   );
-  await stageStep(job, stepId, repos, job.signal);
+  await stageStep(job, stepId, repos, stepInput.repositories, job.signal);
   try {
     const sandboxId = await withJobLease(orgDb, job, async (db) => {
       await db.query(
@@ -859,7 +859,13 @@ async function dispatchStep(
     // Discard a late result before importing any bytes. The pointer change
     // and the checkpoint are fenced again in one transaction after import.
     await withJobLease(orgDb, job, async () => undefined);
-    const candidate = await copyStepResult(job, stepId, repos, job.signal);
+    const candidate = await copyStepResult(
+      job,
+      stepId,
+      repos,
+      stepInput.repositories,
+      job.signal,
+    );
     return { output, candidate };
   } finally {
     await discardStep(job, stepId).catch(schedulerFailure);

@@ -1,3 +1,5 @@
+import { captureImplementationPolicy } from "../../../server/domains/implementations/file-policy";
+import { captureExclusionPolicy } from "../../../server/domains/repositories/exclusions";
 import { pinExecutionAccess } from "../../../server/domains/implementations/execution-access";
 import assert from "node:assert/strict";
 import { verifyLeaseFencing } from "./implementation-leases";
@@ -52,6 +54,7 @@ if (new URL(process.env.DATABASE_URL!).pathname !== "/forgia_queue_test")
 const orgId = process.env.TEST_ORG_ID!;
 const adminId = process.env.TEST_ADMIN_ID!;
 const filesDir = process.env.FORGIA_FILES_DIR!;
+process.env.FORGIA_REPOS_DIR = join(filesDir, "synced-repos");
 const db = getRootDatabase();
 
 async function initializeQueueFixture() {
@@ -233,6 +236,7 @@ async function prepareWorktree(
   projectId: string,
   repoId: string,
   diffImpl: string,
+  protectedFiles = false,
 ) {
   const diffRepoRow = await insertRepoRow(diffImpl, repoId);
   const diffWs = implementationWorkspacePath(
@@ -267,10 +271,17 @@ async function prepareWorktree(
     0,
   );
   await writeFile(join(diffWs, "a.txt"), "base\n");
+  if (protectedFiles) {
+    await mkdir(join(diffWs, "nested/private"), { recursive: true });
+    await writeFile(join(diffWs, ".env"), "synthetic-redacted");
+    await writeFile(join(diffWs, ".forgiaignore"), "nested/private/\n");
+    await writeFile(join(diffWs, "nested/private/token"), "synthetic-redacted");
+    await writeFile(join(diffWs, "restricted.dat"), "synthetic-redacted");
+  }
   assert.equal(
     spawnSync(
       "git",
-      ["--git-dir", diffGit, "--work-tree", diffWs, "add", "a.txt"],
+      ["--git-dir", diffGit, "--work-tree", diffWs, "add", "-f", "."],
       { env: gitEnv },
     ).status,
     0,
@@ -372,24 +383,32 @@ async function main() {
       ],
     );
 
+    await db.query(
+      "UPDATE forgia_repository SET ai_exclusions=$2 WHERE id=$1",
+      [repoId, JSON.stringify(["restricted.dat"])],
+    );
     await verifyLeaseFencing(db, projectId, repoId, async () => {
       const impl = await insertImpl(projectId);
       const { diffWs, diffRepoRow } = await prepareWorktree(
         projectId,
         repoId,
         impl,
+        true,
       );
-      await db.query(
-        "UPDATE forgia_implementation SET ai_exclusion_policy=$2 WHERE id=$1",
-        [
-          impl,
-          JSON.stringify({
-            version: 1,
-            capturedAt: null,
-            repositories: [{ id: repoId, rules: [] }],
-          }),
-        ],
-      );
+      const connection = await db.connect();
+      try {
+        const policy = await captureImplementationPolicy(
+          connection,
+          { organizationId: orgId, projectId, implementationId: impl },
+          await captureExclusionPolicy(connection, projectId, [repoId]),
+        );
+        await connection.query(
+          "UPDATE forgia_implementation SET ai_exclusion_policy=$2 WHERE id=$1",
+          [impl, JSON.stringify(policy)],
+        );
+      } finally {
+        connection.release();
+      }
       await pinExecutionAccess(db, projectId, impl);
       return {
         impl,
@@ -881,6 +900,24 @@ async function main() {
     const pushFailRepo = await insertRepoRow(pushFailImpl, repoId, {
       pushState: "pending",
     });
+    await assert.rejects(
+      pushImplementation(adminId, projectId, pushFailImpl, {
+        action: "push",
+        revision: 0,
+        confirmed: true,
+      }),
+      { statusCode: 409 },
+    );
+    const client = await db.connect();
+    try {
+      const policy = await captureExclusionPolicy(client, projectId, [repoId]);
+      await client.query(
+        "UPDATE forgia_implementation SET ai_exclusion_policy=$2 WHERE id=$1",
+        [pushFailImpl, JSON.stringify(policy)],
+      );
+    } finally {
+      client.release();
+    }
     const pushFailResult = await pushImplementation(
       adminId,
       projectId,

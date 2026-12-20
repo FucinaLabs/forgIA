@@ -1,3 +1,4 @@
+import { implementationPolicyCurrent } from "./file-policy";
 import type pg from "pg";
 import { currentOrganizationId } from "../../lib/database";
 import type { JobLease } from "./lease";
@@ -75,6 +76,14 @@ export async function assertExecutionAccess(
     )
   ).rows[0];
   if (!grant?.execution_connections) throw new AccessRevoked();
+  if (
+    !(await implementationPolicyCurrent(db, {
+      organizationId: job.organization_id,
+      projectId: job.project_id,
+      implementationId: job.implementation_id,
+    }))
+  )
+    throw new AccessRevoked();
   if (access.provider) {
     const connection = (
       await db.query<{ stamp: string }>(

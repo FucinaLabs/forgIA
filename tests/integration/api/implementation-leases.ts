@@ -8,6 +8,7 @@ import {
   mkdir,
   open,
   readFile,
+  rmdir,
   symlink,
   writeFile,
 } from "node:fs/promises";
@@ -226,6 +227,24 @@ export async function verifyLeaseFencing(
         step.input.repositories[0]!.path,
         "a.txt",
       );
+    const verifyShell = async (step: Step) => {
+      assert.doesNotMatch(JSON.stringify(step.input), /synthetic-redacted/);
+      const cwd = join(stagedFile(step), "..");
+      const result = await promisify(execFile)(
+        "/bin/sh",
+        [
+          "-c",
+          'test -r a.txt && for f in .env .forgiaignore nested/private restricted.dat; do if test -e "$f"; then echo "$f"; fi; done',
+        ],
+        { cwd },
+      );
+      assert.equal(
+        result.stdout,
+        "",
+        "no excluded paths may be visible to the shell",
+      );
+    };
+    await verifyShell(b);
     await writeFile(stagedFile(a), "uncommitted A");
     const contentB = await readFile(stagedFile(b), "utf8");
     complete(a, "late result from A");
@@ -283,6 +302,14 @@ export async function verifyLeaseFencing(
       ).rows[0].workspace_generation,
       null,
     );
+    await verifyShell(coder);
+    await rmdir(join(stagedFile(coder), "..", "nested"));
+    await writeFile(join(stagedFile(coder), "..", ".env"), "replacement");
+    await writeFile(join(stagedFile(coder), "..", ".forgiaignore"), "");
+    await writeFile(
+      join(stagedFile(coder), "..", "new.key"),
+      "attempted output",
+    );
     await writeFile(stagedFile(coder), "accepted B\n");
     await symlink(token, join(stagedFile(coder), "..", "untrusted-link"));
     const retained = await open(stagedFile(coder), "r+");
@@ -304,6 +331,7 @@ export async function verifyLeaseFencing(
       access(join(stagedFile(supervisor), "..", "untrusted-link")),
       { code: "ENOENT" },
     );
+    await verifyShell(supervisor);
     complete(supervisor, "done");
     await current.done;
     const link = (
@@ -335,6 +363,20 @@ export async function verifyLeaseFencing(
       await readFile(join(committed, "a.txt"), "utf8"),
       "accepted B\n",
     );
+    for (const path of [".env", "nested/private/token", "restricted.dat"]) {
+      assert.equal(
+        await readFile(join(committed, path), "utf8"),
+        "synthetic-redacted",
+      );
+    }
+    assert.equal(
+      await readFile(join(committed, ".forgiaignore"), "utf8"),
+      "nested/private/\n",
+    );
+    await assert.rejects(access(join(committed, "new.key")), {
+      code: "ENOENT",
+    });
+    assert.equal(link.diff_stats?.filesChanged, 1);
     const publish = await prepareReviewedPublication(
       org,
       projectId,
@@ -372,6 +414,34 @@ export async function verifyLeaseFencing(
       ).rowCount,
       0,
     );
+    const collision = await create();
+    const displacedParent = await run();
+    const writer = await delegate(displacedParent, displacedParent.done);
+    const parent = join(stagedFile(writer), "..", "nested");
+    await rmdir(parent);
+    await writeFile(parent, "not a directory");
+    submit(writer);
+    await Promise.race([
+      displacedParent.done,
+      waiting.promise.then(() => {
+        throw Error("accepted a collision with a protected path");
+      }),
+    ]);
+    assert.equal((await state(collision.impl)).state, "paused");
+    assert.equal(
+      await readFile(join(collision.workspace, "nested/private/token"), "utf8"),
+      "synthetic-redacted",
+    );
+    assert.equal(
+      (
+        await db.query(
+          "SELECT workspace_generation FROM forgia_implementation_repo WHERE id=$1",
+          [collision.link],
+        )
+      ).rows[0].workspace_generation,
+      null,
+    );
+
     const cancelled = await create();
     const active = await run();
     await cancelImplementation(
@@ -576,6 +646,15 @@ export async function verifyLeaseFencing(
         );
       },
       async () => undefined,
+      true,
+    );
+    const policy = (rules: string[]) =>
+      db.query("UPDATE forgia_ai_exclusions SET rules=$1 WHERE id=1", [
+        JSON.stringify(rules),
+      ]);
+    await verifyRevocation(
+      () => policy(["a.txt"]),
+      () => policy([]),
       true,
     );
     const queued = await create();

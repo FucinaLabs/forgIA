@@ -1362,7 +1362,13 @@ async function main() {
   }
 }
 
-if (process.argv[2] === "--execute") {
+if (process.argv[2] === "--cleanup") {
+  try {
+    await cleanupImplementations();
+  } finally {
+    await closeDatabases();
+  }
+} else if (process.argv[2] === "--execute") {
   try {
     const job = await claimNextFairJob();
     assert.ok(job);

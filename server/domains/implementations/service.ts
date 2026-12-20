@@ -941,7 +941,7 @@ export async function getImplementationDiff(
         repository_name: string;
         has_diff_artifact: boolean;
         diff_artifact_id: string | null;
-        diff_stats: { diffDigest?: string } | null;
+        diff_stats: { diffDigest?: string; artifactExpired?: boolean } | null;
       }>(
         `SELECT id, repository_name, has_diff_artifact,diff_artifact_id, diff_stats
          FROM forgia_implementation_repo
@@ -952,6 +952,8 @@ export async function getImplementationDiff(
     if (!repo) fail(404, "Repository dell’implementazione non trovato.");
     return { orgId, branchName: row.branch_name, repo };
   });
+  if (info.repo.diff_stats?.artifactExpired)
+    fail(410, "La patch è scaduta ed è stata rimossa.");
   if (!info.repo.has_diff_artifact) {
     return {
       repositoryName: info.repo.repository_name,

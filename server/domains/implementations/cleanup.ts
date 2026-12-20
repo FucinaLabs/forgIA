@@ -1,5 +1,10 @@
 import { cleanupRetiredSteps } from "./step-workspace";
-import { getOrganizationDatabase, getRootDatabase } from "../../lib/database";
+import type { PoolClient } from "pg";
+import {
+  getOrganizationDatabase,
+  getRootDatabase,
+  transaction,
+} from "../../lib/database";
 import { removeImplementationWorkspace } from "../repositories/git-workspace";
 import { deleteEncryptedImplementationArtifacts } from "./artifact-storage";
 import { releaseImplRuntimeSession } from "./transport";
@@ -24,23 +29,30 @@ const UNPUBLISHED_STATES = [
 
 async function processCleanupTask(
   orgId: string,
-  db: ReturnType<typeof getOrganizationDatabase>,
-  task: {
-    implementation_id: string;
-    project_id: string;
-    clean_workspace: boolean;
-    clean_session: boolean;
-    clean_artifacts: boolean;
-  },
+  db: PoolClient,
+  id: string,
 ): Promise<void> {
-  // Re-check current state right before deleting anything so a concurrent resume/followup
-  // can never have its workspace, session, or artifacts wiped by a stale cleanup task.
+  // Lock in the same order as resume/delete. Re-read the due task: an
+  // earlier scan may refer to a cancelled task or another replica's retry.
   const current = (
     await db.query<{ state: string }>(
-      "SELECT state FROM forgia_implementation WHERE id = $1",
-      [task.implementation_id],
+      "SELECT state FROM forgia_implementation WHERE id=$1 FOR UPDATE",
+      [id],
     )
   ).rows[0];
+  const task = (
+    await db.query<{
+      implementation_id: string;
+      project_id: string;
+      clean_workspace: boolean;
+      clean_session: boolean;
+      clean_artifacts: boolean;
+    }>(
+      "SELECT * FROM forgia_implementation_cleanup WHERE implementation_id=$1 AND next_attempt_at<=now() FOR UPDATE SKIP LOCKED",
+      [id],
+    )
+  ).rows[0];
+  if (!task) return;
   let cleanWorkspace = task.clean_workspace;
   if (current) {
     if (PROTECTED_ARTIFACT_STATES.includes(current.state)) {
@@ -83,6 +95,15 @@ async function processCleanupTask(
     errorCode = "cleanup-error";
   }
 
+  if (current && task.clean_artifacts && artifactsOk) {
+    await db.query(
+      `UPDATE forgia_implementation_repo
+       SET has_diff_artifact=false,diff_artifact_id=NULL,
+           diff_stats=diff_stats || '{"artifactExpired":true}'::jsonb
+       WHERE implementation_id=$1 AND has_diff_artifact`,
+      [id],
+    );
+  }
   if (cleanWorkspace && workspaceOk) {
     await db.query(
       `UPDATE forgia_implementation
@@ -138,38 +159,31 @@ async function cleanupOrganizationImplementations(org: {
      ON CONFLICT (implementation_id) DO UPDATE SET clean_workspace = true`,
     [UNPUBLISHED_STATES],
   );
-  // Optional artifact/session expiry only when explicitly configured (> 0 days).
-  // Never touches active/paused/resumable/review states, never cleans workspaces,
-  // and never deletes DB checkpoint/message/job rows.
+  // Atomically hand expiry to the durable task. A later pass must not
+  // recreate completed work or reset the remaining flags on a partial retry.
   await db.query(
-    `INSERT INTO forgia_implementation_cleanup
-       (implementation_id, project_id, clean_workspace, clean_session, clean_artifacts, requested_at, next_attempt_at)
-     SELECT id, project_id, false, true, true, now(), now()
-     FROM forgia_implementation
-     WHERE artifacts_expire_at IS NOT NULL
-       AND artifacts_expire_at <= now()
-       AND NOT (state = ANY($1::text[]))
-     ON CONFLICT (implementation_id) DO UPDATE SET
-       clean_session = true, clean_artifacts = true`,
+    `WITH expired AS (
+       UPDATE forgia_implementation SET artifacts_expire_at=NULL
+       WHERE artifacts_expire_at<=now() AND NOT (state = ANY($1::text[]))
+       RETURNING id,project_id
+     )
+     INSERT INTO forgia_implementation_cleanup
+       (implementation_id,project_id,clean_session,clean_artifacts)
+     SELECT id,project_id,true,true FROM expired
+     ON CONFLICT (implementation_id) DO UPDATE SET clean_session=true,clean_artifacts=true`,
     [PROTECTED_ARTIFACT_STATES],
   );
   const tasks = (
-    await db.query<{
-      implementation_id: string;
-      project_id: string;
-      clean_workspace: boolean;
-      clean_session: boolean;
-      clean_artifacts: boolean;
-    }>(
-      `SELECT implementation_id, project_id, clean_workspace, clean_session, clean_artifacts
-       FROM forgia_implementation_cleanup
-       WHERE next_attempt_at <= now()
-       ORDER BY next_attempt_at ASC
-       LIMIT 50`,
+    await db.query<{ implementation_id: string }>(
+      `SELECT implementation_id FROM forgia_implementation_cleanup
+       WHERE next_attempt_at<=now() ORDER BY next_attempt_at LIMIT 50`,
     )
   ).rows;
   for (const task of tasks) {
-    await processCleanupTask(org.id, db, task);
+    await transaction(
+      (client) => processCleanupTask(org.id, client, task.implementation_id),
+      db,
+    );
   }
 }
 

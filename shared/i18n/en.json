@@ -2262,6 +2262,7 @@
   "Torna alle implementazioni": "Back to implementations",
   "Riprendi": "Resume",
   "Approva e push": "Approve and push",
+  "La patch è scaduta ed è stata rimossa.": "The patch expired and was removed.",
   "Il diff è cambiato. Ricarica l’implementazione.": "The diff changed. Reload the implementation.",
   "Il repository è cambiato durante la clonazione. Ricarica il progetto.": "The repository changed during cloning. Reload the project.",
   "La destinazione Git non corrisponde alla clonazione. Verifica il repository prima di pubblicare.": "The Git destination does not match the clone. Check the repository before publishing.",

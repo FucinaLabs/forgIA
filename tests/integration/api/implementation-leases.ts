@@ -25,7 +25,10 @@ import {
   withJobLease,
   type JobLease,
 } from "../../../server/domains/implementations/lease";
-import { cancelImplementation } from "../../../server/domains/implementations/service";
+import {
+  cancelImplementation,
+  getImplementationDiff,
+} from "../../../server/domains/implementations/service";
 import { implementationWorkspacePath } from "../../../server/domains/repositories/git-workspace";
 import { prepareReviewedPublication } from "../../../server/domains/implementations/review";
 import { readEncryptedDiffArtifact } from "../../../server/domains/implementations/artifact-storage";
@@ -58,8 +61,10 @@ export async function verifyLeaseFencing(
       ),
     ],
   );
+  let releases = 0;
   let waiting = Promise.withResolvers<Step>();
   const server = createServer(async (req, res) => {
+    if (req.url?.startsWith("/release/")) releases++;
     if (req.url !== "/step") {
       res.writeHead(204).end();
       return;
@@ -75,10 +80,13 @@ export async function verifyLeaseFencing(
   const address = server.address();
   assert.ok(address && typeof address !== "string");
   const url = "http://127.0.0.1:" + address.port;
-  const execute = (limits: Record<string, string> = {}) =>
+  const execute = (
+    limits: Record<string, string> = {},
+    command = "--execute",
+  ) =>
     promisify(execFile)(
       process.execPath,
-      ["--import", "tsx", process.argv[1]!, "--execute"],
+      ["--import", "tsx", process.argv[1]!, command],
       {
         timeout: 30000,
         env: {
@@ -163,6 +171,60 @@ export async function verifyLeaseFencing(
     );
   };
   try {
+    {
+      const fixture = await create();
+      await writeFile(join(fixture.workspace, "a.txt"), "changed\n");
+      const step = await run();
+      complete(step, "ready");
+      await step.done;
+      await db.query(
+        "UPDATE forgia_implementation SET state='pushed',artifact_retention_pushed_days=1,artifacts_expire_at=now()-interval '1 day' WHERE id=$1",
+        [fixture.impl],
+      );
+      const get = async () =>
+        (
+          await db.query(
+            "SELECT has_diff_artifact,diff_artifact_id,artifacts_expire_at FROM forgia_implementation_repo r JOIN forgia_implementation i ON i.id=r.implementation_id WHERE r.id=$1",
+            [fixture.link],
+          )
+        ).rows[0];
+      const before = await get();
+      assert.equal(before.has_diff_artifact, true);
+      // Simulate an unavailable coordinator. Only the session release remains due.
+      await execute({ FORGIA_IMPL_COORDINATOR_URL: "" }, "--cleanup");
+      const retry = await db.query(
+        "UPDATE forgia_implementation_cleanup SET next_attempt_at=now() WHERE implementation_id=$1 RETURNING clean_artifacts,clean_session",
+        [fixture.impl],
+      );
+      assert.deepEqual(retry.rows, [
+        { clean_artifacts: false, clean_session: true },
+      ]);
+      await execute({}, "--cleanup");
+      await execute({}, "--cleanup");
+      assert.equal(
+        releases,
+        1,
+        "expired artifacts must be retired exactly once",
+      );
+      assert.deepEqual(await get(), {
+        has_diff_artifact: false,
+        diff_artifact_id: null,
+        artifacts_expire_at: null,
+      });
+      await assert.rejects(
+        getImplementationDiff(admin, projectId, fixture.impl, repoId),
+        { statusCode: 410 },
+      );
+      await assert.rejects(
+        readEncryptedDiffArtifact(
+          process.env.TEST_ORG_ID!,
+          fixture.impl,
+          fixture.link,
+          before.diff_artifact_id,
+        ),
+        { code: "ENOENT" },
+      );
+    }
     for (const length of [16_001, 32_000]) {
       const fixture = await create();
       const supervisor = await run();

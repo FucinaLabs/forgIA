@@ -366,6 +366,7 @@ const patchCheckSchema = z.strictObject({
 export type ImplementationPatchCheck = z.infer<typeof patchCheckSchema>;
 
 const implementationDiffStatsSchema = z.strictObject({
+  artifactExpired: z.boolean().optional(),
   reviewTree: gitObjectId.optional(),
   patchCheck: patchCheckSchema.optional(),
   diffDigest: z

@@ -8,6 +8,7 @@ import { join } from "node:path";
 import {
   closeDatabases,
   getRootDatabase,
+  getLockDatabase,
   getOrganizationDatabase,
   transaction,
 } from "../../../server/lib/database";
@@ -291,6 +292,48 @@ async function prepareWorktree(
     [diffRepoRow, realBase],
   );
   return { diffWs, diffRepoRow, realBase };
+}
+
+// A worker can be waiting on its coordinator when an otherwise healthy
+// server expires the pool's idle connection. Only these test sessions change.
+async function verifyDatabaseDisconnects() {
+  const pools = [
+    db,
+    getOrganizationDatabase(orgId, "organization_default"),
+    getLockDatabase(),
+  ];
+  for (const pool of pools) {
+    const removed = new Promise<void>((resolve) =>
+      pool.once("remove", () => resolve()),
+    );
+    await pool.query("SET idle_session_timeout = '150ms'");
+    await removed;
+    const fresh = await pool.query("SELECT current_database() AS name");
+    assert.equal(fresh.rows[0].name, "forgia_queue_test");
+  }
+  const key = randomUUID();
+  await assert.rejects(
+    transaction(async (client) => {
+      const closed = new Promise<void>((resolve) =>
+        client.once("end", () => resolve()),
+      );
+      await client.query(
+        "SET LOCAL idle_in_transaction_session_timeout = '150ms'",
+      );
+      await client.query(
+        "INSERT INTO forgia_client(id,name) VALUES($1,'Rolled back')",
+        [key],
+      );
+      await closed;
+      await client.query("SELECT 1");
+    }, db),
+    /connection|queryable|closed|terminated/i,
+  );
+  assert.equal(
+    (await db.query("SELECT id FROM forgia_client WHERE id=$1", [key]))
+      .rowCount,
+    0,
+  );
 }
 
 async function main() {
@@ -1105,5 +1148,6 @@ if (process.argv[2] === "--execute") {
   }
 } else {
   await initializeQueueFixture();
+  await verifyDatabaseDisconnects();
   await main();
 }

@@ -6,9 +6,35 @@ import { getConfig } from "./config";
 let pool: pg.Pool | undefined;
 let lockPool: pg.Pool | undefined;
 
-export function getRootDatabase() {
-  return (pool ??= new pg.Pool({
+function createPool(
+  scope: "installation" | "organization" | "lock",
+  options: pg.PoolConfig,
+) {
+  const instance = new pg.Pool({
     connectionString: getConfig().databaseUrl,
+    ...options,
+  });
+  // pg adds the client to idle pool errors. Never serialize the error or
+  // write through a database-backed logger during a connection outage.
+  const reported = new WeakSet<pg.Client>();
+  function disconnected(client: pg.Client) {
+    if (reported.has(client)) return;
+    reported.add(client);
+    console.warn(
+      JSON.stringify({ event: "database-connection-lost", pool: scope }),
+    );
+  }
+  instance.on("error", (_error, client) => disconnected(client));
+  // Checked-out clients emit their own errors between queries. The driver
+  // still rejects in-flight work and discards the broken connection.
+  instance.on("connect", (client) => {
+    client.on("error", () => disconnected(client));
+  });
+  return instance;
+}
+
+export function getRootDatabase() {
+  return (pool ??= createPool("installation", {
     options: "-c search_path=public",
     max: 10,
   }));
@@ -21,8 +47,7 @@ export function getOrganizationDatabase(id: string, schema: string) {
   let entry = companyPools.get(id);
   if (!entry) {
     entry = {
-      pool: new pg.Pool({
-        connectionString: getConfig().databaseUrl,
+      pool: createPool("organization", {
         max: 5,
         idleTimeoutMillis: 30000,
         options: `-c search_path=${schema}${schema === "organization_default" ? ",public" : ""} -c forgia.organization_id=${id}`,
@@ -64,8 +89,7 @@ export function getDatabase() {
 
 export function getLockDatabase() {
   // Waiting for an advisory lock must not exhaust connections needed by the auth adapter.
-  return (lockPool ??= new pg.Pool({
-    connectionString: getConfig().databaseUrl,
+  return (lockPool ??= createPool("lock", {
     options: "-c search_path=public",
     max: 2,
   }));

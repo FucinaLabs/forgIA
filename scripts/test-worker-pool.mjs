@@ -139,6 +139,40 @@ try {
   // Verify the live implementation sandbox, including per-step identities.
   const implWorkerId = docker([...compose, "ps", "-q", "impl-worker"]);
   assert.ok(implWorkerId, "expected running impl-worker container");
+  // Check live network membership without sending traffic to other services.
+  const ids = docker([...compose, "ps", "-q"])
+    .split("\n")
+    .filter(Boolean);
+  const networkIds = docker([
+    "inspect",
+    "--format",
+    '{{index .Config.Labels "com.docker.compose.service"}}{{range .NetworkSettings.Networks}} {{.NetworkID}}{{end}}',
+    ...ids,
+  ])
+    .split("\n")
+    .map((line) => {
+      const [service, ...networks] = line.split(" ");
+      return { service, networks };
+    });
+  const workerLinks = networkIds.find(
+    (entry) => entry.service === "impl-worker",
+  ).networks;
+  const peers = networkIds.filter(
+    (entry) =>
+      entry.service !== "impl-worker" &&
+      entry.networks.some((network) => workerLinks.includes(network)),
+  );
+  assert.deepEqual(
+    peers.map((entry) => entry.service),
+    ["impl-coordinator"],
+  );
+  const control = peers[0].networks.find((network) =>
+    workerLinks.includes(network),
+  );
+  assert.equal(
+    docker(["network", "inspect", "--format", "{{.Internal}}", control]),
+    "true",
+  );
   const launch = config.services["impl-worker"].command;
   assert.equal(launch.at(-1), "impl-worker-server.ts");
   const { Mounts: mounts, HostConfig: isolation } = JSON.parse(

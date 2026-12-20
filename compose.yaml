@@ -254,7 +254,7 @@ services:
     volumes:
       - pi-token:/run/secrets:ro
       - impl-steps:/workspaces
-    networks: [pi-control, pi-egress]
+    networks: [impl-control, impl-egress]
     depends_on:
       runtime-secret:
         condition: service_completed_successfully
@@ -313,7 +313,7 @@ services:
     volumes:
       - pi-token:/run/secrets:ro
       - impl-sessions:/sessions
-    networks: [pi-control]
+    networks: [pi-control, impl-control]
     depends_on:
       runtime-secret:
         condition: service_completed_successfully
@@ -366,3 +366,6 @@ networks:
   pi-control:
     internal: true
   pi-egress:
+  impl-control:
+    internal: true
+  impl-egress:

@@ -194,7 +194,9 @@ The supervisor checks Linux procfs after the agent exits, including cancellation
 
 The implementation worker requires a read-only root filesystem, `ipc: none` and a size-limited tmpfs at `/tmp` owned by UID 1000 with mode 0711. Only the supervisor can create entries there. Each step receives its own `HOME` and `TMPDIR`. Tools that write directly to `/tmp`, `/var/tmp` or `/dev/shm` must use `TMPDIR` or a path inside the assigned workspace instead. The supervisor uses the step identity to empty the temporary directory and retires the worker if cleanup fails. Update the image and Compose configuration together.
 
-Steps still share a worker container, tmpfs capacity and network access to `pi-control` and `pi-egress`. Keep untrusted builds on a dedicated host until process, resource and network isolation have also been validated.
+Implementation workers communicate with their coordinator on the internal `impl-control` network. Outbound connections for providers and builds use `impl-egress`. Keep workers off the web, interview and database networks when applying Compose overrides. Allow space for two additional Docker networks.
+
+Workers still share network access with other implementation workers. Network separation does not filter outbound destinations or block services reachable through the host. Steps share a worker container and tmpfs capacity. Keep untrusted builds on a dedicated host until process, resource and network isolation have also been validated.
 
 ### Implementation file exclusions
 

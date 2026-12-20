@@ -1,7 +1,16 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { chmod, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -44,8 +53,23 @@ test("the approved tree covers every path and cannot be replaced at commit time"
   await writeFile(join(dir, "rename.txt"), "move\n");
   await writeFile(join(dir, "run.sh"), "echo ok\n", { mode: 0o644 });
   await writeFile(join(dir, "private.env"), "initial\n");
+  const links = ["link, è", "nested/link\nwith-tab\t", ":(glob)*"];
+  await mkdir(join(dir, "nested"));
+  for (const path of links) await symlink("fixture-target", join(dir, path));
   git("add", "-A");
   git("commit", "-qm", "init");
+  const { buildHardenedGitEnv } =
+    await import("../../server/domains/repositories/git.ts");
+  // Exercise the same hardened Git configuration as implementation checkouts.
+  const checkout = () =>
+    execFileSync(
+      "git",
+      ["--git-dir", gitDir, "--work-tree", dir, "checkout-index", "-af"],
+      { cwd: dir, env: buildHardenedGitEnv({}) },
+    );
+  for (const path of links) await rm(join(dir, path));
+  checkout();
+  for (const path of links) assert.ok((await lstat(join(dir, path))).isFile());
   const baseCommit = git("rev-parse", "HEAD");
   const read = () => readWorkspaceDiff(dir, baseCommit, ["private.env"]);
   const commit = (snapshot: Awaited<ReturnType<typeof read>>) =>
@@ -59,6 +83,22 @@ test("the approved tree covers every path and cannot be replaced at commit time"
     committed: false,
     commitSha: baseCommit,
   });
+  const collision = join(dir, links[0]!);
+  await writeFile(collision, "replacement");
+  await assert.rejects(read(), /review-unsupported-mode/);
+  await rm(collision);
+  await assert.rejects(read(), /review-unsupported-mode/);
+  await mkdir(collision);
+  await writeFile(join(collision, "nested"), "replacement");
+  await assert.rejects(read(), /review-unsupported-mode/);
+  await rm(collision, { recursive: true });
+  checkout();
+  const parent = join(dir, "nested");
+  await rm(parent, { recursive: true });
+  await writeFile(parent, "parent replacement");
+  await assert.rejects(read(), /review-unsupported-mode/);
+  await rm(parent);
+  checkout();
   await rm(join(dir, "remove.txt"));
   await rename(join(dir, "rename.txt"), join(dir, "spazi è.txt"));
   await chmod(join(dir, "run.sh"), 0o755);
@@ -100,4 +140,15 @@ test("the approved tree covers every path and cannot be replaced at commit time"
   assert.equal(git("show", commitSha + ":private.env"), "initial");
   assert.equal(git("ls-tree", commitSha, "remove.txt"), "");
   assert.equal(git("show", commitSha + ":spazi è.txt"), "move");
+  for (const path of links) {
+    assert.match(
+      git("--literal-pathspecs", "ls-tree", commitSha, "--", path),
+      /^120000 blob /,
+    );
+    assert.equal(
+      git("rev-parse", commitSha + ":" + path),
+      git("rev-parse", baseCommit + ":" + path),
+    );
+    assert.ok((await lstat(join(dir, path))).isFile());
+  }
 });

@@ -1,21 +1,23 @@
 import { randomUUID } from "node:crypto";
 import type { H3Event } from "h3";
-import {
-  getRootDatabase,
-  getOrganizationDatabase,
-  transaction,
-} from "../../lib/database";
+import { getRootDatabase, transaction } from "../../lib/database";
 import { requireInstallationAdmin } from "../../lib/identity";
 import { auditInstallation, fail } from "../../lib/security";
-import { companyName, initializeOrganization } from "./schema";
+import { initializeOrganization } from "./schema";
 
 import { setDiagnosticOperation } from "../audit/diagnostics";
 
 export async function accessibleOrganizationRecords(personId: string) {
   const rows = (
-    await getRootDatabase().query<{ id: string; schema_name: string }>(
+    await getRootDatabase().query<{
+      id: string;
+      schema_name: string;
+      name: string;
+      hasPhoto: boolean;
+      revision: number;
+    }>(
       `
-    SELECT c.id,c.schema_name FROM public.forgia_organization c
+    SELECT c.id,c.schema_name,c.display_name AS name,c.has_photo AS "hasPhoto",c.photo_revision AS revision FROM public.forgia_organization c
     WHERE EXISTS (SELECT 1 FROM public."user" u WHERE u.id=$1 AND u."isAdmin")
        OR EXISTS (SELECT 1 FROM public.forgia_organization_member m WHERE m.organization_id=c.id AND m.person_id=$1)
     ORDER BY c.created_at,c.id`,
@@ -26,17 +28,12 @@ export async function accessibleOrganizationRecords(personId: string) {
 }
 export async function listOrganizations(personId: string) {
   const rows = await accessibleOrganizationRecords(personId);
-  return Promise.all(
-    rows.map(async (c) => ({
-      id: c.id,
-      name: await companyName(c.schema_name),
-      ...(
-        await getOrganizationDatabase(c.id, c.schema_name).query(
-          'SELECT (has_photo OR content IS NOT NULL) AS "hasPhoto", revision FROM forgia_organization_photo WHERE id=1',
-        )
-      ).rows[0],
-    })),
-  );
+  return rows.map(({ id, name, hasPhoto, revision }) => ({
+    id,
+    name,
+    hasPhoto,
+    revision,
+  }));
 }
 export async function installationCommand<T>(
   event: H3Event,

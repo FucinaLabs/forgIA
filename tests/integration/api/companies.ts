@@ -32,9 +32,38 @@ export async function verifyCompanies(input: {
     }),
     201,
   );
+  const directory = async () =>
+    (await json(await admin.get("/api/organizations"))).find(
+      (row: { id: string }) => row.id === company.id,
+    );
+  assert.deepEqual(await directory(), {
+    id: company.id,
+    name: "Organization roles fixture",
+    hasPhoto: false,
+    revision: 0,
+  });
   const upgrade = await db.connect();
   try {
     await upgrade.query("BEGIN");
+    const scope = (
+      await upgrade.query(
+        "SELECT schema_name FROM public.forgia_organization WHERE id=$1",
+        [company.id],
+      )
+    ).rows[0].schema_name;
+    assert.match(scope, /^organization_[a-f0-9]+$/);
+    await upgrade.query(`UPDATE "${scope}".forgia_instance SET name='Uncommitted';
+       UPDATE "${scope}".forgia_organization_photo SET has_photo=true,revision=1`);
+    assert.deepEqual(
+      (
+        await upgrade.query(
+          "SELECT display_name,has_photo,photo_revision FROM public.forgia_organization WHERE id=$1",
+          [company.id],
+        )
+      ).rows[0],
+      { display_name: "Uncommitted", has_photo: true, photo_revision: 1 },
+    );
+    assert.equal((await directory()).name, "Organization roles fixture");
     const schemas = (
       await upgrade.query<{ id: string; schema_name: string }>(
         "SELECT id,schema_name FROM public.forgia_organization ORDER BY id",

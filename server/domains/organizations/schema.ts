@@ -60,6 +60,7 @@ export function configureOrganizationMigrations(
     "064_implementation_workspace_versions.sql",
     "066_implementation_execution_access.sql",
     "067_implementation_recovery_index.sql",
+    "069_directory_sync.sql",
   ]);
   expectedBusinessMigrations = companyNames.size;
   const installationNames = new Set([
@@ -82,6 +83,7 @@ export function configureOrganizationMigrations(
     "061_implementation_job_queue_timeout.sql",
     "063_implementation_step_identity.sql",
     "065_implementation_step_cleanup.sql",
+    "068_organization_directory.sql",
   ]);
   if (
     migrations.some(
@@ -142,20 +144,6 @@ export async function initializeOrganization(
   );
   await client.query("SET LOCAL search_path TO public");
 }
-// Used only for registry display; schema identifiers originate in the validated registry.
-export async function companyName(schema: string) {
-  if (!/^organization_[a-z0-9_]+$/.test(schema))
-    throw new Error("Invalid company schema");
-  const business = schema === "organization_default" ? "public" : schema;
-  return (
-    (
-      await getRootDatabase().query(
-        `SELECT name FROM "${business}".forgia_instance WHERE id=1`,
-      )
-    ).rows[0]?.name || "ForgIA"
-  );
-}
-
 export async function verifyOrganizationSchemas() {
   const companies = (
     await getRootDatabase().query<{ id: string; schema_name: string }>(

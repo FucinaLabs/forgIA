@@ -187,7 +187,7 @@
     ]
   },
   "jiraMarkdownRoundTrip": "# Titolo documento\n\n**Grassetto** e *corsivo* con ` codiceInline() `.\n\n- Primo elemento\n- Secondo elemento\n\n```ts\nconst total = 42;\n```\n\n| Campo | Valore |\n| --- | --- |\n| Stato | Pronto |\n\n\\<script\\>alert(\"xss\")\\</script\\>",
-  "interviewMarkdownHtml": "<div><h1>Titolo documento</h1><p><strong>Grassetto</strong> e <em>corsivo</em> con <code class=\"ds-font-mono\">codiceInline()</code>.</p><!----><ul><li><!--[-->Primo elemento<!--]--></li><li><!--[-->Secondo elemento<!--]--></li></ul><!----><pre><code class=\"ds-font-mono\">const total = 42;</code></pre><!----><div class=\"ds-markdown-table\"><table><thead><tr><th>Campo</th><th>Valore</th></tr></thead><tbody><tr><td>Stato</td><td>Pronto</td></tr></tbody></table></div>&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;</div>",
+  "interviewMarkdownHtml": "<div><h1>Titolo documento</h1><!----><p><strong>Grassetto</strong> e <em>corsivo</em> con <code class=\"ds-font-mono\">codiceInline()</code>.</p><!----><ul><li><!--[-->Primo elemento<!--]--></li><li><!--[-->Secondo elemento<!--]--></li></ul><!----><pre><code class=\"ds-font-mono\">const total = 42;</code></pre><!----><div class=\"ds-markdown-table\"><table><thead><tr><th>Campo</th><th>Valore</th></tr></thead><tbody><tr><td>Stato</td><td>Pronto</td></tr></tbody></table></div><!---->&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;</div>",
   "defaultThemeTokens": {
     "light": {
       "--forgia-bg": "#fafafc",

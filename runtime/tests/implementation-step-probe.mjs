@@ -3,15 +3,17 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import {
+  access,
   chmod,
   mkdir,
   mkdtemp,
   writeFile,
   readFile,
+  readdir,
   stat,
 } from "node:fs/promises";
 import { join } from "node:path";
-import { grantStep } from "file:///app/runtime/impl-sandbox.ts";
+import { grantStep, removeStepTemp } from "file:///app/runtime/impl-sandbox.ts";
 import { resolveConfinedRepos } from "file:///app/runtime/repo-tools.ts";
 
 const org = randomUUID(),
@@ -60,13 +62,19 @@ for (const [self, other] of [
       "-e",
       `
  import assert from "node:assert/strict";
- import {readFileSync,writeFileSync,realpathSync,chmodSync} from "node:fs";
+ import {readFileSync,writeFileSync,realpathSync,chmodSync,mkdirSync,symlinkSync} from "node:fs";
  const [id,own,temp,sibling,siblingTemp]=process.argv.slice(1);
  assert.equal(process.getuid(),Number(id));
  assert.equal(realpathSync(own),own);
  assert.equal(readFileSync(own+"/readable","utf8"),"fixture");
  writeFileSync(own+"/mine","ok");
  writeFileSync(temp+"/mine","ok");
+ mkdirSync(temp+"/private",{mode:0o700});
+ writeFileSync(temp+"/private/marker","temporary");
+ symlinkSync(own+"/mine",temp+"/link");
+ for (const dir of ["/tmp","/var/tmp","/dev/shm"]) {
+   assert.throws(()=>writeFileSync(dir+"/marker-"+id,"shared"),e=>["EACCES","EROFS","ENOENT"].includes(e.code));
+ }
  assert.throws(()=>readFileSync(sibling+"/readable"),{code:"EACCES"});
  assert.throws(()=>writeFileSync(sibling+"/mine","changed"),{code:"EACCES"});
  assert.throws(()=>writeFileSync(siblingTemp+"/mine","changed"),{code:"EACCES"});
@@ -82,6 +90,17 @@ for (const [self, other] of [
     ],
     { timeout: 5000 },
   );
+}
+// A supervisor-owned private directory makes a partial cleanup observable.
+const locked = join(a.temp, "unreadable");
+await mkdir(locked, { mode: 0o700 });
+await writeFile(join(locked, "file"), "test");
+await assert.rejects(removeStepTemp(a.temp, a.args));
+await chmod(locked, 0o770);
+for (const self of [a, b]) {
+  await removeStepTemp(self.temp, self.args);
+  await assert.rejects(access(self.temp), { code: "ENOENT" });
+  assert.equal(await readFile(join(self.repo, "mine"), "utf8"), "ok");
 }
 await chmod(a.gate, 0o700);
 execFileSync("setpriv", [
@@ -162,3 +181,6 @@ assert.equal(response.status, 200, body.code ?? body.error);
 assert.equal(body.role, "planner");
 assert.ok(body.plan.length);
 assert.equal((await stat(gate)).mode & 0o777, 0o700);
+assert.ok(
+  !(await readdir("/tmp")).some((name) => name.startsWith("forgia-impl-turn-")),
+);

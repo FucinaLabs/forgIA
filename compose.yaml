@@ -219,6 +219,8 @@ services:
       target: impl-worker-server
     image: forgia-impl-worker:local
     init: true
+    read_only: true
+    ipc: none
     restart: unless-stopped
     environment:
       FORGIA_IMPL_STEP_TIMEOUT_MS: ${FORGIA_IMPL_STEP_TIMEOUT_MS:-900000}
@@ -248,7 +250,7 @@ services:
     deploy:
       replicas: ${FORGIA_IMPL_WORKERS:-1}
     tmpfs:
-      - /tmp:rw,nosuid,nodev,size=${FORGIA_IMPL_WORKER_TMP_MB:-512}m,mode=1777
+      - /tmp:rw,nosuid,nodev,size=${FORGIA_IMPL_WORKER_TMP_MB:-512}m,mode=0711,uid=1000,gid=1000
     volumes:
       - pi-token:/run/secrets:ro
       - impl-steps:/workspaces

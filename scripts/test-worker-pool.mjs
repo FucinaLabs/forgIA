@@ -136,12 +136,16 @@ try {
     assert.equal(secretsMount?.RW, false);
     assert.equal(reposMount?.RW, false);
   }
-  // Regression (Luna #1 & runtime-secret): verify token permissions and setpriv UID 1001 sandbox isolation on impl-worker.
+  // Verify the live implementation sandbox, including per-step identities.
   const implWorkerId = docker([...compose, "ps", "-q", "impl-worker"]);
   assert.ok(implWorkerId, "expected running impl-worker container");
   const launch = config.services["impl-worker"].command;
   assert.equal(launch.at(-1), "impl-worker-server.ts");
-  const mounts = JSON.parse(docker(["inspect", implWorkerId]))[0].Mounts;
+  const { Mounts: mounts, HostConfig: isolation } = JSON.parse(
+    docker(["inspect", implWorkerId]),
+  )[0];
+  assert.equal(isolation.ReadonlyRootfs, true);
+  assert.equal(isolation.IpcMode, "none");
   assert.ok(
     mounts.some(
       (mount) =>

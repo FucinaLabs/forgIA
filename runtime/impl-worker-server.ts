@@ -1,15 +1,17 @@
 import http from "node:http";
-import { grantStep, assertStepStopped } from "./impl-sandbox.ts";
+import {
+  grantStep,
+  assertStepStopped,
+  removeStepTemp,
+} from "./impl-sandbox.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 import { chmodSync } from "node:fs";
-import { chmod, mkdtemp } from "node:fs/promises";
+import { chmod, lstat, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createBearerAuthorizer, readJson } from "./contract.ts";
 import {
   checkRuntimeRoute,
-  cleanupTempPrefixes,
-  cleanupWorkerTurnTemp,
   createWorkerRequestGuard,
   isAllowedRuntimePayload,
   isHealthRequest,
@@ -41,8 +43,14 @@ if (
 )
   throw new Error("impl-worker-config-invalid");
 
-const TEMP_PREFIXES = ["forgia-impl-turn-"];
-await cleanupTempPrefixes(TEMP_PREFIXES);
+const tempRoot = tmpdir();
+const tempInfo = await lstat(tempRoot);
+if (
+  !tempInfo.isDirectory() ||
+  tempInfo.uid !== process.getuid?.() ||
+  (tempInfo.mode & 0o777) !== 0o711
+)
+  throw Error("impl-worker-temp-invalid");
 
 function buildChildEnv(turnTmpDir: string, effectiveTimeout: number) {
   return {
@@ -176,6 +184,7 @@ async function handleStepRequest(
   let timer: ReturnType<typeof setTimeout> | undefined;
   let watchdog: ReturnType<typeof setTimeout> | undefined;
   let turnTmpDir: string | undefined;
+  let stepArgs: string[] | undefined;
   let gate: string | undefined;
   let activeAgent: ChildProcess | undefined;
   const retire = () => retireWorker(gate);
@@ -200,8 +209,9 @@ async function handleStepRequest(
     timer = setTimeout(guard.cancel, effectiveTimeout);
     watchdog = setTimeout(retire, effectiveTimeout + 5000);
     currentRole = parsed.data.role;
-    turnTmpDir = await mkdtemp(join(tmpdir(), "forgia-impl-turn-"));
+    turnTmpDir = await mkdtemp(join(tempRoot, "forgia-impl-turn-"));
     const sandbox = await grantStep(parsed.data, turnTmpDir);
+    stepArgs = sandbox.args;
     gate = sandbox.gate;
     if (guard.isStopped()) throw Error("aborted");
     const workerScript = new URL("impl-worker.ts", import.meta.url).pathname;
@@ -227,6 +237,8 @@ async function handleStepRequest(
     ).finally(() => stopped);
     await chmod(gate, 0o700);
     gate = undefined;
+    await removeStepTemp(turnTmpDir, stepArgs).catch(retire);
+    turnTmpDir = undefined;
     writeStepNdjsonResult(response, outcome, guard.isStopped());
   } catch {
     stepsFailed += 1;
@@ -238,12 +250,12 @@ async function handleStepRequest(
         JSON.stringify({ status, failure: { error: errorCode } }) + "\n",
       );
   } finally {
-    if (gate) await chmod(gate, 0o700).catch(() => undefined);
-    await cleanupWorkerTurnTemp({
-      timer,
-      turnTmpDir,
-      prefixes: TEMP_PREFIXES,
-    });
+    clearTimeout(timer);
+    if (gate)
+      await chmod(gate, 0o700).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") retire();
+      });
+    if (turnTmpDir) await removeStepTemp(turnTmpDir, stepArgs).catch(retire);
     clearTimeout(watchdog);
     child = activeAgent = undefined;
     currentRole = null;

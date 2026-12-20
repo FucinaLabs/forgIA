@@ -192,7 +192,9 @@ Before upgrading, drain the scheduler, stop old workers, and back up the databas
 
 The supervisor checks Linux procfs after the agent exits, including cancellation and timeout. If a process with the assigned UID remains, the check fails, or the timeout grace period expires, the worker exits. Compose tears down the private PID namespace and restarts the service. Keep the worker's private PID namespace, init and restart policy. Never use host PID mode. A restart can interrupt delivery and briefly reduce capacity. A failed step may require an explicit resume.
 
-Steps still share a worker container, temporary filesystem and network access to `pi-control` and `pi-egress`. Keep untrusted builds on a dedicated host until process, resource and network isolation have also been validated.
+The implementation worker requires a read-only root filesystem, `ipc: none` and a size-limited tmpfs at `/tmp` owned by UID 1000 with mode 0711. Only the supervisor can create entries there. Each step receives its own `HOME` and `TMPDIR`. Tools that write directly to `/tmp`, `/var/tmp` or `/dev/shm` must use `TMPDIR` or a path inside the assigned workspace instead. The supervisor uses the step identity to empty the temporary directory and retires the worker if cleanup fails. Update the image and Compose configuration together.
+
+Steps still share a worker container, tmpfs capacity and network access to `pi-control` and `pi-egress`. Keep untrusted builds on a dedicated host until process, resource and network isolation have also been validated.
 
 ### Implementation file exclusions
 

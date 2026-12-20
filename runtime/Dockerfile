@@ -35,7 +35,7 @@ FROM worker AS worker-server
 CMD ["node", "worker-server.ts"]
 
 FROM node:26.13.1-bookworm-slim AS impl-worker-server
-RUN apt-get update && apt-get install -y --no-install-recommends git ripgrep ca-certificates && rm -rf /var/lib/apt/lists/* \
+RUN apt-get update && apt-get install -y --no-install-recommends git ripgrep ca-certificates findutils && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 1001 --gid 1000 --no-create-home --shell /usr/sbin/nologin sandbox \
     && mkdir -p /workspaces && chown node:node /workspaces && chmod 0711 /workspaces
 WORKDIR /app/runtime

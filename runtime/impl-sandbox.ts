@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { chmod, lstat, readFile, readdir } from "node:fs/promises";
+import { chmod, lstat, readFile, readdir, rmdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import type { ImplStepInput } from "./impl-contract.ts";
@@ -58,6 +58,20 @@ export async function grantStep(input: ImplStepInput, temp: string) {
       "--",
     ],
   };
+}
+
+// Only the supervisor can create or rename entries at the tmpfs root.
+// The step UID can remove its own 0700 subdirectories. Never follow links
+// or run a command from the workspace. The supervisor removes the empty gate.
+export async function removeStepTemp(temp: string, args?: string[]) {
+  if (args) {
+    await run(
+      "setpriv",
+      [...args, "/usr/bin/find", temp, "-mindepth", "1", "-delete"],
+      { timeout: 5000, env: { PATH: "/usr/bin:/bin" } },
+    );
+  }
+  await rmdir(temp);
 }
 
 // A detached command may outlive the agent and its process group. Only the

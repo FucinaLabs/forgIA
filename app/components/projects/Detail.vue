@@ -63,11 +63,6 @@ const quickAction = computed(() => {
     };
   return actions.value[0];
 });
-const actionButton = ref<{ focus: () => void } | null>(null);
-function restoreActionFocus(event: Event) {
-  event.preventDefault();
-  actionButton.value?.focus();
-}
 const { data, error, isPending, isFetching, refetch } = useProjectResource(
   toRef(props, "id"),
   "detail",
@@ -303,7 +298,6 @@ useHead({
             />
             <AppSplitButton
               v-else-if="quickAction && section !== 'tickets'"
-              ref="actionButton"
               :label="quickAction.label"
               :icon="quickAction.icon"
               :items="quickAction === actions[0] ? actions.slice(1) : actions"
@@ -386,7 +380,6 @@ useHead({
       </div>
       <AppModal
         v-model:open="editing"
-        :content="{ onCloseAutoFocus: restoreActionFocus }"
         :title="tx('Modifica progetto')"
         :busy="command.isPending.value || logoBusy"
         ><template #body
@@ -408,7 +401,6 @@ useHead({
       <AppModal
         v-model:open="transferring"
         size="sm"
-        :content="{ onCloseAutoFocus: restoreActionFocus }"
         :title="tx('Trasferisci progetto')"
         :busy="command.isPending.value"
         ><template #body
@@ -451,7 +443,6 @@ useHead({
     </template>
     <AppConfirmModal
       :open="!!action"
-      :content="{ onCloseAutoFocus: restoreActionFocus }"
       :title="action ? labels[action] : ''"
       :description="action ? descriptions[action] : ''"
       :confirmation-text="

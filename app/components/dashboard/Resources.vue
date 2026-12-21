@@ -58,7 +58,11 @@ const icon = computed(
       :trigger="error"
       class="ds-mt-group"
       color="error"
-      :title="tx('Impossibile caricare le risorse.')"
+      :title="
+        kind === 'clients'
+          ? tx('Impossibile caricare i clienti.')
+          : tx('Impossibile caricare i progetti.')
+      "
       :actions="[
         { label: tx('Riprova caricamento'), onClick: () => refetch() },
       ]"

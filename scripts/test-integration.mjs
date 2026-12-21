@@ -51,7 +51,9 @@ async function suite(name) {
     project,
     "-f",
     "tests/compose/integration.yaml",
-    ...(overlay ? ["-f", `tests/compose/${name}.yaml`] : []),
+    ...(overlay
+      ? ["-f", `tests/compose/${name === "account" ? "access" : name}.yaml`]
+      : []),
   ];
   try {
     command("docker", [
@@ -86,9 +88,13 @@ async function suite(name) {
   }
 }
 setup();
-const focus = ["implementations", "interviews", "access", "resources"].find(
-  (name) => process.argv.includes("--" + name),
-);
+const focus = [
+  "implementations",
+  "interviews",
+  "access",
+  "account",
+  "resources",
+].find((name) => process.argv.includes("--" + name));
 if (!focus) await suite("identity");
 if (!focus || focus === "resources") await suite("resources");
 // The inherited production service definitions require substitution before
@@ -111,3 +117,4 @@ Object.assign(process.env, {
 if (!focus || focus === "implementations") await suite("implementations");
 if (!focus || focus === "interviews") await suite("interviews");
 if (!focus || focus === "access") await suite("access");
+if (!focus || focus === "account") await suite("account");

@@ -1,6 +1,7 @@
+import { rm } from "node:fs/promises";
 import {
   assertUuid,
-  deleteStorageDir,
+  storageFilePath,
   deleteStorageFile,
   readEncryptedStorageFile,
   writeEncryptedStorageFile,
@@ -76,5 +77,9 @@ export function deleteEncryptedImplementationArtifacts(
 ) {
   assertUuid(orgId, "orgId");
   assertUuid(implementationId, "implementationId");
-  return deleteStorageDir(["implementations", orgId, implementationId]);
+  // The durable cleanup task must see failures and retain the pending flag.
+  return rm(storageFilePath(["implementations", orgId, implementationId]), {
+    force: true,
+    recursive: true,
+  });
 }

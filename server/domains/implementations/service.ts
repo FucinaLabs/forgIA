@@ -894,14 +894,16 @@ export async function getImplementationDiff(
   implementationId: string,
   repositoryId: string,
 ) {
-  const info = await transaction(async (db) => {
-    await db.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
-    const orgId = await currentOrganizationId(db);
+  return transaction(async (db) => {
+    // Writers and retention take FOR UPDATE on this same parent. Acquire
+    // the shared lock before selecting the pointer in a fresh READ COMMITTED
+    // statement and retain it until the bounded encrypted file has been read.
     const row = await readImplementationRow(
       db,
       actor,
       projectId,
       implementationId,
+      { forShare: true },
     );
     const repo = (
       await db.query<{
@@ -918,36 +920,29 @@ export async function getImplementationDiff(
       )
     ).rows[0];
     if (!repo) fail(404, "Repository dell’implementazione non trovato.");
-    return { orgId, branchName: row.branch_name, repo };
-  });
-  if (info.repo.diff_stats?.artifactExpired)
-    fail(410, "La patch è scaduta ed è stata rimossa.");
-  if (!info.repo.has_diff_artifact) {
+    if (repo.diff_stats?.artifactExpired)
+      fail(410, "La patch è scaduta ed è stata rimossa.");
+    const diff = repo.has_diff_artifact
+      ? await readEncryptedDiffArtifact(
+          await currentOrganizationId(db),
+          implementationId,
+          repo.id,
+          repo.diff_artifact_id,
+        )
+      : "";
+    if (
+      repo.has_diff_artifact &&
+      repo.diff_stats?.diffDigest &&
+      repo.diff_stats.diffDigest !== diffDigest(diff)
+    )
+      fail(409, "Il diff è cambiato. Ricarica l’implementazione.");
     return {
-      repositoryName: info.repo.repository_name,
-      branchName: info.branchName,
-      stats: info.repo.diff_stats,
-      diff: "",
+      repositoryName: repo.repository_name,
+      branchName: row.branch_name,
+      stats: repo.diff_stats,
+      diff,
     };
-  }
-  const diff = await readEncryptedDiffArtifact(
-    info.orgId,
-    implementationId,
-    info.repo.id,
-    info.repo.diff_artifact_id,
-  );
-  if (
-    info.repo.diff_stats?.diffDigest &&
-    info.repo.diff_stats.diffDigest !== diffDigest(diff)
-  ) {
-    fail(409, "Il diff è cambiato. Ricarica l’implementazione.");
-  }
-  return {
-    repositoryName: info.repo.repository_name,
-    branchName: info.branchName,
-    stats: info.repo.diff_stats,
-    diff,
-  };
+  });
 }
 
 export async function getProjectImplementationSettings(

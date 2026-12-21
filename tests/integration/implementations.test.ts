@@ -332,6 +332,97 @@ test(
         assert.equal(response.status(), 200, label + " " + response.status());
         return response.json();
       };
+      const org = (
+        await db.query(
+          "SELECT organization_id FROM public.forgia_implementation_job WHERE implementation_id=$1 LIMIT 1",
+          [id],
+        )
+      ).rows[0].organization_id;
+      const workspace =
+        "/var/lib/forgia/impl-workspaces/" + org + "/" + project.id + "/" + id;
+      const files = "/var/lib/forgia/files/implementations/" + org + "/" + id;
+      async function versions() {
+        const rows = await db.query(
+          "SELECT id,repository_id,workspace_generation,workspace_resource,diff_artifact_id FROM forgia_implementation_repo WHERE implementation_id=$1 ORDER BY id",
+          [id],
+        );
+        assert.equal(rows.rowCount, 2);
+        return rows.rows.flatMap((r) => {
+          assert.ok(r.workspace_generation && r.diff_artifact_id);
+          const base = r.workspace_resource
+            ? workspace + "/resources/" + r.workspace_resource
+            : workspace;
+          return [
+            base +
+              "/versions/" +
+              r.workspace_generation +
+              "/" +
+              r.repository_id,
+            files + "/diff-" + r.id + "-" + r.diff_artifact_id + ".enc",
+          ];
+        });
+      }
+      // Block a real writer before commit, start exactly one HTTP read, then
+      // release the writer once the read is waiting on it (or already returned).
+      async function concurrentDiff(
+        phase: "followup" | "expiry",
+        url: string,
+        start: () => Promise<unknown>,
+      ) {
+        const condition =
+          phase === "followup"
+            ? "OLD.workspace_generation IS DISTINCT FROM NEW.workspace_generation"
+            : "OLD.has_diff_artifact AND NOT NEW.has_diff_artifact";
+        const gate = await db.connect();
+        await gate.query(`
+          CREATE FUNCTION organization_default.hold_diff_change() RETURNS trigger LANGUAGE plpgsql AS $$
+          BEGIN PERFORM pg_advisory_xact_lock(75431892); RETURN NEW; END $$;
+          CREATE TRIGGER hold_diff_change BEFORE UPDATE ON forgia_implementation_repo
+          FOR EACH ROW WHEN (${condition})
+          EXECUTE FUNCTION organization_default.hold_diff_change();
+          SELECT pg_advisory_lock(75431892);
+        `);
+        try {
+          await start();
+          const blockers = async () =>
+            (
+              await gate.query(
+                "SELECT pid FROM pg_locks WHERE locktype='advisory' AND objid=75431892 AND NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid))",
+              )
+            ).rows;
+          await expect
+            .poll(async () => (await blockers()).length, { timeout: 75000 })
+            .toBe(1);
+          const writer = (await blockers())[0].pid;
+          let finished = false;
+          const download = api.get(url).then((response) => {
+            finished = true;
+            return response;
+          });
+          await expect
+            .poll(
+              async () =>
+                finished ||
+                !!(
+                  await gate.query(
+                    "SELECT 1 FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid))",
+                    [writer],
+                  )
+                ).rowCount,
+            )
+            .toBe(true);
+          await gate.query("SELECT pg_advisory_unlock(75431892)");
+          return await download;
+        } finally {
+          await gate
+            .query("SELECT pg_advisory_unlock_all()")
+            .finally(() => gate.release());
+          await db.query(
+            "DROP TRIGGER hold_diff_change ON forgia_implementation_repo; DROP FUNCTION organization_default.hold_diff_change()",
+          );
+        }
+      }
+      const previousVersions = await versions();
       const initial = await detail();
       assert.equal(initial.state, "ready_for_review");
       assert.equal(initial.maxReviewCycles, 4);
@@ -382,7 +473,13 @@ test(
       ).toHaveCount(2);
       await expect(page.getByText("Approvata", { exact: true })).toBeVisible();
       await page.getByPlaceholder(/Richiedi correzioni/).fill(followup.message);
-      await command("Invia al supervisore");
+      const live = await json(
+        await concurrentDiff(
+          "followup",
+          path + "/diff?repositoryId=" + initial.repositories[0]!.repositoryId,
+          () => command("Invia al supervisore"),
+        ),
+      );
       await post(path, { ...followup, revision: initial.revision }, 409);
       await expect
         .poll(async () => (await detail()).state, { timeout: 40000 })
@@ -394,6 +491,22 @@ test(
           .click();
       };
       await reopen();
+      await t.test(
+        "follow-up retires only superseded workspaces and patches",
+        async () => {
+          const current = await versions();
+          integrationExec("forgia", [
+            "node",
+            "-e",
+            `
+          const fs=require('node:fs');
+          const [old,active]=JSON.parse(process.argv[1]);
+          if (old.some(p=>fs.existsSync(p)) || active.some(p=>!fs.existsSync(p))) process.exit(1);
+        `,
+            JSON.stringify([previousVersions, current]),
+          ]);
+        },
+      );
       const reviewed = await detail();
       assert.equal(
         reviewed.messages.filter((m) => m.kind === "followup").length,
@@ -410,6 +523,10 @@ test(
         assert.equal(stats.patchCheck?.tree, stats.reviewTree);
         const url = path + "/diff?repositoryId=" + repo.repositoryId;
         const { diff } = await get(url);
+        if (index === 0) {
+          assert.equal(live.diff, diff);
+          assert.equal(live.stats.diffDigest, stats.diffDigest);
+        }
         assert.equal((await asOther.get(url)).diff, diff);
         assert.equal(
           createHash("sha256").update(diff).digest("hex"),
@@ -584,14 +701,6 @@ test(
         "/delivery-b.git/git-receive-pack",
       ]);
       assert.ok(published.workspaceExpireAt && published.artifactsExpireAt);
-      const org = (
-        await db.query(
-          "SELECT organization_id FROM public.forgia_implementation_job WHERE implementation_id=$1 LIMIT 1",
-          [id],
-        )
-      ).rows[0].organization_id;
-      const workspace =
-        "/var/lib/forgia/impl-workspaces/" + org + "/" + project.id + "/" + id;
       integrationExec("forgia", ["test", "-d", workspace]);
       const expiry = await db.query(
         "SELECT workspace_expire_at,artifacts_expire_at FROM forgia_implementation WHERE id=$1",
@@ -604,15 +713,29 @@ test(
       );
       // Bring the isolated database deadlines forward. Let production housekeeping
       // expire the actual workspace, encrypted artifacts and runtime session.
-      await db.query(
-        "UPDATE forgia_implementation SET workspace_expire_at=now(),artifacts_expire_at=now() WHERE id=$1",
-        [id],
-      );
-      await db.query(
-        "UPDATE public.forgia_housekeeping SET due_at=now(),revision=revision+1",
-      );
-      await db.query(
-        "UPDATE public.forgia_periodic SET next_run=now() WHERE task='housekeeping'",
+      await t.test(
+        "a download racing artifact expiry observes 410, never a dangling file",
+        async () => {
+          const url =
+            path +
+            "/diff?repositoryId=" +
+            published.repositories[0]!.repositoryId +
+            "&download=1";
+          assert.equal((await api.get(url)).status(), 200);
+          const retired = await concurrentDiff("expiry", url, async () => {
+            await db.query(
+              "UPDATE forgia_implementation SET workspace_expire_at=now(),artifacts_expire_at=now() WHERE id=$1",
+              [id],
+            );
+            await db.query(
+              "UPDATE public.forgia_housekeeping SET due_at=now(),revision=revision+1",
+            );
+            await db.query(
+              "UPDATE public.forgia_periodic SET next_run=now() WHERE task='housekeeping'",
+            );
+          });
+          assert.equal(retired.status(), 410);
+        },
       );
       await expect
         .poll(async () => (await detail()).workspaceStatus, {

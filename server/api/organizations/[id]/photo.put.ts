@@ -3,9 +3,9 @@ import { fail, checkOrigin, limited } from "../../../lib/security";
 import { z } from "zod";
 import {
   writeOrganizationPhoto,
+  readOrganizationUpload,
   companyPhotoDatabase,
 } from "../../../domains/organizations/photo";
-import { readPhotoUpload } from "../../../domains/clients/photo";
 export default defineEventHandler(async (event) => {
   const actor = await requireMember(event);
   checkOrigin(event);
@@ -28,6 +28,6 @@ export default defineEventHandler(async (event) => {
     ).rowCount
   )
     fail(403, "È richiesto un amministratore di ForgIA.");
-  const content = await readPhotoUpload(event);
-  return writeOrganizationPhoto(event, input.data.revision, content);
+  const { content, profile } = await readOrganizationUpload(event);
+  return writeOrganizationPhoto(event, input.data.revision, content, profile);
 });

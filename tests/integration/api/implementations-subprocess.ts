@@ -1477,6 +1477,25 @@ async function main() {
     );
     const previousArtifact = repoSnapshot.diff_artifact_id;
     assert.ok(previousArtifact);
+    // A delayed snapshot may still have the same valid lease, but it no
+    // longer owns the generation or artifact from which it was prepared.
+    for (const stale of [
+      { workspace_generation: randomUUID() },
+      { diff_artifact_id: randomUUID() },
+      { workspace_resource: randomUUID() },
+    ]) {
+      await assert.rejects(
+        captureDiffSnapshots(
+          db,
+          diffJob,
+          [{ ...repoSnapshot }],
+          policy,
+          undefined,
+          [{ ...repoSnapshot, ...stale }],
+        ),
+        /review-repository-unavailable/,
+      );
+    }
     await writeFile(join(diffWs, "a.txt"), "uncommitted artifact\n");
     await assert.rejects(
       captureDiffSnapshots(db, diffJob, [repoSnapshot], policy, async () => {

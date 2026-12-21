@@ -12,6 +12,8 @@ import {
   open,
   readFile,
   rmdir,
+  rename,
+  unlink,
   symlink,
   writeFile,
 } from "node:fs/promises";
@@ -196,6 +198,32 @@ export async function verifyLeaseFencing(
         ).rows[0];
       const before = await get();
       assert.equal(before.has_diff_artifact, true);
+      // A broken storage mount must leave the durable purge pending, but
+      // readers must already see expiry. Use a symlink loop in the isolated root.
+      const storage = join(
+        process.env.FORGIA_FILES_DIR!,
+        "implementations",
+        process.env.TEST_ORG_ID!,
+      );
+      await rename(storage, storage + ".offline");
+      try {
+        await symlink(storage, storage);
+        await execute({ FORGIA_IMPL_COORDINATOR_URL: "" }, "--cleanup");
+        await assert.rejects(
+          getImplementationDiff(admin, projectId, fixture.impl, repoId),
+          { statusCode: 410 },
+        );
+        const pending = await db.query(
+          "UPDATE forgia_implementation_cleanup SET next_attempt_at=now() WHERE implementation_id=$1 RETURNING clean_artifacts,clean_session",
+          [fixture.impl],
+        );
+        assert.deepEqual(pending.rows, [
+          { clean_artifacts: true, clean_session: true },
+        ]);
+      } finally {
+        await unlink(storage);
+        await rename(storage + ".offline", storage);
+      }
       // Simulate an unavailable coordinator. Only the session release remains due.
       await execute({ FORGIA_IMPL_COORDINATOR_URL: "" }, "--cleanup");
       const retry = await db.query(

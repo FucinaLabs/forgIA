@@ -182,7 +182,11 @@ function logoSegments(
   resourceId?: string,
 ) {
   assertUuid(companyId, "companyId");
-  if (kind === "organization") return ["logos", companyId, "organization.enc"];
+  if (kind === "organization") {
+    if (!resourceId) return ["logos", companyId, "organization.enc"];
+    assertUuid(resourceId, "logoVersion");
+    return ["logos", companyId, `organization-${resourceId}.enc`];
+  }
   assertUuid(resourceId || "", "resourceId");
   return ["logos", companyId, kind, `${resourceId}.enc`];
 }
@@ -192,7 +196,7 @@ function logoAad(
   kind: "organization" | "clients" | "projects",
   resourceId?: string,
 ) {
-  return kind === "organization"
+  return kind === "organization" && !resourceId
     ? `${companyId}:organization`
     : `${companyId}:${kind}:${resourceId}`;
 }

@@ -1,3 +1,4 @@
+import sharp from "sharp";
 import {
   verifyLogo,
   verifyOrganizationLogoConflict,
@@ -977,6 +978,105 @@ test(
     await scenario(
       "A stale organization logo draft cannot overwrite a concurrent upload",
       () => verifyOrganizationLogoConflict(page, otherAdmin, org),
+    );
+    await scenario(
+      "The text, directory, audit and encrypted logo roll back together on storage and commit failures",
+      async () => {
+        const path = members(org).replace("/members", "/photo");
+        const directory = async () =>
+          (await get("/api/organizations")).find(
+            (item: { id: string }) => item.id === org,
+          );
+        const old = await directory();
+        const png = await sharp({
+          create: { width: 64, height: 64, channels: 3, background: "#092efa" },
+        })
+          .png()
+          .toBuffer();
+        const initial = await api.put(path + "?revision=" + old.revision, {
+          headers: { ...headers, "content-type": "image/png" },
+          data: png,
+        });
+        assert.equal(initial.status(), 200);
+        const before = await directory();
+        const profile = {
+          name: "Uncommitted",
+          description: "Uncommitted profile",
+        };
+        const url = path + "?revision=" + before.revision;
+        const change = (buffer: Buffer) =>
+          api.put(url, {
+            headers,
+            multipart: {
+              ...profile,
+              logo: { name: "new.png", mimeType: "image/png", buffer },
+            },
+          });
+        const remove = () =>
+          api.delete(path, {
+            headers,
+            data: { revision: before.revision, profile },
+          });
+        const logoDir = "/var/lib/forgia/files/logos/" + org;
+        const read = async () => ({
+          directory: await directory(),
+          settings: (await get(overview)).settings,
+          bytes: await (await otherAdmin.get(path)).body(),
+          files: integrationExec("forgia", ["ls", "-a", logoDir]).toString(),
+          audit: (
+            await db.query(
+              "SELECT action,id FROM organization_default.forgia_audit WHERE action IN ('instance.settings.updated','company.photo.updated','company.photo.removed') ORDER BY id",
+            )
+          ).rows,
+        });
+        const expected = await read();
+        assert.equal(
+          (
+            await api.delete(path, {
+              headers: { ...headers, ...foreign },
+              data: { revision: before.revision, profile },
+            })
+          ).status(),
+          403,
+        );
+        assert.equal((await change(Buffer.from("invalid"))).status(), 400);
+        assert.deepEqual(await read(), expected);
+        // Simulate an unavailable volume in the isolated application container.
+        const replacement = await sharp(png).negate().png().toBuffer();
+        integrationExec("forgia", ["mv", logoDir, logoDir + ".offline"]);
+        try {
+          integrationExec("forgia", ["touch", logoDir]);
+          assert.equal((await change(replacement)).status(), 500);
+        } finally {
+          integrationExec("forgia", ["unlink", logoDir]);
+          integrationExec("forgia", ["mv", logoDir + ".offline", logoDir]);
+        }
+        assert.deepEqual(await read(), expected);
+        await db.query(`
+        CREATE FUNCTION organization_default.reject_logo_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+          BEGIN RAISE EXCEPTION 'fixture rollback'; END $$;
+        CREATE CONSTRAINT TRIGGER reject_logo_commit AFTER UPDATE ON organization_default.forgia_organization_photo
+          DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION organization_default.reject_logo_commit();
+      `);
+        try {
+          for (const write of [() => change(replacement), remove]) {
+            assert.equal((await write()).status(), 500);
+            assert.deepEqual(await read(), expected);
+          }
+        } finally {
+          await db.query(
+            "DROP TRIGGER reject_logo_commit ON organization_default.forgia_organization_photo; DROP FUNCTION organization_default.reject_logo_commit()",
+          );
+        }
+        assert.equal((await remove()).status(), 200);
+        assert.equal((await directory()).name, profile.name);
+        assert.equal((await directory()).revision, before.revision + 1);
+        assert.equal(
+          (await get(overview)).settings.description,
+          profile.description,
+        );
+        assert.equal((await api.get(path)).status(), 404);
+      },
     );
     await diagnostics.assertClean();
   },

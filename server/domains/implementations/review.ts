@@ -28,7 +28,9 @@ export async function captureDiffSnapshots(
   repos: StoredImplementationRepoRow[],
   policy: StoredImplementationRow["ai_exclusion_policy"],
   checkpoint?: (db: pg.PoolClient) => Promise<void>,
+  previous: StoredImplementationRepoRow[] = repos,
 ): Promise<string> {
+  const sources = new Map(previous.map((repo) => [repo.id, { ...repo }]));
   const summaries: string[] = [];
   const prepared: {
     repo: StoredImplementationRepoRow;
@@ -89,10 +91,16 @@ export async function captureDiffSnapshots(
     // a version visible. Keep all repositories and the coder outcome together.
     await withJobLease(orgDb, job, async (db) => {
       for (const { repo, stats, head, version } of prepared) {
+        const source = sources.get(repo.id);
+        if (!source) throw Error("review-repository-unavailable");
         const updated = await db.query(
           `UPDATE forgia_implementation_repo SET diff_stats=$2, head_commit=$3,
          has_diff_artifact=$4, diff_artifact_id=$5, workspace_generation=$6
-       WHERE id=$1 AND implementation_id=$7 AND repository_id=$8 AND push_state<>'pushed'`,
+       WHERE id=$1 AND implementation_id=$7 AND repository_id=$8 AND push_state<>'pushed'
+         AND workspace_resource IS NOT DISTINCT FROM $9
+         AND workspace_generation IS NOT DISTINCT FROM $10
+         AND diff_artifact_id IS NOT DISTINCT FROM $11
+         AND has_diff_artifact=$12`,
           [
             repo.id,
             stats,
@@ -102,6 +110,10 @@ export async function captureDiffSnapshots(
             repo.workspace_generation,
             job.implementation_id,
             repo.repository_id,
+            source.workspace_resource,
+            source.workspace_generation,
+            source.diff_artifact_id,
+            source.has_diff_artifact,
           ],
         );
         if (!updated.rowCount) throw Error("review-repository-unavailable");
@@ -126,12 +138,13 @@ export async function captureDiffSnapshots(
   for (const { repo, version, stats, head } of prepared) {
     repo.diff_stats = stats;
     repo.head_commit = head;
-    if (repo.has_diff_artifact)
+    const retired = sources.get(repo.id);
+    if (retired?.has_diff_artifact)
       await deleteEncryptedDiffArtifact(
         job.organization_id,
         job.implementation_id,
         repo.id,
-        repo.diff_artifact_id,
+        retired.diff_artifact_id,
       ).catch(() => undefined);
     repo.has_diff_artifact = !!version;
     repo.diff_artifact_id = version;

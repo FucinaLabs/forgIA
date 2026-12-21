@@ -177,18 +177,55 @@ export async function verifyOrganizationLogoConflict(
   });
   assert.equal(concurrent.status(), 200);
   const previous = await (await other.get(path)).body();
+  const profile = async () =>
+    (await (await other.get("/api/admin/overview")).json()).settings;
+  const before = await profile();
   await page
     .getByLabel("Descrizione", { exact: true })
     .fill("Organization edited during upload");
   const result = await upload();
+  assert.equal(result, 409);
+  await expect(page.getByLabel("Descrizione", { exact: true })).toHaveValue(
+    "Organization edited during upload",
+  );
   await expect(page.getByText(/I dati sono stati modificati/)).toBeVisible();
   await expect(save).toBeEnabled();
-  const preserved = previous.equals(await (await other.get(path)).body());
+  assert.deepEqual(
+    await profile(),
+    before,
+    "A rejected logo must not save the text",
+  );
+  assert.deepEqual(await (await other.get(path)).body(), previous);
   await page.reload();
   await expect(
     page.getByRole("button", { name: "Sostituisci immagine" }),
   ).toBeEnabled();
+  const description = page.getByLabel("Descrizione", { exact: true });
+  await expect(description).toHaveValue(before.description);
+  await description.fill("Combined save");
+  const name = page.getByLabel("Nome", { exact: true });
+  await name.fill("New access name");
+  const writes: string[] = [];
+  page.on("request", (r) => {
+    if (
+      ["PATCH", "PUT", "DELETE"].includes(r.method()) &&
+      [path, "/api/admin/settings"].includes(new URL(r.url()).pathname)
+    )
+      writes.push(r.method());
+  });
   assert.equal(await upload(), 200);
+  await expect(save).toBeEnabled();
+  assert.deepEqual(writes, ["PUT"]);
+  assert.deepEqual(await profile(), {
+    ...before,
+    name: "New access name",
+    description: "Combined save",
+  });
+  const stored = await (await other.get(path)).body();
+  assert.ok(!previous.equals(stored));
+  await page.reload();
+  await expect(description).toHaveValue("Combined save");
+  await expect(name).toHaveValue("New access name");
   await expect(save).toBeEnabled();
   const committed = await revision();
   await page
@@ -202,8 +239,23 @@ export async function verifyOrganizationLogoConflict(
   await save.click();
   assert.equal((await settings).status(), 200);
   await expect(save).toBeEnabled();
-  assert.deepEqual(
-    { result, preserved, repeated: (await revision()) !== committed },
-    { result: 409, preserved: true, repeated: false },
+  assert.equal(await revision(), committed);
+  assert.deepEqual(await (await other.get(path)).body(), stored);
+  await description.fill("Removed logo");
+  await page.getByRole("button", { name: "Rimuovi immagine" }).click();
+  const confirm = page.getByRole("dialog", { name: "Rimuovi immagine" });
+  await confirm.getByLabel("Per confermare, inserisci:").fill("RIMUOVI");
+  await confirm.getByRole("button", { name: "Rimuovi", exact: true }).click();
+  await expect(confirm).toHaveCount(0);
+  const removed = page.waitForResponse(
+    (r) =>
+      new URL(r.url()).pathname === path && r.request().method() === "DELETE",
   );
+  await save.click();
+  assert.equal((await removed).status(), 200);
+  await expect(save).toBeEnabled();
+  assert.deepEqual(writes, ["PUT", "PATCH", "DELETE"]);
+  await page.reload();
+  await expect(description).toHaveValue("Removed logo");
+  assert.equal((await other.get(path)).status(), 404);
 }

@@ -95,6 +95,7 @@ async function processCleanupTask(
     errorCode = "cleanup-error";
   }
 
+  // Older installations can still have pending tasks with live pointers.
   if (current && task.clean_artifacts && artifactsOk) {
     await db.query(
       `UPDATE forgia_implementation_repo
@@ -165,13 +166,18 @@ async function cleanupOrganizationImplementations(org: {
      ON CONFLICT (implementation_id) DO UPDATE SET clean_workspace = true`,
     [UNPUBLISHED_STATES],
   );
-  // Atomically hand expiry to the durable task. A later pass must not
-  // recreate completed work or reset the remaining flags on a partial retry.
+  // Retire pointers and enqueue deletion in the same commit, before any
+  // unlink. Even a crash or a partial purge cannot expose a dangling diff.
   await db.query(
     `WITH expired AS (
        UPDATE forgia_implementation SET artifacts_expire_at=NULL
        WHERE artifacts_expire_at<=now() AND NOT (state = ANY($1::text[]))
        RETURNING id,project_id
+     ), retired AS (
+       UPDATE forgia_implementation_repo r
+       SET has_diff_artifact=false, diff_artifact_id=NULL,
+           diff_stats=coalesce(r.diff_stats,'{}'::jsonb) || '{"artifactExpired":true}'::jsonb
+       FROM expired WHERE r.implementation_id=expired.id AND r.has_diff_artifact
      )
      INSERT INTO forgia_implementation_cleanup
        (implementation_id,project_id,clean_session,clean_artifacts)

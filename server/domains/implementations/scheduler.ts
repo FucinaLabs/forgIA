@@ -470,6 +470,7 @@ async function applyStepOutcome(params: {
           )
         ).rows[0]!;
       },
+      repos,
     );
     const previous = repos.splice(0, repos.length, ...candidate);
     await discardVersions(job, previous).catch(schedulerFailure);

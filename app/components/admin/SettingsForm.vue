@@ -5,6 +5,7 @@ import type {
   InstanceSettingsInput,
 } from "#shared/types/identity";
 import { settingsSchema } from "~/schemas/identity";
+import { adminKeys } from "~/queries/admin";
 import { formatActionError } from "~/utils/errors";
 const props = defineProps<{
   settings: AdminOverview["settings"];
@@ -25,6 +26,8 @@ const dirty = computed(
 const saved = ref(false);
 const { identity, refreshIdentity } = useIdentity();
 const request = useOrganizationFetch();
+const scope = useOrganizationScope();
+const { $queryClient } = useNuxtApp();
 const uploader = ref<{ prepare: () => Promise<File | null | undefined> }>();
 const logo = ref<File | null>();
 const logoError = ref("");
@@ -68,22 +71,33 @@ async function submit() {
       props.section === "invitations"
         ? undefined
         : await uploader.value?.prepare();
-    if (image === undefined || dirty.value)
+    if (image === undefined) {
       await mutation.mutateAsync(schema.value.parse(state));
-    if (image !== undefined && company.value) {
+    } else {
+      if (!company.value) throw Error(tx("Organizzazione non disponibile."));
+      const profile = dirty.value
+        ? settingsSchema.pick({ name: true, description: true }).parse(state)
+        : undefined;
+      let upload: File | FormData | null = image;
+      if (profile && image) {
+        upload = new FormData();
+        upload.set("name", profile.name);
+        upload.set("description", profile.description);
+        upload.set("logo", image);
+      }
       await request(
         `/api/organizations/${company.value.id}/photo`,
         image === null
           ? {
               method: "DELETE",
-              body: { revision: company.value.revision || 0 },
+              body: { revision: company.value.revision || 0, profile },
               retry: 0,
             }
           : {
               method: "PUT",
               query: { revision: company.value.revision || 0 },
-              body: image,
-              headers: { "content-type": image.type },
+              body: upload,
+              headers: profile ? undefined : { "content-type": image.type },
               retry: 0,
             },
       );
@@ -93,6 +107,10 @@ async function submit() {
         hasPhoto: image !== null,
         revision: (company.value.revision ?? 0) + 1,
       };
+      if (profile)
+        await $queryClient.invalidateQueries({
+          queryKey: adminKeys.all(scope),
+        });
       await refreshIdentity();
     }
     sync(props.settings);

@@ -30,13 +30,25 @@ export async function readPhotoUpload(event: H3Event) {
       }
       chunks.push(chunk.value);
     }
+  return normalizePhoto(event, contentType, Buffer.concat(chunks));
+}
+
+export async function normalizePhoto(
+  event: H3Event,
+  contentType: string,
+  bytes: Buffer,
+) {
+  const size = bytes.length;
+  if (size > photoLimit) fail(413, "L’immagine supera il limite di 2 MB.");
+  if (!["image/png", "image/jpeg", "image/webp"].includes(contentType))
+    fail(415, "Usa un’immagine PNG, JPEG o WebP.");
   setDiagnosticInput(
     event,
     { kind: "image", mimeType: contentType, sizeBytes: size },
     [{ field: "imageBinary", reason: "binary-or-archive" }],
   );
   try {
-    const image = sharp(Buffer.concat(chunks), {
+    const image = sharp(bytes, {
       limitInputPixels: 16_000_000,
       failOn: "warning",
     });

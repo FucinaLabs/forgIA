@@ -227,7 +227,11 @@ export async function readImplementationRow(
   actor: string,
   projectId: string,
   implementationId: string,
-  options: { forUpdate?: boolean; requireOwner?: boolean } = {},
+  options: {
+    forUpdate?: boolean;
+    forShare?: boolean;
+    requireOwner?: boolean;
+  } = {},
 ): Promise<StoredImplementationRow> {
   if (options.requireOwner) {
     await authorizeProjectImplementationWrite(db, actor, projectId);
@@ -240,7 +244,7 @@ export async function readImplementationRow(
        FROM forgia_implementation i
        LEFT JOIN public."user" u ON u.id = i.owner_id
        WHERE i.id = $1 AND i.project_id = $2
-       ${options.forUpdate ? "FOR UPDATE OF i" : ""}`,
+       ${options.forUpdate ? "FOR UPDATE OF i" : options.forShare ? "FOR SHARE OF i" : ""}`,
       [implementationId, projectId],
     )
   ).rows[0];

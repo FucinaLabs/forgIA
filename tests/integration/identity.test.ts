@@ -164,6 +164,51 @@ test(
       );
 
       await t.test(
+        "Anonymous health, empty session and unknown API routes",
+        async () => {
+          for (const method of ["GET", "HEAD"]) {
+            const response =
+              method === "HEAD"
+                ? await anonymous.head("/api/health")
+                : await anonymous.get("/api/health");
+            assert.equal(response.status(), 200);
+            assert.equal(response.headers()["cache-control"], "no-store");
+            assert.equal(response.headers()["set-cookie"], undefined);
+            if (method === "GET")
+              assert.deepEqual(await response.json(), { status: "ok" });
+            else assert.equal((await response.body()).length, 0);
+          }
+          const session = await anonymous.get("/api/auth/get-session");
+          assert.equal(session.status(), 200);
+          assert.equal(await session.json(), null);
+          for (const path of [
+            "/api/does-not-exist",
+            "/api/auth/not-registered",
+          ]) {
+            const response = await anonymous.get(path);
+            assert.equal(response.status(), 404);
+            assert.match(
+              response.headers()["content-type"] ?? "",
+              /application\/json/,
+            );
+            assert.doesNotMatch(
+              await response.text(),
+              /postgres:|stack":|<!DOCTYPE/i,
+            );
+            assert.equal(
+              (
+                await anonymous.post(path, {
+                  data: {},
+                  headers: { Origin: base },
+                })
+              ).status(),
+              404,
+            );
+          }
+        },
+      );
+
+      await t.test(
         "no signup, no unauthorized data, origin enforced and one bootstrap owner",
         async () => {
           assert.equal(

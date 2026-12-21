@@ -1,3 +1,4 @@
+import { verifyPaletteSwitch } from "./navigation";
 import sharp from "sharp";
 import { setColorMode } from "../../support/color-mode";
 import assert from "node:assert/strict";
@@ -333,7 +334,7 @@ export async function verifyCompaniesBrowser(
   } finally {
     await oldTab.close();
   }
-  await selectOrganization(page, original);
+  await verifyPaletteSwitch(page, base, original);
   const navHeaders = { Origin: base, "x-forgia-company": b };
   const navClient = await (
     await page.context().request.post(base + "/api/clients", {

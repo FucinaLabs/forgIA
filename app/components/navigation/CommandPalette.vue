@@ -49,25 +49,27 @@ const canClients = computed(
   () => open.value && !!identity.value?.capabilities.includes("clients.view"),
 );
 
+// Request a supported page size. Limit the compact palette independently.
+const resultLimit = 6;
+const filters = computed(() => ({
+  q: debouncedQuery.value.trim(),
+  state: "active" as const,
+  page: 1,
+  pageSize: 10,
+}));
 const projectsQuery = useQuery(
   computed(() => ({
-    ...projectListOptions(
-      scope,
-      { q: debouncedQuery.value.trim(), state: "active", page: 1, pageSize: 6 },
-      request,
-    ),
+    ...projectListOptions(scope, filters.value, request),
     enabled: canProjects.value,
+    placeholderData: undefined,
   })),
 );
 
 const clientsQuery = useQuery(
   computed(() => ({
-    ...clientListOptions(
-      scope,
-      { q: debouncedQuery.value.trim(), state: "active", page: 1, pageSize: 6 },
-      request,
-    ),
+    ...clientListOptions(scope, filters.value, request),
     enabled: canClients.value,
+    placeholderData: undefined,
   })),
 );
 
@@ -235,26 +237,36 @@ const items = computed<PaletteItem[]>(() => {
   const matches = (text: string) =>
     !needle || text.toLowerCase().includes(needle);
 
+  // Enter must never activate a result from the previous search.
+  const current = filters.value.q === query.value.trim();
   const projectItems: PaletteItem[] = (
-    projectsQuery.data.value?.items ?? []
-  ).map((item) => ({
-    id: `project:${item.id}`,
-    group: tx("Progetti"),
-    label: item.name,
-    hint: item.clientName,
-    icon: "i-lucide-folder-code",
-    onSelect: () => router.push(`/projects/${item.id}`),
-  }));
+    (current && canProjects.value
+      ? projectsQuery.data.value?.items
+      : undefined) ?? []
+  )
+    .slice(0, resultLimit)
+    .map((item) => ({
+      id: `project:${item.id}`,
+      group: tx("Progetti"),
+      label: item.name,
+      hint: item.clientName,
+      icon: "i-lucide-folder-code",
+      onSelect: () => router.push(`/projects/${item.id}`),
+    }));
 
-  const clientItems: PaletteItem[] = (clientsQuery.data.value?.items ?? []).map(
-    (item) => ({
+  const clientItems: PaletteItem[] = (
+    (current && canClients.value
+      ? clientsQuery.data.value?.items
+      : undefined) ?? []
+  )
+    .slice(0, resultLimit)
+    .map((item) => ({
       id: `client:${item.id}`,
       group: tx("Clienti"),
       label: item.name,
       icon: "i-lucide-building-2",
       onSelect: () => router.push(`/clients/${item.id}`),
-    }),
-  );
+    }));
 
   const companyItems: PaletteItem[] = (identity.value?.organizations ?? [])
     .filter((company) => matches(company.name))

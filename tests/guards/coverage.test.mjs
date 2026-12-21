@@ -1,3 +1,4 @@
+import { stepChannel } from "../../scripts/instrumentation/steps.mjs";
 import assert from "node:assert/strict";
 import {
   mkdirSync,
@@ -60,9 +61,43 @@ test("coverage merges complementary hits and includes unvisited files and Vue sc
     readFileSync(join(output, "lcov.info"), "utf8"),
     /SF:app\/Card.vue\n[^]*?DA:3,0/,
   );
+  const file = "runtime/impl-worker.ts";
+  const step = { ...baseline["runtime/unvisited.ts"], path: file };
+  const withStep = { ...baseline, [file]: step };
+  assert.throws(
+    () => writeReports(withStep, raw, output),
+    /Missing isolated worker/,
+  );
+  // Require a sample, even when its counters are all zero.
+  writeFileSync(
+    join(raw, "impl-worker-test.jsonl"),
+    JSON.stringify({ [file]: step }),
+  );
+  writeReports(withStep, raw, output);
   writeFileSync(join(raw, "bad.json"), JSON.stringify({ "outside.ts": {} }));
   assert.throws(
-    () => writeReports(baseline, raw, output),
+    () => writeReports(withStep, raw, output),
     /Unexpected coverage file/,
   );
+});
+
+test("isolated step exports only fixed-size hit flags for the known baseline", () => {
+  const shape = { s: { 0: 0 }, f: { 0: 0 }, b: { 0: [0, 0] } };
+  const key = "runtime/impl-worker.ts";
+  const { encode, decode } = stepChannel({ [key]: shape });
+  const frame = encode({
+    [key]: { s: { 0: 12 }, f: { 0: 3 }, b: { 0: [0, 5] } },
+    unknown: {},
+  });
+  assert.deepEqual([...frame], [1, 1, 0, 1]);
+  assert.deepEqual(decode(frame), {
+    [key]: { s: { 0: 1 }, f: { 0: 1 }, b: { 0: [0, 1] } },
+  });
+  assert.deepEqual(decode(encode({})), { [key]: shape });
+  for (const invalid of [
+    frame.subarray(1),
+    Buffer.alloc(5),
+    Buffer.alloc(4, 2),
+  ])
+    assert.equal(decode(invalid), undefined);
 });

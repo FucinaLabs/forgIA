@@ -1,3 +1,6 @@
+import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import sharp from "sharp";
 import assert from "node:assert/strict";
 import { expect, type Page, type Route } from "@playwright/test";
 import { setColorMode } from "../../support/color-mode";
@@ -1068,6 +1071,54 @@ export async function verifyInterviewsBrowser(page: Page, base: string) {
       path: `.data/test-artifacts/interview-long-request-${mode}.png`,
     });
   }
+  // Uploading changes the conversation context. Use the final open interview.
+  await expect(
+    chat.getByLabel("La tua risposta", { exact: true }),
+  ).toBeVisible();
+  const interviewUrl =
+    root + "/interviews/" + new URL(page.url()).searchParams.get("interview");
+  const saved = await json(await api.get(interviewUrl));
+  const requestId = randomUUID();
+  const png = await sharp({
+    create: { width: 13, height: 7, channels: 3, background: "#425780" },
+  })
+    .png()
+    .toBuffer();
+  const attached = await json(
+    await api.post(interviewUrl + "/attachments", {
+      headers,
+      multipart: {
+        revision: String(saved.revision),
+        requestId,
+        file: { name: "saved-preview.png", mimeType: "image/png", buffer: png },
+      },
+    }),
+  );
+  await page.reload();
+  const preview = chat.getByRole("link", {
+    name: "saved-preview.png",
+    exact: true,
+  });
+  const file = interviewUrl + "/attachments/" + requestId;
+  await expect(preview).toHaveAttribute("href", new URL(file).pathname);
+  await expect(preview).toHaveAttribute("rel", "noopener noreferrer");
+  // Use Chromium's link download gesture for the sandboxed document.
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    preview.click({ modifiers: ["Alt"] }),
+  ]);
+  try {
+    assert.equal(download.url(), file);
+    assert.deepEqual(await readFile(await download.path()), png);
+  } finally {
+    await download.delete();
+  }
+  await json(
+    await api.delete(file + "?revision=" + attached.revision, { headers }),
+  );
+  await page.reload();
+  await expect(chat).toBeVisible();
+  await expect(preview).toHaveCount(0);
   await page.keyboard.press("Escape");
   await chat.waitFor({ state: "hidden" });
   await page.setViewportSize({ width: 1440, height: 1050 });

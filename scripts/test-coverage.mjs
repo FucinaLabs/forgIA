@@ -65,8 +65,28 @@ try {
     join(stage, "server/plugins/coverage.ts"),
     collector + "\nexport default defineNitroPlugin(() => {});\n",
   );
-  // The isolated implementation step has no write access to the parent tmpfs.
-  // Its script remains in the denominator without exporting child counters.
+  // The reaper passes fd 3 to the isolated agent. No mount, environment
+  // variable or access to the supervisor's tmpfs is granted to the step.
+  const layout = {};
+  for (const [name, { s, f, b }] of Object.entries(baseline))
+    if (/^(runtime|shared)\//.test(name)) layout[name] = { s, f, b };
+  const bridge = readFileSync(
+    new URL("./instrumentation/steps.mjs", import.meta.url),
+    "utf8",
+  );
+  writeFileSync(
+    join(stage, "runtime/coverage-step.ts"),
+    bridge +
+      "\nexport const {spawn,collectStep} = stepChannel(" +
+      JSON.stringify(layout) +
+      ");\n",
+  );
+  const agent = join(stage, "runtime/impl-worker.ts");
+  writeFileSync(
+    agent,
+    'import {collectStep} from "./coverage-step.ts";\ncollectStep();\n' +
+      readFileSync(agent, "utf8"),
+  );
   for (const entry of [
     "coordinator",
     "worker-server",
@@ -75,7 +95,16 @@ try {
     "impl-worker-server",
   ]) {
     const file = join(stage, "runtime", entry + ".ts");
-    writeFileSync(file, collector + "\n" + readFileSync(file, "utf8"));
+    let source = readFileSync(file, "utf8");
+    if (entry === "impl-worker-server") {
+      const patched = source.replace(
+        'from "node:child_process"',
+        'from "./coverage-step.ts"',
+      );
+      if (patched === source) throw Error("Missing step launcher");
+      source = patched;
+    }
+    writeFileSync(file, collector + "\n" + source);
   }
   run(["run", "test:integration"], true);
   run(["run", "test:pool"]);

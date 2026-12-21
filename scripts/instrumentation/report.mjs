@@ -19,11 +19,17 @@ export function writeReports(baseline, raw, dir) {
   const snapshots = readdirSync(raw);
   if (!snapshots.some((name) => name.startsWith("browser-")))
     throw new Error("Missing browser coverage");
+  let receivedStep = false;
   for (const name of snapshots) {
     for (const line of readFileSync(join(raw, name), "utf8")
       .trim()
       .split("\n")) {
       for (const [file, counts] of Object.entries(JSON.parse(line))) {
+        if (
+          file === "runtime/impl-worker.ts" &&
+          name.startsWith("impl-worker-")
+        )
+          receivedStep = true;
         if (!Object.hasOwn(baseline, file))
           throw new Error("Unexpected coverage file");
         for (const kind of ["s", "f", "b"])
@@ -31,6 +37,8 @@ export function writeReports(baseline, raw, dir) {
       }
     }
   }
+  if (baseline["runtime/impl-worker.ts"] && !receivedStep)
+    throw new Error("Missing isolated worker coverage");
   mkdirSync(dir, { recursive: true });
   const map = coverage.createCoverageMap(baseline);
   const summary = {};
@@ -63,7 +71,7 @@ export function writeReports(baseline, raw, dir) {
     reports.create(name).execute(context);
   table.push(
     "",
-    "TypeScript and Vue scripts, including SSR. Templates, CSS, SQL, fixtures and native code are excluded. The isolated impl-worker.ts child cannot export counters and remains in the denominator.",
+    "TypeScript and Vue scripts, including SSR. Templates, CSS, SQL, fixtures and native code are excluded. Includes completed isolated implementation steps.",
   );
   const markdown = table.join("\n") + "\n";
   writeFileSync(join(dir, "summary.md"), markdown);

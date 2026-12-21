@@ -1,3 +1,5 @@
+import { verifyCodeDownload, verifyNavigation } from "./browser/navigation";
+import { verifyProjectLifecycle } from "./api/project-lifecycle";
 import { encryptValue } from "../../server/lib/encryption";
 import { verifyClientPhotos } from "../support/client-photos";
 import { verifyFixedRoles } from "./api/fixed-roles";
@@ -38,7 +40,10 @@ import { verifyProjectsBrowser } from "./browser/projects";
 import { verifyPreferencesBrowser } from "./browser/preferences";
 import { verifyTranslations } from "../support/localization";
 import { verifyCompaniesBrowser } from "./browser/companies";
-import { verifyMonitorMetricsBrowser } from "./browser/monitor";
+import {
+  verifyMonitorMetricsBrowser,
+  verifyDiagnosticSharing,
+} from "./browser/monitor";
 import { verifyImplementationsBrowser } from "./browser/implementations";
 import { verifyCompanies } from "./api/companies";
 import { verifyResourceLogos } from "../support/resource-logos";
@@ -1156,6 +1161,10 @@ test(
 
       await grantSections();
       await t.test(
+        "Project transfer, archival, recovery, obsolete access API and participant restrictions",
+        () => verifyProjectLifecycle(admin, member, anonymous, stale, memberId),
+      );
+      await t.test(
         "Git HTTPS: public/private access, secrets, branches, migration, leases and company isolation",
         () => verifyRepositories(db, admin, member, anonymous, stale, memberId),
       );
@@ -1417,6 +1426,10 @@ test(
               assert.equal(
                 await target.locator(".backup-codes code").count(),
                 10,
+              );
+              await verifyCodeDownload(
+                target,
+                target === page ? "anna@example.test" : "luca@example.test",
               );
               await target.getByRole("checkbox").check();
               await target
@@ -1905,6 +1918,7 @@ test(
             await verifyAccessBrowser(page, invited, base);
             await verifyClientsBrowser(page, invited, base);
             await verifyProjectsBrowser(page, invited, base, diagnostics);
+            await verifyNavigation(page, invited, base);
             await verifyPreferencesBrowser(page, invited, base, diagnostics);
             await verifyCompaniesBrowser(page, invited, base);
             await verifyMonitorMetricsBrowser(page, base);
@@ -2049,7 +2063,7 @@ test(
               olderDiagnosticRef,
             );
             const uiDiagnosticRef = randomUUID();
-            const uiDiagnosticCorrelation = randomUUID();
+            const uiDiagnosticCorrelation = olderDiagnosticRef;
             await db.query(
               "INSERT INTO public.forgia_diagnostic(source,reference_id,event,details_encrypted) VALUES('server',$1,'server-error',$2)",
               [
@@ -2170,11 +2184,12 @@ test(
               path: ".data/test-artifacts/monitor-log-tecnici-dettaglio.png",
               fullPage: true,
             });
-            await detailModal
-              .getByRole("button", { name: "Chiudi", exact: true })
-              .first()
-              .click();
-            await detailModal.waitFor({ state: "hidden" });
+            await verifyDiagnosticSharing(
+              page,
+              base,
+              uiDiagnosticRef,
+              uiDiagnosticCorrelation,
+            );
 
             // Trigger a real SMTP failure through the live API and inspect it in Monitor → Log tecnici.
             const smtpState = await (
@@ -2388,6 +2403,11 @@ test(
               totp,
               memberAuthenticator,
             );
+            await page.getByRole("button", { name: "Pagine recenti" }).click();
+            await expect(
+              page.getByRole("menuitem", { name: "Utenti", exact: true }),
+            ).toBeVisible();
+            await page.keyboard.press("Escape");
             await accountItem(page, "Esci");
             await page.waitForURL(base + "/login");
             await page.getByRole("heading", { name: "Accedi" }).waitFor();
@@ -2411,6 +2431,9 @@ test(
             releaseIdentity.resolve();
             await page.waitForLoadState("networkidle");
             await page.unroute("**/api/identity");
+            await page.getByRole("button", { name: "Pagine recenti" }).click();
+            await expect(page.getByRole("menuitem")).toHaveText(["Dashboard"]);
+            await page.keyboard.press("Escape");
             assert.equal(
               overviewReads,
               readsBeforeMember,

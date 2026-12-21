@@ -190,14 +190,39 @@ if (orphan) {
   ]);
   console.log("Detached probe started");
 }
-async function dispatch(input, endpoint = "/step") {
-  return fetch("http://impl-coordinator:4321" + endpoint, {
+const token = (await readFile("/run/secrets/pi-runtime-token", "utf8")).trim();
+const coordinator = "http://impl-coordinator:4321";
+function get(endpoint, authorized = true) {
+  return fetch(coordinator + endpoint, {
+    headers: authorized ? { authorization: "Bearer " + token } : {},
+    signal: AbortSignal.timeout(15000),
+  });
+}
+async function metrics() {
+  const response = await get("/metrics");
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.ok(Number.isFinite(Date.parse(data.collectedAt)));
+  assert.equal(data.workers.length, 1);
+  assert.equal(data.workers[0].status, "ok");
+  return data;
+}
+async function events(response) {
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-type"), /^text\/event-stream/);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  const frames = (await response.text()).trim().split("\n\n");
+  return frames.map((frame) => {
+    assert.match(frame, /^data: /);
+    return JSON.parse(frame.slice(6));
+  });
+}
+function dispatch(input, endpoint = "/step") {
+  return fetch(coordinator + endpoint, {
     method: "POST",
     headers: {
       "content-type": "application/json",
-      authorization:
-        "Bearer " +
-        (await readFile("/run/secrets/pi-runtime-token", "utf8")).trim(),
+      authorization: "Bearer " + token,
     },
     body: JSON.stringify(input),
     signal: AbortSignal.timeout(35000),
@@ -216,6 +241,11 @@ if (cancel) {
     if (i >= 200) throw Error("Build did not start");
     await delay(50);
   }
+  const running = await metrics();
+  assert.equal(running.activeSteps, 1);
+  assert.equal(running.workers[0].busy, true);
+  assert.equal(running.workers[0].role, "coder");
+  assert.ok(running.workers[0].stepDurationMs >= 0);
   console.log("Cancelling active build", gate);
   const abort = await dispatch({}, "/abort/" + stepId);
   assert.equal((await abort.json()).aborted, true);
@@ -224,11 +254,38 @@ if (cancel) {
   await delay(5000);
   throw Error("Worker remained alive after launcher cancellation");
 }
+const streamPath = "/stream/" + stepId;
+for (const path of ["/metrics", streamPath])
+  assert.equal((await get(path, false)).status, 401);
+assert.equal((await get("/stream/invalid")).status, 404);
+const initial = await metrics();
+assert.equal(initial.activeSteps, 0);
+assert.equal(initial.workers[0].busy, false);
+const live = get(streamPath);
 const response = await dispatch(input);
 const body = await response.json();
 assert.equal(response.status, 200, body.code ?? body.error);
 assert.equal(body.role, "planner");
 assert.ok(body.plan.length);
+const history = await events(await live);
+assert.deepEqual(history[0], {
+  type: "stage",
+  stage: "starting",
+  role: "planner",
+});
+assert.ok(
+  history.some(
+    (event) => event.type === "stage" && event.stage === "completed",
+  ),
+);
+assert.deepEqual(history.at(-1), { type: "done" });
+assert.deepEqual(await events(await get(streamPath)), history);
+const completed = await metrics();
+assert.equal(completed.activeSteps, 0);
+assert.equal(
+  completed.workers[0].stepsCompleted,
+  initial.workers[0].stepsCompleted + 1,
+);
 assert.equal((await stat(gate)).mode & 0o777, 0o700);
 assert.ok(
   !(await readdir("/tmp")).some((name) => name.startsWith("forgia-impl-turn-")),
@@ -258,3 +315,14 @@ assert.equal(limited.status, 502);
 assert.equal((await limited.json()).code, "tool-limit");
 assert.deepEqual(await readdir(limitedRepo), []);
 assert.equal((await stat(limitedGate)).mode & 0o777, 0o700);
+const failedHistory = await events(await get("/stream/" + limitedId));
+assert.deepEqual(failedHistory.at(-1), { type: "error", code: "tool-limit" });
+assert.ok(!failedHistory.some((event) => event.type === "done"));
+assert.deepEqual(await events(await get(streamPath)), history);
+const afterFailure = await metrics();
+assert.equal(afterFailure.activeSteps, 0);
+assert.equal(afterFailure.workers[0].busy, false);
+assert.equal(
+  afterFailure.workers[0].stepsFailed,
+  completed.workers[0].stepsFailed + 1,
+);

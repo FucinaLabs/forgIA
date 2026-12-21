@@ -15,7 +15,13 @@ const props = withDefaults(
 );
 
 const { tx } = useAppLocale();
-const { isFavorite, toggleFavorite, busy } = useFavorites();
+const { isFavorite, toggleFavorite, busy, suspense } = useFavorites();
+
+// Render the same pressed state as the hydrated, request-scoped query.
+// All buttons on the page share a single favorites request.
+onServerPrefetch(async () => {
+  await suspense().catch(() => undefined);
+});
 
 const active = computed(() => isFavorite(props.type, props.id));
 

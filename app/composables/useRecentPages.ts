@@ -12,9 +12,11 @@ export function useRecentPages() {
   const route = useRoute();
   const { identity } = useIdentity();
   const { project, client } = useNavigationContext();
+  // The shell can unmount on logout before its watcher observes the reset.
+  // Two people in the same organization must never share recent pages.
   const scope = computed(
     () =>
-      identity.value?.organizationId || identity.value?.user?.id || "anonymous",
+      `${identity.value?.organizationId || "default"}:${identity.value?.user?.id || "anonymous"}`,
   );
   const items = useState<RecentPageItem[]>("recent-pages", () => []);
   const history = useState<string[]>("recent-history", () => []);

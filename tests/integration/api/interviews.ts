@@ -693,6 +693,34 @@ export async function verifyInterviews(
       );
       assert.equal(repeated.attachments.length, 1);
       attachments = await get(attachments);
+      const filePath = `${base}/${attachments.id}/attachments/${requestId}`;
+      const download = await admin.get(filePath);
+      assert.equal(download.status(), 200);
+      assert.deepEqual(
+        await download.body(),
+        Buffer.from("additional specification"),
+      );
+      assert.match(
+        download.headers()["content-type"]!,
+        /^text\/plain; charset=utf-8/i,
+      );
+      assert.match(download.headers()["cache-control"]!, /no-store/);
+      assert.equal(download.headers()["x-content-type-options"], "nosniff");
+      assert.match(download.headers()["content-security-policy"]!, /sandbox/);
+      for (const [actor, status] of [
+        [anonymous, 401],
+        [stale, 403],
+        [member, 404],
+      ] as const) {
+        const denied = await actor.get(filePath);
+        assert.equal(denied.status(), status);
+        assert.ok(!(await denied.text()).includes("additional specification"));
+      }
+      for (const path of [
+        filePath.replace(requestId, "invalid"),
+        filePath.replace(attachments.id, conflict.id),
+      ])
+        assert.equal((await admin.get(path)).status(), 404);
       assert.equal(attachments.output?.contextDirty, true);
       await command(attachments, { action: "publish", confirmed: true }, 409);
       attachments = await command(attachments, { action: "check" });
@@ -714,6 +742,7 @@ export async function verifyInterviews(
         ),
       );
       attachments = await get(attachments);
+      assert.equal((await admin.get(filePath)).status(), 404);
       assert.equal(
         attachments.output?.contextDirty,
         true,

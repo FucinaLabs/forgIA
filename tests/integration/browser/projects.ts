@@ -171,6 +171,52 @@ export async function verifyProjectsBrowser(
       .count(),
     0,
   );
+  const projectUrl = base + "/api/projects/" + project.id;
+  const exclude = row.getByRole("button", {
+    name: `Escludi ${user.name} dal progetto`,
+  });
+  await exclude.click();
+  const confirmation = admin.getByRole("dialog", {
+    name: "Escludi dal progetto",
+  });
+  await confirmation.getByRole("button", { name: "Annulla" }).click();
+  await expect(confirmation).toHaveCount(0);
+  assert.equal((await member.context().request.get(projectUrl)).status(), 200);
+  await exclude.click();
+  await confirmation
+    .getByRole("button", { name: "Escludi dal progetto" })
+    .click();
+  await expect(confirmation).toHaveCount(0);
+  await admin.reload();
+  await expect(row.getByText("Escluso", { exact: true })).toBeVisible();
+  assert.equal((await member.context().request.get(projectUrl)).status(), 403);
+  const excluded = await (await api.get(projectUrl)).json();
+  for (const action of ["add", "exclude"]) {
+    assert.equal(
+      (
+        await api.post(projectUrl + "/people/" + action, {
+          headers,
+          data: { personId: user.id, revision: excluded.revision },
+        })
+      ).status(),
+      409,
+    );
+  }
+  assert.equal((await member.context().request.get(projectUrl)).status(), 403);
+  await row
+    .getByRole("button", { name: `Riammetti ${user.name} nel progetto` })
+    .click();
+  const readmit = admin.getByRole("dialog", { name: "Riammetti nel progetto" });
+  await readmit.getByRole("button", { name: "Riammetti nel progetto" }).click();
+  await expect(readmit).toHaveCount(0);
+  await admin.reload();
+  await expect(row.getByText("Partecipante", { exact: true })).toBeVisible();
+  const restored = await (
+    await member.context().request.get(projectUrl)
+  ).json();
+  assert.equal(restored.participant, true);
+  assert.equal(restored.isProjectAdmin, false);
+  assert.ok(!restored.capabilities.includes("project.update"));
   await row
     .getByRole("button", {
       name: `Nomina amministratore ${user.name}`,

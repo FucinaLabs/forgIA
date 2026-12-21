@@ -187,3 +187,63 @@ export async function verifyMonitorMetricsBrowser(page: Page, base: string) {
   });
   assert.equal(restoreRes.status(), 200, await restoreRes.text());
 }
+
+export async function verifyDiagnosticSharing(
+  page: Page,
+  base: string,
+  reference: string,
+  parent: string,
+) {
+  const dialog = page.getByRole("dialog");
+  const context = page.context();
+  await page.bringToFront();
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], {
+    origin: base,
+  });
+  try {
+    await dialog.getByRole("button", { name: "Copia JSON" }).click();
+    await dialog.getByText("Dettagli copiati", { exact: true }).waitFor();
+    const copied = JSON.parse(
+      await page.evaluate(() => navigator.clipboard.readText()),
+    );
+    assert.equal(copied.referenceId, reference);
+    assert.equal(copied.details.operation.name, "projects.create");
+    assert.equal(copied.details.parentCorrelationId, parent);
+    assert.equal(copied.details.input.fields.description, undefined);
+    await dialog.getByRole("button", { name: "Copia report issue" }).click();
+    await dialog.getByText("Report copiato", { exact: true }).waitFor();
+    const markdown = await page.evaluate(() => navigator.clipboard.readText());
+    assert.ok(
+      markdown.includes(reference) && markdown.includes("POST /api/projects"),
+    );
+    assert.ok(
+      markdown.includes(
+        "createProject .output/server/chunks/routes/api/projects.mjs:88:12",
+      ),
+    );
+    assert.ok(markdown.includes(JSON.stringify(copied.details, null, 2)));
+  } finally {
+    await page.evaluate(() => navigator.clipboard.writeText(""));
+    await context.clearPermissions();
+  }
+  await dialog
+    .locator("dd")
+    .filter({ hasText: parent })
+    .getByRole("button", { name: "Filtra correlati" })
+    .click();
+  await dialog.waitFor({ state: "hidden" });
+  await page.waitForURL((url) => url.searchParams.get("q") === parent);
+  const related = page
+    .getByRole("table", { name: "Log tecnici", exact: true })
+    .getByRole("row")
+    .filter({ hasText: parent });
+  await related.getByText("Evento meno recente", { exact: true }).waitFor();
+  await page.reload();
+  await related.getByText("Evento meno recente", { exact: true }).waitFor();
+  assert.equal(
+    await page
+      .getByLabel("Cerca nei log tecnici", { exact: true })
+      .inputValue(),
+    parent,
+  );
+}

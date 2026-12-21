@@ -41,6 +41,16 @@ export function useResourceStateCounts(
       })),
     ),
   });
+  // A later child prefetch (e.g. favorites) can finish after the tabs render.
+  // Resolve pending counts before rendering the badges and dehydrating the cache.
+  onServerPrefetch(async () => {
+    if (!context.enabled.value) return;
+    await Promise.all(
+      queries.value
+        .filter((result) => result.isPending)
+        .map((result) => result.refetch({ cancelRefetch: false })),
+    );
+  });
   return computed(
     () =>
       Object.fromEntries(

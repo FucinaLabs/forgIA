@@ -155,6 +155,39 @@ export async function verifyImplementationsBrowser(
     await expect(
       page.getByRole("button", { name: /UI-1 · Paginazione lunga/ }),
     ).toHaveCount(0);
+    const older = page.getByRole("button", {
+      name: /UI-1 · Paginazione lunga/,
+    });
+    const second = page.getByRole("button", {
+      name: /UI-2 · Seconda implementazione/,
+    });
+    const footer = page.locator(".app-table-footer");
+    await expect(footer).toContainText("Totale: 22");
+    await footer.getByRole("button", { name: "Pagina seguente" }).click();
+    await expect(older).toBeVisible();
+    await expect(second).toBeVisible();
+    const filter = page.getByLabel("Stato", { exact: true });
+    const toggle = async (name: string) => {
+      await filter.click();
+      await page.getByRole("option", { name, exact: true }).click();
+      await page.keyboard.press("Escape");
+    };
+    await toggle("Annullata");
+    await expect(second).toHaveCount(0);
+    await expect(older).toBeVisible();
+    await toggle("In pausa");
+    await expect(second).toBeVisible();
+    await expect(older).toBeVisible();
+    await search.fill("Recent");
+    await expect(
+      page.getByText("Nessun risultato.", { exact: true }),
+    ).toBeVisible();
+    await expect(older).toHaveCount(0);
+    await expect(second).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /NEW-/ })).toHaveCount(0);
+    await toggle("In pausa");
+    await toggle("Annullata");
+    await expect(page.getByRole("button", { name: /NEW-/ })).toHaveCount(20);
     await search.fill("Paginazione lunga");
     await page
       .getByRole("button", { name: /UI-1 · Paginazione lunga/ })

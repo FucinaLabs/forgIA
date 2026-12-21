@@ -815,6 +815,26 @@ async function main() {
     assert.equal(await claimInAnotherProcess(2, 1, 2), null);
     assert.equal(await claimInAnotherProcess(2, 2, 1), null);
     assert.equal(await claimInAnotherProcess(2, 2, 2, 1), null);
+    // A project at its ceiling must not block a newer job in another
+    // project of the same tenant, even when both belong to the same owner.
+    const availableProject = randomUUID();
+    await db.query(
+      "INSERT INTO forgia_project(id,client_id,name,description) VALUES($1,$2,'Available project','')",
+      [availableProject, clientId],
+    );
+    const availableImpl = await insertImpl(availableProject, {
+      phase: "prepare",
+    });
+    const availableJob = await insertJob(availableProject, availableImpl);
+    assert.equal(await claimInAnotherProcess(2, 2, 2, 1), availableJob);
+    await db.query(
+      "UPDATE public.forgia_implementation_job SET state='completed',lease_token=NULL,lease_expires_at=NULL WHERE id=$1",
+      [availableJob],
+    );
+    await db.query(
+      "UPDATE forgia_implementation SET state='paused' WHERE id=$1",
+      [availableImpl],
+    );
     const otherOrg = randomUUID();
     const otherSchema = "organization_" + otherOrg.replaceAll("-", "");
     await transaction(async (client) => {
@@ -867,8 +887,74 @@ async function main() {
       "UPDATE public.forgia_implementation_job SET state='completed',lease_token=NULL,lease_expires_at=NULL WHERE id=$1",
       [running],
     );
+    // Independent schedulers share PostgreSQL. Contention may return null
+    // immediately (try-lock). Even when both tenants have a backlog, a newer
+    // job in the less busy tenant must precede the older second claim.
+    const extra = await Promise.all(
+      Array.from({ length: 4 }, async () => {
+        const id = await insertImpl(projectId, { phase: "prepare" }, otherDb);
+        return insertJob(projectId, id, { organizationId: otherOrg });
+      }),
+    );
+    const secondOwner = randomUUID();
+    await db.query(
+      'INSERT INTO public."user"(id,name,email,"isAdmin","twoFactorEnabled") VALUES($1,$2,$3,true,true)',
+      [secondOwner, "Second scheduler owner", "second@fixture.test"],
+    );
+    await db.query(
+      "INSERT INTO public.forgia_organization_member(organization_id,person_id,is_admin) VALUES($1,$2,true) ON CONFLICT DO NOTHING",
+      [orgId, secondOwner],
+    );
+    const newer = jobs.filter((id) => id !== running).slice(-2);
+    await db.query(
+      "UPDATE public.forgia_implementation_job SET owner_id=$1,created_at=now()+interval '1 minute' WHERE id=ANY($2::uuid[])",
+      [secondOwner, newer],
+    );
+    await db.query(
+      "UPDATE forgia_implementation SET owner_id=$1 WHERE id IN (SELECT implementation_id FROM public.forgia_implementation_job WHERE id=ANY($2::uuid[]))",
+      [secondOwner, newer],
+    );
+    const claimed = new Set([running, otherJob]);
+    for (let wave = 0; wave < 2; wave++) {
+      const contenders = await Promise.all(
+        Array.from({ length: 4 }, () => claimInAnotherProcess(3, 3, 3, 3)),
+      );
+      const winners = contenders.filter((id): id is string => !!id);
+      assert.ok(winners.length >= 1 && winners.length <= 3);
+      // A new scheduler tick may fill slots skipped while the lock was held.
+      while (winners.length < 3) {
+        const id = await claimInAnotherProcess(3, 3, 3, 3);
+        assert.ok(id);
+        winners.push(id);
+      }
+      const leases = await db.query(
+        "SELECT id,lease_token,attempts FROM public.forgia_implementation_job WHERE state='running'",
+      );
+      assert.equal(leases.rowCount, 3);
+      assert.equal(new Set(leases.rows.map((r) => r.lease_token)).size, 3);
+      assert.ok(
+        leases.rows.every(
+          (r) => r.attempts === 1 && r.lease_token && winners.includes(r.id),
+        ),
+      );
+      assert.equal(winners.filter((id) => extra.includes(id)).length, 1);
+      assert.equal(winners.filter((id) => jobs.includes(id)).length, 2);
+      assert.equal(winners.filter((id) => newer.includes(id)).length, 1);
+      for (const id of winners) {
+        assert.ok(!claimed.has(id));
+        claimed.add(id);
+      }
+      await db.query(
+        "UPDATE public.forgia_implementation_job SET state='completed',lease_token=NULL,lease_expires_at=NULL WHERE id=ANY($1::uuid[])",
+        [winners],
+      );
+    }
+    await db.query(
+      "UPDATE public.forgia_implementation_job SET state='cancelled' WHERE id=ANY($1::uuid[]) AND state='queued'",
+      [extra],
+    );
     const next = await claimNextFairJob();
-    assert.ok(next && jobs.includes(next.id) && next.id !== running);
+    assert.ok(next && jobs.includes(next.id) && !claimed.has(next.id));
     await db.query(
       "UPDATE public.forgia_implementation_job SET state='completed',lease_token=NULL,lease_expires_at=NULL WHERE id=$1",
       [next.id],

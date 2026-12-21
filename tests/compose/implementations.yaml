@@ -1,0 +1,58 @@
+# Real scheduler, isolated workers and Git. Only the model and ticket server
+# respond deterministically. All named volumes belong to this random project.
+services:
+  forgia:
+    healthcheck:
+      interval: 1s
+      retries: 45
+    environment:
+      FORGIA_IMPL_COORDINATOR_URL: http://impl-coordinator:4321
+      FORGIA_IMPL_PATCH_CHECK: required
+    volumes:
+      - impl-steps:/var/lib/forgia/impl-steps
+    networks: [default, pi-control]
+    depends_on:
+      impl-coordinator:
+        condition: service_healthy
+  runtime-secret:
+    extends:
+      file: compose.yaml
+      service: runtime-secret
+  impl-coordinator:
+    healthcheck:
+      interval: 1s
+      retries: 45
+    extends:
+      file: compose.yaml
+      service: impl-coordinator
+    image: forgia-impl-coordinator:integration-test
+    restart: "no"
+  impl-worker:
+    healthcheck:
+      interval: 1s
+      retries: 45
+    extends:
+      file: compose.yaml
+      service: impl-worker
+    image: forgia-impl-worker:integration-test
+    restart: "no"
+  model:
+    image: node:26.13.1-bookworm-slim
+    user: node
+    read_only: true
+    cap_drop: [ALL]
+    networks: [impl-egress]
+    command: ["node", "/model.mjs"]
+    volumes:
+      - ./tests/fixtures/implementation-model.mjs:/model.mjs:ro
+volumes:
+  pi-token:
+  impl-steps:
+  impl-sessions:
+networks:
+  pi-control:
+    internal: true
+  impl-control:
+    internal: true
+  impl-egress:
+    internal: true

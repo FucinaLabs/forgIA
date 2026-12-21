@@ -48,6 +48,14 @@ const pushTokens = ref<Record<string, { username: string; token: string }>>({});
 const reconcileTarget = ref<ImplementationRepoRecord | null>(null);
 const reconcileOutcome = ref<"pushed" | "notPushed">("pushed");
 const reconcileToken = ref({ username: "", token: "" });
+// Discard transient credentials also on dismissal (Cancel, Escape or backdrop).
+watch(pushModalOpen, (open) => {
+  if (!open) pushTokens.value = {};
+});
+watch(reconcileTarget, () => {
+  reconcileToken.value = { username: "", token: "" };
+  reconcileOutcome.value = "pushed";
+});
 const deleteOpen = ref(false);
 const activeDiffRepoId = ref("");
 const loadedDiffKey = ref("");

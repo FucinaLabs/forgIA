@@ -15,7 +15,8 @@ import { verifyTeamRetirement } from "./api/team-retirement";
 import { verifySmtp } from "./api/smtp";
 import { setColorMode } from "../support/color-mode";
 import assert from "node:assert/strict";
-import { createHmac, randomUUID } from "node:crypto";
+import { totp } from "../support/totp";
+import { randomUUID } from "node:crypto";
 import { configureOrganizationMigrations } from "../../server/domains/organizations/schema";
 import { mkdir, readFile, readdir } from "node:fs/promises";
 import { test } from "node:test";
@@ -44,7 +45,6 @@ import {
   verifyMonitorMetricsBrowser,
   verifyDiagnosticSharing,
 } from "./browser/monitor";
-import { verifyImplementationsBrowser } from "./browser/implementations";
 import { verifyCompanies } from "./api/companies";
 import { verifyResourceLogos } from "../support/resource-logos";
 import { verifyRecoveryApi, verifyRecoveryBrowser } from "./api/recovery";
@@ -65,28 +65,6 @@ process.env.BETTER_AUTH_SECRET =
   "integration-only-auth-secret-32-characters-minimum";
 process.env.FORGIA_BOOTSTRAP_TOKEN = bootstrapToken;
 
-// Independent RFC 6238 implementation to check interoperability with authenticator apps.
-function totp(uri: string) {
-  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-  const secret = new URL(uri).searchParams
-    .get("secret")!
-    .toUpperCase()
-    .replace(/=+$/, "");
-  let bits = "";
-  for (const character of secret)
-    bits += alphabet.indexOf(character).toString(2).padStart(5, "0");
-  const key = Buffer.from(
-    (bits.match(/.{8}/g) || []).map((byte) => parseInt(byte, 2)),
-  );
-  const counter = Buffer.alloc(8);
-  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000)));
-  const hash = createHmac("sha1", key).update(counter).digest();
-  const offset = hash[hash.length - 1]! & 15;
-  return ((hash.readUInt32BE(offset) & 0x7fffffff) % 1000000)
-    .toString()
-    .padStart(6, "0");
-}
-
 async function client() {
   return request.newContext({
     baseURL: base,
@@ -105,7 +83,7 @@ async function post(
 }
 
 test(
-  "Identità, inviti e MFA: controlli server, concorrenza e percorso browser",
+  "Identità, inviti e MFA: controlli server e concorrenza",
   { timeout: 300000 },
   async (t) => {
     const db = new pg.Pool({
@@ -1306,7 +1284,31 @@ test(
           }
         },
       );
+    } finally {
+      await Promise.all([
+        admin.dispose(),
+        stale.dispose(),
+        member.dispose(),
+        anonymous.dispose(),
+        db.end(),
+      ]);
+      const { closeDatabases } = await import("../../server/lib/database");
+      await closeDatabases();
+    }
+  },
+);
 
+// Keep the ordered fixture setup, but give Chromium its own deadline. A slow
+// API phase must never consume the browser's time budget.
+test(
+  "Integrazione browser con database e sessioni isolate",
+  { timeout: 300000 },
+  async (t) => {
+    const db = new pg.Pool({
+      connectionString: databaseUrl,
+      options: "-c search_path=public,organization_default",
+    });
+    try {
       await t.test(
         "browser setup → TOTP → invite → invited account; responsive screens",
         async () => {
@@ -1922,7 +1924,6 @@ test(
             await verifyPreferencesBrowser(page, invited, base, diagnostics);
             await verifyCompaniesBrowser(page, invited, base);
             await verifyMonitorMetricsBrowser(page, base);
-            await verifyImplementationsBrowser(page, base, db);
             await page.goto(base + "/users");
             const readsBeforeReload = overviewReads;
             await page.reload();
@@ -2483,15 +2484,7 @@ test(
         },
       );
     } finally {
-      await Promise.all([
-        admin.dispose(),
-        stale.dispose(),
-        member.dispose(),
-        anonymous.dispose(),
-        db.end(),
-      ]);
-      const { closeDatabases } = await import("../../server/lib/database");
-      await closeDatabases();
+      await db.end();
     }
   },
 );

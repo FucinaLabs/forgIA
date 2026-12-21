@@ -2,28 +2,17 @@ import { collectContainers } from "./instrumentation/containers.mjs";
 import { mkdirSync, chmodSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-const project = `forgia-identity-test-${randomUUID()}`;
-const compose = [
-  "compose",
-  "--project-directory",
-  ".",
-  "-p",
-  project,
-  "-f",
-  "tests/compose/integration.yaml",
-];
 function command(executable, args, env = process.env) {
   const result = spawnSync(executable, args, { stdio: "inherit", env });
   if (result.error || result.status !== 0)
     throw new Error(`${executable}: esecuzione fallita (${result.status})`);
 }
-try {
+const runtimeToken = "decafbaddecafbaddecafbaddecafbaddecafbad";
+function setup() {
   mkdirSync(".data/git-test", { recursive: true });
-  writeFileSync(
-    ".data/git-test/pi-runtime-token",
-    "runtime-http-only-fixture-token-32-characters",
-    { mode: 0o644 },
-  );
+  writeFileSync(".data/git-test/pi-runtime-token", runtimeToken, {
+    mode: 0o644,
+  });
   const certificate = spawnSync(
     "openssl",
     [
@@ -48,26 +37,68 @@ try {
   if (certificate.status !== 0)
     throw new Error("Generazione certificato Git di test fallita");
   chmodSync(".data/git-test/key.pem", 0o644);
-  command("docker", [
-    ...compose,
-    "up",
-    "--build",
-    "-d",
-    "--wait",
-    "--wait-timeout",
-    "90",
-  ]);
-  command(
-    "node",
-    ["--import", "tsx", "--test", "tests/integration/identity.test.ts"],
-    {
-      ...process.env,
-      FORGIA_TEST_PROJECT: project,
-      FORGIA_TEST_URL: `http://127.0.0.1:${process.env.FORGIA_TEST_PORT || 4317}`,
-      FORGIA_TEST_DATABASE_URL: `postgresql://forgia:integration-only@127.0.0.1:${process.env.FORGIA_TEST_DB_PORT || 4318}/forgia_test`,
-    },
-  );
-  await collectContainers(compose, ["forgia"]);
-} finally {
-  command("docker", [...compose, "down", "--remove-orphans"]);
 }
+async function suite(name) {
+  const project = `forgia-identity-test-${randomUUID()}`;
+  const implementations = name === "implementations";
+  const compose = [
+    "compose",
+    "--env-file",
+    "/dev/null",
+    "--project-directory",
+    ".",
+    "-p",
+    project,
+    "-f",
+    "tests/compose/integration.yaml",
+    ...(implementations ? ["-f", "tests/compose/implementations.yaml"] : []),
+  ];
+  try {
+    command("docker", [
+      ...compose,
+      "up",
+      "--build",
+      "-d",
+      "--wait",
+      "--wait-timeout",
+      "90",
+    ]);
+    command(
+      "node",
+      ["--import", "tsx", "--test", `tests/integration/${name}.test.ts`],
+      {
+        ...process.env,
+        FORGIA_TEST_PROJECT: project,
+        FORGIA_TEST_URL: `http://127.0.0.1:${process.env.FORGIA_TEST_PORT || 4317}`,
+        FORGIA_TEST_DATABASE_URL: `postgresql://forgia:integration-only@127.0.0.1:${process.env.FORGIA_TEST_DB_PORT || 4318}/forgia_test`,
+      },
+    );
+    await collectContainers(
+      compose,
+      implementations
+        ? ["forgia", "impl-coordinator", "impl-worker"]
+        : ["forgia"],
+    );
+  } finally {
+    command("docker", [...compose, "down", "--volumes", "--remove-orphans"]);
+  }
+}
+setup();
+if (!process.argv.includes("--implementations")) await suite("identity");
+// The inherited production service definitions require substitution before
+// Compose applies the isolated overrides. Never reuse installation secrets.
+Object.assign(process.env, {
+  FORGIA_PI_TOKEN: runtimeToken,
+  FORGIA_PI_TOKEN_PREVIOUS: "",
+  FORGIA_SESSION_PREVIOUS_KEYS: "",
+  FORGIA_SESSION_ENCRYPTION_KEY:
+    "integration-only-auth-secret-32-characters-minimum",
+  FORGIA_IMPL_WORKERS: "1",
+  BETTER_AUTH_SECRET: "integration-only-auth-secret-32-characters-minimum",
+  FORGIA_BOOTSTRAP_TOKEN: "integration-only-bootstrap-token-32-characters",
+  FORGIA_DB_APP_PASSWORD: "fixture-app-credential-32-bytes-long",
+  FORGIA_DB_MIGRATOR_PASSWORD: "fixture-migrator-credential-32-bytes-long",
+  FORGIA_DB_SCHEDULER_PASSWORD: "fixture-scheduler-credential-32-bytes-long",
+  FORGIA_DB_PASSWORD: "integration-only",
+});
+await suite("implementations");

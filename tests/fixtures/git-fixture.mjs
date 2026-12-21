@@ -1,9 +1,17 @@
-// Read-only Git HTTPS fixture. All content, credentials and certificates are test-only.
+// Temporary Git HTTPS fixture. All content, credentials and certificates are test-only.
 import https from "node:https";
 import { jiraFixture } from "./jira-fixture.mjs";
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  readFileSync,
+  writeFileSync,
+  mkdirSync,
+} from "node:fs";
 import { execFileSync, spawn } from "node:child_process";
+const authorization =
+  "Bearer " + readFileSync("/git-test/pi-runtime-token", "utf8");
 const aiLogins = new Map();
 let waitingForRotation;
 async function pairRotations() {
@@ -45,6 +53,8 @@ for (const name of [
   "public",
   "private",
   "preparation",
+  "delivery-a",
+  "delivery-b",
   "migrated",
   "slow",
   "clone-fails",
@@ -55,7 +65,8 @@ for (const name of [
   "new-destination",
 ])
   git(["clone", "--bare", work, `${root}/${name}.git`]);
-git(["config", "http.receivepack", "true"], `${root}/push-drops.git`);
+for (const name of ["push-drops", "delivery-a", "delivery-b"])
+  git(["config", "http.receivepack", "true"], `${root}/${name}.git`);
 git(["init", "--bare", `${root}/empty.git`]);
 // A later revision is published explicitly by the isolated synchronization test.
 writeFileSync(work + "/README.md", "Updated fixture content\n");
@@ -76,8 +87,7 @@ https
         res.setHeader("content-type", "application/json");
         if (
           req.method !== "POST" ||
-          req.headers.authorization !==
-            "Bearer runtime-http-only-fixture-token-32-characters"
+          req.headers.authorization !== authorization
         ) {
           res.writeHead(401);
           res.end("{}");
@@ -93,9 +103,14 @@ https
           if (input.apiKey?.startsWith("fixture-parallel-"))
             await pairRotations();
           const models =
-            input.apiKey === "fixture-new-catalog"
-              ? [{ id: "different", name: "Different" }]
-              : [];
+            input.apiKey === "fixture-implementation"
+              ? [
+                  { id: "fixture-main", name: "Main fixture" },
+                  { id: "fixture-coder", name: "Coder fixture" },
+                ]
+              : input.apiKey === "fixture-new-catalog"
+                ? [{ id: "different", name: "Different" }]
+                : [];
           res.end(JSON.stringify({ models }));
           return;
         }
@@ -148,8 +163,7 @@ https
       if (url.pathname.startsWith("/stream/")) {
         if (
           req.method !== "GET" ||
-          req.headers.authorization !==
-            "Bearer runtime-http-only-fixture-token-32-characters"
+          req.headers.authorization !== authorization
         ) {
           res.writeHead(401);
           res.end("{}");
@@ -175,8 +189,7 @@ https
         res.setHeader("content-type", "application/json");
         if (
           req.method !== "POST" ||
-          req.headers.authorization !==
-            "Bearer runtime-http-only-fixture-token-32-characters"
+          req.headers.authorization !== authorization
         ) {
           res.writeHead(401);
           res.end("{}");
@@ -811,7 +824,9 @@ https
         res.end("ok");
         return;
       }
-      const preparation = url.pathname.startsWith("/preparation.git/");
+      const preparation = /^\/(preparation|delivery-b)\.git\//.test(
+        url.pathname,
+      );
       if (preparation && url.pathname.endsWith("/info/refs")) {
         if (existsSync("/tmp/hold-preparation")) {
           writeFileSync("/tmp/seen-preparation", "waiting");
@@ -839,7 +854,11 @@ https
           .toString()
           .split(":")
           .slice(1)
-          .join(":") !== "fixture-git-token"
+          .join(":") !==
+          (url.pathname.startsWith("/delivery-b.") &&
+          existsSync("/tmp/rotated-token")
+            ? "fixture-rotated-token"
+            : "fixture-git-token")
       ) {
         res.writeHead(401, { "WWW-Authenticate": 'Basic realm="fixture"' });
         res.end();
@@ -887,6 +906,20 @@ https
       req.pipe(child.stdin);
       child.stdin.on("error", () => {});
       child.on("close", () => {
+        // Lose only the acknowledgement, after git-http-backend has updated the ref.
+        if (
+          req.method === "POST" &&
+          /^\/delivery-[ab]\.git\/git-receive-pack$/.test(url.pathname)
+        ) {
+          appendFileSync("/tmp/receive-log", url.pathname + "\n");
+          if (
+            url.pathname.startsWith("/delivery-b.") &&
+            existsSync("/tmp/drop-reply")
+          ) {
+            res.writeHead(503).end("ack-lost");
+            return;
+          }
+        }
         const separator = output.indexOf("\r\n\r\n");
         if (separator < 0) {
           res.writeHead(502);

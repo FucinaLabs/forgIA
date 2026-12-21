@@ -180,6 +180,7 @@ export async function jiraFixture(req, res, url) {
     }
     return json({ id: ticketId }, 201);
   }
+  if (api === "issue/FIX-1") return json(tickets.get("50001"));
   if (/^issue\/\d+$/.test(api))
     return tickets.has(api.split("/")[1])
       ? json(tickets.get(api.split("/")[1]))

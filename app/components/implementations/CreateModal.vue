@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { parseImplementationLimit } from "~/utils/implementations";
 import type { AiConnection, AiSelection } from "#shared/schemas/ai";
 import { aiModelChoices } from "#shared/schemas/ai";
 import type { ImplementationDetail } from "#shared/schemas/implementations";
@@ -37,10 +38,10 @@ const useOrganizationKnowledge = ref(true);
 const defaultAiKey = ref("");
 const showRoleOverrides = ref(false);
 const showRetentionOverrides = ref(false);
-const timeoutMinutes = ref("");
-const workspaceRetentionDays = ref("");
-const artifactRetentionPushedDays = ref("");
-const artifactRetentionUnpushedDays = ref("");
+const timeoutMinutes = ref<string | number>("");
+const workspaceRetentionDays = ref<string | number>("");
+const artifactRetentionPushedDays = ref<string | number>("");
+const artifactRetentionUnpushedDays = ref<string | number>("");
 const roleSelections = ref<Record<string, string>>({
   supervisor: "__default__",
   planner: "__default__",
@@ -153,14 +154,6 @@ function tokenEntry(repoId: string) {
   return transientTokens.value[repoId];
 }
 
-function parseOptionalBound(raw: string, min: number, max: number) {
-  const trimmed = raw.trim();
-  if (!trimmed) return undefined;
-  const num = Number(trimmed);
-  if (!Number.isInteger(num) || num < min || num > max) return "invalid";
-  return num;
-}
-
 let pendingRequest: { signature: string; id: string } | undefined;
 async function submit() {
   formError.value = "";
@@ -206,14 +199,18 @@ async function submit() {
     })
     .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
 
-  const parsedTimeout = parseOptionalBound(timeoutMinutes.value, 1, 480);
-  const parsedWs = parseOptionalBound(workspaceRetentionDays.value, 0, 3650);
-  const parsedPushed = parseOptionalBound(
+  const parsedTimeout = parseImplementationLimit(timeoutMinutes.value, 1, 480);
+  const parsedWs = parseImplementationLimit(
+    workspaceRetentionDays.value,
+    0,
+    3650,
+  );
+  const parsedPushed = parseImplementationLimit(
     artifactRetentionPushedDays.value,
     0,
     3650,
   );
-  const parsedUnpushed = parseOptionalBound(
+  const parsedUnpushed = parseImplementationLimit(
     artifactRetentionUnpushedDays.value,
     0,
     3650,

@@ -260,3 +260,16 @@ export function checkpointSummary(
       return cp.summary;
   }
 }
+
+// Numeric inputs emit numbers on edit, strings on initialization and "" on clear.
+export function parseImplementationLimit(
+  raw: string | number,
+  min: number,
+  max: number,
+) {
+  if (typeof raw === "string" && !raw.trim()) return undefined;
+  const value = Number(raw);
+  return Number.isInteger(value) && value >= min && value <= max
+    ? value
+    : "invalid";
+}

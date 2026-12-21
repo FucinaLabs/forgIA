@@ -19,6 +19,7 @@ import {
   type ImplementationRepoRecord,
 } from "../../shared/schemas/implementations.ts";
 import {
+  parseImplementationLimit,
   implementationQueueLabel,
   implementationDiffKey,
   mergeTimelinePage,
@@ -695,4 +696,13 @@ test("timeline localizes agent, event and checkpoint outcomes without exposing c
     "Disabled",
   );
   assert.deepEqual(mergeTimelinePage([cp], [started]), [started]);
+});
+
+test("implementation settings and creation accept edited numeric fields and preserve zero on clearable retention", () => {
+  for (const value of [0, "0", 3650, "3650"])
+    assert.equal(parseImplementationLimit(value, 0, 3650), Number(value));
+  for (const value of ["", " "])
+    assert.equal(parseImplementationLimit(value, 1, 480), undefined);
+  for (const value of [0, 1.5, 481, "invalid", NaN])
+    assert.equal(parseImplementationLimit(value, 1, 480), "invalid");
 });

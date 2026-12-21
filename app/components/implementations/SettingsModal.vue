@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { parseImplementationLimit } from "~/utils/implementations";
 const props = defineProps<{ open: boolean; projectId: string }>();
 const emit = defineEmits<{ "update:open": [value: boolean] }>();
 const { tx } = useAppLocale();
@@ -10,11 +11,11 @@ const {
   error: actionError,
 } = useImplementationActions(projectIdRef);
 
-const timeoutMinutes = ref("");
-const maxReviewCycles = ref("");
-const workspaceRetentionDays = ref("");
-const artifactRetentionPushedDays = ref("");
-const artifactRetentionUnpushedDays = ref("");
+const timeoutMinutes = ref<string | number>("");
+const maxReviewCycles = ref<string | number>("");
+const workspaceRetentionDays = ref<string | number>("");
+const artifactRetentionPushedDays = ref<string | number>("");
+const artifactRetentionUnpushedDays = ref<string | number>("");
 const formError = ref("");
 
 watch(
@@ -46,29 +47,21 @@ watch(
   { immediate: true },
 );
 
-function parseOptionalInt(
-  raw: string,
-  min: number,
-  max: number,
-): number | null | "invalid" {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  const num = Number(trimmed);
-  if (!Number.isInteger(num) || num < min || num > max) return "invalid";
-  return num;
-}
-
 async function submit() {
   formError.value = "";
-  const minutes = parseOptionalInt(timeoutMinutes.value, 1, 480);
-  const cycles = parseOptionalInt(maxReviewCycles.value, 1, 20);
-  const wsDays = parseOptionalInt(workspaceRetentionDays.value, 0, 3650);
-  const pushedDays = parseOptionalInt(
+  const minutes = parseImplementationLimit(timeoutMinutes.value, 1, 480);
+  const cycles = parseImplementationLimit(maxReviewCycles.value, 1, 20);
+  const wsDays = parseImplementationLimit(
+    workspaceRetentionDays.value,
+    0,
+    3650,
+  );
+  const pushedDays = parseImplementationLimit(
     artifactRetentionPushedDays.value,
     0,
     3650,
   );
-  const unpushedDays = parseOptionalInt(
+  const unpushedDays = parseImplementationLimit(
     artifactRetentionUnpushedDays.value,
     0,
     3650,
@@ -87,11 +80,11 @@ async function submit() {
   }
   const saved = await saveSettings({
     revision: settingsQuery.data.value?.revision ?? 0,
-    timeoutMs: minutes === null ? null : minutes * 60000,
-    maxReviewCycles: cycles,
-    workspaceRetentionDays: wsDays,
-    artifactRetentionPushedDays: pushedDays,
-    artifactRetentionUnpushedDays: unpushedDays,
+    timeoutMs: minutes === undefined ? null : minutes * 60000,
+    maxReviewCycles: cycles ?? null,
+    workspaceRetentionDays: wsDays ?? null,
+    artifactRetentionPushedDays: pushedDays ?? null,
+    artifactRetentionUnpushedDays: unpushedDays ?? null,
   });
   if (saved) emit("update:open", false);
   else formError.value = actionError.value;

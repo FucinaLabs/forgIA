@@ -86,6 +86,13 @@ https
     async (req, res) => {
       const url = new URL(req.url, "https://git-fixture:9443");
       if (await jiraFixture(req, res, url)) return;
+      if (url.pathname === "/metrics") {
+        const fixture = "/git-test/live-metrics.json";
+        if (req.headers.authorization !== authorization) res.writeHead(401);
+        else if (!existsSync(fixture)) res.writeHead(503);
+        else return res.end(readFileSync(fixture));
+        return res.end("{}");
+      }
       if (url.pathname === "/auth") {
         res.setHeader("content-type", "application/json");
         if (

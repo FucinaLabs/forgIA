@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { getConfig } from "../../lib/config";
-import { getRootDatabase } from "../../lib/database";
+import { getRootDatabase, transaction } from "../../lib/database";
 import { getMonitorSettings } from "./monitor-settings";
 import {
   runtimeLiveMetricsSchema,
@@ -12,9 +12,6 @@ import type {
   MetricsWindow,
   RuntimeLiveMetrics,
 } from "../../../shared/types/metrics";
-
-let lastPruneAt = 0;
-const PRUNE_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
 export interface RecordRuntimeTurnMetricInput {
   organizationId?: string;
@@ -65,17 +62,6 @@ export async function recordRuntimeTurnMetric(
         Math.max(0, Math.round(input.cacheWriteTokens ?? 0)),
       ],
     );
-    const now = Date.now();
-    if (
-      settings.metricsRetentionDays !== null &&
-      now - lastPruneAt > PRUNE_INTERVAL_MS
-    ) {
-      lastPruneAt = now;
-      await db.query(
-        "DELETE FROM public.forgia_runtime_turn_metric WHERE created_at < now() - make_interval(days => $1)",
-        [settings.metricsRetentionDays],
-      );
-    }
   } catch {
     // Metrics persistence must never break or mask interview execution.
   }
@@ -114,49 +100,13 @@ async function fetchCoordinatorMetrics(): Promise<{
   }
 }
 
-function windowSpec(window: MetricsWindow) {
-  switch (window) {
-    case "1h":
-      return {
-        lookbackSql: "1 hour",
-        stepSql: "5 minutes",
-        truncUnit: "minute",
-        bucketExpr:
-          "to_timestamp(floor(extract(epoch from created_at) / 300) * 300)",
-        seriesStartExpr:
-          "to_timestamp(floor(extract(epoch from (now() - interval '55 minutes')) / 300) * 300)",
-        seriesEndExpr:
-          "to_timestamp(floor(extract(epoch from now()) / 300) * 300)",
-      };
-    case "24h":
-      return {
-        lookbackSql: "24 hours",
-        stepSql: "1 hour",
-        truncUnit: "hour",
-        bucketExpr: "date_trunc('hour', created_at)",
-        seriesStartExpr: "date_trunc('hour', now() - interval '23 hours')",
-        seriesEndExpr: "date_trunc('hour', now())",
-      };
-    case "7d":
-      return {
-        lookbackSql: "7 days",
-        stepSql: "1 day",
-        truncUnit: "day",
-        bucketExpr: "date_trunc('day', created_at)",
-        seriesStartExpr: "date_trunc('day', now() - interval '6 days')",
-        seriesEndExpr: "date_trunc('day', now())",
-      };
-    case "30d":
-      return {
-        lookbackSql: "30 days",
-        stepSql: "1 day",
-        truncUnit: "day",
-        bucketExpr: "date_trunc('day', created_at)",
-        seriesStartExpr: "date_trunc('day', now() - interval '29 days')",
-        seriesEndExpr: "date_trunc('day', now())",
-      };
-  }
-}
+// Fixed UTC intervals include the partial buckets at both ends of a rolling window.
+const windows = {
+  "1h": ["1 hour", "5 minutes"],
+  "24h": ["24 hours", "1 hour"],
+  "7d": ["168 hours", "24 hours"],
+  "30d": ["720 hours", "24 hours"],
+} as const;
 
 export async function readAdminMetrics(
   window: MetricsWindow,
@@ -164,34 +114,37 @@ export async function readAdminMetrics(
   organizationId: string | null,
   includeRuntimeSnapshot: boolean,
 ): Promise<z.infer<typeof adminMetricsResponseSchema>> {
-  const db = getRootDatabase();
-  const spec = windowSpec(window);
-  const filterByOrg = scope === "company";
-  const whereClause = filterByOrg
-    ? "created_at >= now() - $1::interval AND organization_id = $2::uuid"
-    : "created_at >= now() - $1::interval";
-  const params = filterByOrg
-    ? [spec.lookbackSql, organizationId]
-    : [spec.lookbackSql];
+  const [lookback, step] = windows[window];
+  const period = "created_at BETWEEN now() - $1::interval AND now()";
+  const filter = scope === "company";
+  const whereClause = filter
+    ? period + " AND organization_id = $2::uuid"
+    : period;
+  const params = filter ? [lookback, organizationId] : [lookback];
+  const seriesWhere = filter
+    ? period + " AND organization_id = $3::uuid"
+    : period;
+  const seriesParams = filter
+    ? [lookback, step, organizationId]
+    : [lookback, step];
 
-  const seriesWhere = filterByOrg
-    ? "created_at >= now() - $1::interval AND organization_id = $3::uuid"
-    : "created_at >= now() - $1::interval";
-  const seriesParams = filterByOrg
-    ? [spec.lookbackSql, spec.stepSql, organizationId]
-    : [spec.lookbackSql, spec.stepSql];
-
-  const seriesPromise = db.query(
-    `WITH buckets AS (
+  // Do not hold a database connection while waiting for the coordinator.
+  const [report, runtime] = await Promise.all([
+    transaction(async (db) => {
+      await db.query(
+        "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY",
+      );
+      const seriesRes = await db.query(
+        `WITH buckets AS (
       SELECT generate_series(
-        ${spec.seriesStartExpr},
-        ${spec.seriesEndExpr},
+        date_bin($2::interval, now() - $1::interval, timestamptz 'epoch'),
+        now(),
         $2::interval
       ) AS bucket
     ),
     agg AS (
       SELECT
-        ${spec.bucketExpr} AS bucket,
+        date_bin($2::interval, created_at, timestamptz 'epoch') AS bucket,
         count(*)::int AS total,
         count(*) FILTER (WHERE outcome = 'succeeded')::int AS succeeded,
         count(*) FILTER (WHERE outcome = 'busy')::int AS busy,
@@ -205,7 +158,7 @@ export async function readAdminMetrics(
       GROUP BY 1
     )
     SELECT
-      b.bucket AT TIME ZONE 'UTC' AS bucket,
+      b.bucket,
       coalesce(a.total, 0)::int AS total,
       coalesce(a.succeeded, 0)::int AS succeeded,
       coalesce(a.busy, 0)::int AS busy,
@@ -217,12 +170,10 @@ export async function readAdminMetrics(
     FROM buckets b
     LEFT JOIN agg a ON a.bucket = b.bucket
     ORDER BY b.bucket ASC`,
-    seriesParams,
-  );
+        seriesParams,
+      );
 
-  const [summaryRes, seriesRes, providersRes, errorsRes, runtime] =
-    await Promise.all([
-      db.query(
+      const summaryRes = await db.query(
         `SELECT
           count(*)::int AS total,
           count(*) FILTER (WHERE outcome = 'succeeded')::int AS succeeded,
@@ -236,9 +187,8 @@ export async function readAdminMetrics(
         FROM public.forgia_runtime_turn_metric
         WHERE ${whereClause}`,
         params,
-      ),
-      seriesPromise,
-      db.query(
+      );
+      const providersRes = await db.query(
         `SELECT
           provider,
           coalesce(nullif(model, ''), 'default') AS model,
@@ -254,8 +204,8 @@ export async function readAdminMetrics(
         ORDER BY total DESC, provider ASC
         LIMIT 20`,
         params,
-      ),
-      db.query(
+      );
+      const errorsRes = await db.query(
         `SELECT
           coalesce(nullif(error_code, ''), outcome) AS code,
           count(*)::int AS count
@@ -265,12 +215,15 @@ export async function readAdminMetrics(
         ORDER BY count DESC, code ASC
         LIMIT 10`,
         params,
-      ),
-      includeRuntimeSnapshot
-        ? fetchCoordinatorMetrics()
-        : Promise.resolve({ available: false }),
-    ]);
+      );
+      return { summaryRes, seriesRes, providersRes, errorsRes };
+    }, getRootDatabase()),
+    includeRuntimeSnapshot
+      ? fetchCoordinatorMetrics()
+      : Promise.resolve({ available: false }),
+  ]);
 
+  const { summaryRes, seriesRes, providersRes, errorsRes } = report;
   const s = summaryRes.rows[0] ?? {
     total: 0,
     succeeded: 0,
@@ -309,7 +262,7 @@ export async function readAdminMetrics(
       bucket:
         row.bucket instanceof Date
           ? row.bucket.toISOString()
-          : new Date(String(row.bucket) + "Z").toISOString(),
+          : new Date(String(row.bucket)).toISOString(),
       total: Number(row.total ?? 0),
       succeeded: Number(row.succeeded ?? 0),
       busy: Number(row.busy ?? 0),

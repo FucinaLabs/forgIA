@@ -1,3 +1,4 @@
+import { verifyMonitor } from "./browser/monitor-data";
 import { verifyTickets } from "./browser/integration-tickets";
 import { verifyAi } from "./browser/integration-ai";
 import assert from "node:assert/strict";
@@ -121,6 +122,7 @@ test(
     assert.deepEqual((await read(member, "/api/ai")).items, []);
     await verifyAi(t, page, other, member);
     await verifyTickets(t, page, other, member, id);
+    await verifyMonitor(t, page, member, email, admin.id);
     await diagnostics.assertClean();
   },
 );

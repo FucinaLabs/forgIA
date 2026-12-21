@@ -82,10 +82,19 @@ export default defineNitroPlugin(async (nitro) => {
           await cleanupRepositoryCheckouts();
           await reencryptRotatedRecords(null);
           await cleanupRolePreviews();
-          await cleanupDiagnostics(getRootDatabase());
           const monitorSettings = await getMonitorSettings({
             bypassCache: true,
           });
+          await cleanupDiagnostics(
+            getRootDatabase(),
+            monitorSettings.diagnosticsRetentionDays,
+          );
+          if (monitorSettings.metricsRetentionDays !== null) {
+            await getRootDatabase().query(
+              "DELETE FROM public.forgia_runtime_turn_metric WHERE created_at < now() - make_interval(days => $1)",
+              [monitorSettings.metricsRetentionDays],
+            );
+          }
           await cleanupAuditLogs(monitorSettings.auditRetentionDays);
         });
       },

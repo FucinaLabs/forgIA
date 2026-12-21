@@ -1,5 +1,6 @@
 <script setup lang="ts">
 const props = defineProps<{
+  section: "technical" | "metrics" | "logs";
   title: string;
   icon: string;
   enabled: boolean;
@@ -15,7 +16,7 @@ const emit = defineEmits<{
 }>();
 
 const { tx } = useAppLocale();
-const defaultRetentionDays = 30;
+
 const draftEnabled = ref(props.enabled);
 const draftDays = ref(
   props.retentionDays === null ? "-1" : String(props.retentionDays),
@@ -29,19 +30,17 @@ function syncDraft() {
 
 watch(() => [props.enabled, props.retentionDays, props.open], syncDraft);
 
-function resolveDays(): number | null {
-  const parsed = Number.parseInt(String(draftDays.value ?? "").trim(), 10);
-  if (parsed === -1) return null;
-  if (Number.isInteger(parsed) && parsed >= 1 && parsed <= 3650) {
-    return parsed;
-  }
-  return props.retentionDays === null ? null : (props.retentionDays ?? 30);
-}
+const retention = computed(() => {
+  const days = Number(draftDays.value);
+  if (days === -1) return null;
+  return Number.isInteger(days) && days >= 1 && days <= 3650 ? days : undefined;
+});
 
 function submitModal() {
+  if (retention.value === undefined) return;
   emit("save", {
     enabled: draftEnabled.value,
-    retentionDays: resolveDays(),
+    retentionDays: retention.value,
   });
   emit("update:open", false);
 }
@@ -49,7 +48,7 @@ function submitModal() {
 function activateFromEmpty() {
   emit("save", {
     enabled: true,
-    retentionDays: defaultRetentionDays,
+    retentionDays: props.retentionDays,
   });
 }
 </script>
@@ -66,7 +65,7 @@ function activateFromEmpty() {
       {{
         canEdit
           ? tx(
-              "Questa sezione è attualmente disattivata. Attivala per iniziare a raccogliere i dati.",
+              "Questa sezione è disattivata. Puoi riattivarla mantenendo la conservazione impostata.",
             )
           : tx(
               "Questa sezione è attualmente disattivata da un amministratore di ForgIA.",
@@ -91,7 +90,7 @@ function activateFromEmpty() {
     size="sm"
     :title="tx('Configura {name}', { name: title })"
     :description="
-      tx('Gestisci la raccolta e la conservazione dei dati del Monitor.')
+      tx('Gestisci la sezione e la conservazione dei dati del Monitor.')
     "
     @update:open="emit('update:open', $event)"
   >
@@ -101,20 +100,34 @@ function activateFromEmpty() {
           <div class="ds-monitor-settings-row">
             <div class="ds-monitor-settings-row-copy">
               <span class="ds-monitor-settings-label">{{
-                tx("Raccolta dati")
+                section === "metrics"
+                  ? tx("Raccolta dati")
+                  : tx("Visibilità della sezione")
               }}</span>
               <span class="ds-type-metadata ds-text-muted">
                 {{
-                  draftEnabled
-                    ? tx("La sezione registra nuovi eventi.")
-                    : tx("La sezione non registra nuovi eventi.")
+                  section === "logs"
+                    ? tx(
+                        "La registrazione degli eventi di audit rimane attiva.",
+                      )
+                    : section === "technical"
+                      ? tx(
+                          "La registrazione dei log tecnici dipende dalla configurazione del server.",
+                        )
+                      : draftEnabled
+                        ? tx("La sezione registra nuovi eventi.")
+                        : tx("La sezione non registra nuovi eventi.")
                 }}
               </span>
             </div>
             <USwitch
               v-model="draftEnabled"
               :disabled="saving"
-              :aria-label="tx('Attiva la raccolta dati')"
+              :aria-label="
+                section === 'metrics'
+                  ? tx('Attiva la raccolta dati')
+                  : tx('Visibilità della sezione')
+              "
             />
           </div>
         </section>
@@ -162,6 +175,7 @@ function activateFromEmpty() {
           color="primary"
           :loading="saving"
           :label="tx('Salva')"
+          :disabled="retention === undefined"
           @click="submitModal"
         />
       </div>

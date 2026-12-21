@@ -980,6 +980,7 @@ function applyCorrelationFilter(id: string) {
             monitorSettings.settings.value
           "
           v-model:open="settingsModalOpen"
+          :section="section"
           :title="currentSectionTitle"
           :icon="currentSectionIcon"
           :enabled="currentSectionEnabled"
@@ -990,7 +991,10 @@ function applyCorrelationFilter(id: string) {
         />
         <MonitorMetricsSection
           v-if="
-            section === 'metrics' && identity?.user?.isAdmin && metricsEnabled
+            hydrationReady &&
+            section === 'metrics' &&
+            identity?.user?.isAdmin &&
+            metricsEnabled
           "
           :data="metrics.data.value"
           :window="metricsWindow"

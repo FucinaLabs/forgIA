@@ -60,7 +60,9 @@ export async function getMonitorSettings(
     const value = mapRow(res.rows[0]);
     cached = { value, expiresAt: now + CACHE_TTL_MS };
     return value;
-  } catch {
+  } catch (error) {
+    // Never purge on the basis of fallback retention values.
+    if (options.bypassCache) throw error;
     return cached?.value ?? { ...DEFAULT_MONITOR_SETTINGS };
   }
 }
@@ -68,24 +70,8 @@ export async function getMonitorSettings(
 export async function updateMonitorSettings(
   patch: MonitorSettingsPatch,
 ): Promise<MonitorSettings> {
-  const current = await getMonitorSettings({ bypassCache: true });
-  const next: MonitorSettings = {
-    auditEnabled: patch.auditEnabled ?? current.auditEnabled,
-    diagnosticsEnabled: patch.diagnosticsEnabled ?? current.diagnosticsEnabled,
-    metricsEnabled: patch.metricsEnabled ?? current.metricsEnabled,
-    auditRetentionDays:
-      patch.auditRetentionDays !== undefined
-        ? patch.auditRetentionDays
-        : current.auditRetentionDays,
-    diagnosticsRetentionDays:
-      patch.diagnosticsRetentionDays !== undefined
-        ? patch.diagnosticsRetentionDays
-        : current.diagnosticsRetentionDays,
-    metricsRetentionDays:
-      patch.metricsRetentionDays !== undefined
-        ? patch.metricsRetentionDays
-        : current.metricsRetentionDays,
-  };
+  const next = { ...DEFAULT_MONITOR_SETTINGS, ...patch };
+  // Merge against the locked row. A null retention explicitly removes the time limit.
   const db = getRootDatabase();
   const res = await db.query<MonitorSettingsRow>(
     `INSERT INTO public.forgia_monitor_settings (
@@ -99,12 +85,12 @@ export async function updateMonitorSettings(
       updated_at
     ) VALUES (1, $1, $2, $3, $4, $5, $6, now())
     ON CONFLICT (id) DO UPDATE SET
-      audit_enabled = EXCLUDED.audit_enabled,
-      diagnostics_enabled = EXCLUDED.diagnostics_enabled,
-      metrics_enabled = EXCLUDED.metrics_enabled,
-      audit_retention_days = EXCLUDED.audit_retention_days,
-      diagnostics_retention_days = EXCLUDED.diagnostics_retention_days,
-      metrics_retention_days = EXCLUDED.metrics_retention_days,
+      audit_enabled = CASE WHEN $7::jsonb ? 'auditEnabled' THEN EXCLUDED.audit_enabled ELSE forgia_monitor_settings.audit_enabled END,
+      diagnostics_enabled = CASE WHEN $7::jsonb ? 'diagnosticsEnabled' THEN EXCLUDED.diagnostics_enabled ELSE forgia_monitor_settings.diagnostics_enabled END,
+      metrics_enabled = CASE WHEN $7::jsonb ? 'metricsEnabled' THEN EXCLUDED.metrics_enabled ELSE forgia_monitor_settings.metrics_enabled END,
+      audit_retention_days = CASE WHEN $7::jsonb ? 'auditRetentionDays' THEN EXCLUDED.audit_retention_days ELSE forgia_monitor_settings.audit_retention_days END,
+      diagnostics_retention_days = CASE WHEN $7::jsonb ? 'diagnosticsRetentionDays' THEN EXCLUDED.diagnostics_retention_days ELSE forgia_monitor_settings.diagnostics_retention_days END,
+      metrics_retention_days = CASE WHEN $7::jsonb ? 'metricsRetentionDays' THEN EXCLUDED.metrics_retention_days ELSE forgia_monitor_settings.metrics_retention_days END,
       updated_at = now()
     RETURNING
       audit_enabled,
@@ -120,10 +106,11 @@ export async function updateMonitorSettings(
       next.auditRetentionDays,
       next.diagnosticsRetentionDays,
       next.metricsRetentionDays,
+      JSON.stringify(patch),
     ],
   );
   const value = mapRow(res.rows[0]);
-  cached = { value, expiresAt: Date.now() + CACHE_TTL_MS };
+  cached = null;
   return value;
 }
 

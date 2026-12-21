@@ -172,7 +172,7 @@ async function withRepositoryLeaseHeartbeat<T>(
   const timer = setInterval(() => {
     void database
       .query(
-        "UPDATE forgia_repository_activity SET expires_at=now()+interval '90 seconds' WHERE repository_id=$1 AND lease_id=$2",
+        "UPDATE forgia_repository_activity SET expires_at=clock_timestamp()+interval '90 seconds' WHERE repository_id=$1 AND lease_id=$2 AND expires_at>clock_timestamp()",
         [id, lease],
       )
       .catch(() => undefined);
@@ -340,7 +340,7 @@ export async function saveRepository(
           if (
             !(
               await db.query(
-                "SELECT 1 FROM forgia_repository_activity WHERE repository_id=$1 AND lease_id=$2 AND expires_at>now()",
+                "SELECT 1 FROM forgia_repository_activity WHERE repository_id=$1 AND lease_id=$2 AND expires_at>clock_timestamp() FOR UPDATE",
                 [id, lock.lease],
               )
             ).rowCount
@@ -420,6 +420,7 @@ export async function saveRepository(
           projectId,
           { repositoryId },
         );
+        await copy?.publishCheckout?.();
         return { id: repositoryId };
       });
       await copy?.commitCheckout?.();
@@ -568,7 +569,7 @@ export async function synchronizeRepository(
         if (
           !(
             await db.query(
-              "SELECT 1 FROM forgia_repository_activity WHERE repository_id=$1 AND lease_id=$2 AND expires_at>now()",
+              "SELECT 1 FROM forgia_repository_activity WHERE repository_id=$1 AND lease_id=$2 AND expires_at>clock_timestamp() FOR UPDATE",
               [id, lock.lease],
             )
           ).rowCount
@@ -586,6 +587,7 @@ export async function synchronizeRepository(
           projectId,
           { repositoryId: id },
         );
+        await result.publishCheckout?.();
         return { updated: !!result.checkoutUpdated, headOid: result.headOid };
       });
       await result.commitCheckout?.();

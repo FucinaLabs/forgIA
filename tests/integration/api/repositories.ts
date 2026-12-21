@@ -1,3 +1,4 @@
+import { expect } from "@playwright/test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { integrationExec } from "../../support/integration-container";
@@ -555,12 +556,109 @@ export async function verifyRepositories(
     409,
   );
   await sync(row.id, "", admin, 409);
+  // The next HTTP update can reclaim an expired lease. Lose ownership again
+  // while cloning. No candidate bytes should reach the shared checkout.
+  await db.query(
+    "UPDATE organization_default.forgia_repository_activity SET expires_at=now()-interval '1 second' WHERE repository_id=$1",
+    [row.id],
+  );
+  const gate = await db.connect();
+  const file = join(checkoutDir(row.id), "lease-marker");
+  const marker = () =>
+    integrationExec("forgia", [
+      "sh",
+      "-c",
+      'if test -f "$1"; then echo current; fi',
+      "sh",
+      file,
+    ])
+      .toString()
+      .trim();
+  const open = () =>
+    integrationExec("git-fixture", [
+      "rm",
+      "-f",
+      "/tmp/hold-lease",
+      "/tmp/seen-lease",
+    ]);
+  integrationExec("forgia", ["touch", file]);
+  integrationExec("git-fixture", ["touch", "/tmp/hold-lease"]);
+  const updating = admin.put(base + "/" + row.id, {
+    data: {
+      ...privateInput,
+      url: "https://git-fixture:9443/preparation.git",
+      referenceBranch: "main",
+      revision: row.revision,
+    },
+  });
+  let visible: string | undefined;
+  let successor: string | undefined;
+  try {
+    await expect
+      .poll(() =>
+        integrationExec("git-fixture", [
+          "sh",
+          "-c",
+          "if test -f /tmp/seen-lease; then echo ready; fi",
+        ])
+          .toString()
+          .trim(),
+      )
+      .toBe("ready");
+    await gate.query("BEGIN");
+    await gate.query(
+      "LOCK organization_default.forgia_repository_activity IN ACCESS EXCLUSIVE MODE",
+    );
+    successor = (
+      await gate.query(
+        "UPDATE organization_default.forgia_repository_activity SET lease_id=gen_random_uuid(),expires_at=now()+interval '1 minute' WHERE repository_id=$1 AND expires_at>now() RETURNING lease_id",
+        [row.id],
+      )
+    ).rows[0].lease_id;
+    open();
+    await expect
+      .poll(
+        async () =>
+          (
+            await db.query(
+              "SELECT 1 FROM pg_stat_activity WHERE application_name=$1 AND query LIKE 'SELECT 1 FROM forgia_repository_activity WHERE repository_id=%' AND wait_event_type='Lock'",
+              ["forgia:" + defaultCompanyId],
+            )
+          ).rowCount,
+      )
+      .toBe(1);
+    visible = marker();
+  } finally {
+    await gate.query("COMMIT").finally(() => gate.release());
+    open();
+  }
+  assert.equal((await updating).status(), 409);
+  assert.equal(marker(), "current");
+  assert.equal(
+    visible,
+    "current",
+    "a stale clone replaced the checkout before the lease check",
+  );
+  assert.deepEqual(await copy(row.id), previousCopy);
+  assert.deepEqual(
+    (await list()).find((r) => r.id === row.id),
+    previous,
+  );
+  assert.equal(
+    (
+      await db.query(
+        "SELECT lease_id FROM organization_default.forgia_repository_activity WHERE repository_id=$1",
+        [row.id],
+      )
+    ).rows[0].lease_id,
+    successor,
+  );
   await db.query(
     "DELETE FROM organization_default.forgia_repository_activity WHERE repository_id=$1",
     [row.id],
   );
-  await json(
-    await admin.put(`${base}/${row.id}`, {
+  const migrate = () =>
+    admin.put(base + "/" + row.id, {
       data: {
         ...privateInput,
         url: "https://git-fixture:9443/migrated.git",
@@ -568,8 +666,32 @@ export async function verifyRepositories(
         referenceBranch: "develop",
         revision: row.revision,
       },
-    }),
-  );
+    });
+  await db.query(`CREATE FUNCTION organization_default.abort_checkout() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN RAISE EXCEPTION 'fixture checkout rollback'; END $$;
+    CREATE CONSTRAINT TRIGGER abort_checkout AFTER UPDATE ON organization_default.forgia_repository
+    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION organization_default.abort_checkout()`);
+  try {
+    assert.equal((await migrate()).status(), 500);
+    assert.deepEqual(
+      (await list()).find((r) => r.id === row.id),
+      previous,
+    );
+    assert.equal(marker(), "current");
+    assert.deepEqual(await copy(row.id), previousCopy);
+    const entries = integrationExec("forgia", [
+      "ls",
+      "-A1",
+      checkoutDir("."),
+    ]).toString();
+    assert.doesNotMatch(entries, /^\.(?:staging|backup)-/m);
+  } finally {
+    await db.query(
+      "DROP TRIGGER abort_checkout ON organization_default.forgia_repository; DROP FUNCTION organization_default.abort_checkout()",
+    );
+  }
+  await json(await migrate());
+  assert.equal(marker(), "");
   row = (await list()).find((r) => r.id === privateRepo.id)!;
   assert.ok(row.syncedAt);
   assert.match(row.headOid!, /^[a-f0-9]{40,64}$/);

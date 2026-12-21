@@ -932,6 +932,15 @@ https
       const preparation = /^\/(preparation|delivery-b)\.git\//.test(
         url.pathname,
       );
+      if (
+        url.pathname === "/preparation.git/git-upload-pack" &&
+        existsSync("/tmp/hold-lease")
+      ) {
+        writeFileSync("/tmp/seen-lease", "cloning");
+        while (!res.destroyed && existsSync("/tmp/hold-lease"))
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        if (res.destroyed) return;
+      }
       if (preparation && url.pathname.endsWith("/info/refs")) {
         if (existsSync("/tmp/hold-preparation")) {
           writeFileSync("/tmp/seen-preparation", "waiting");

@@ -213,6 +213,7 @@ export async function remoteGit(
   RepositoryProbe & {
     headOid?: string;
     checkoutUpdated?: boolean;
+    publishCheckout?: () => Promise<void>;
     commitCheckout?: () => Promise<void>;
     rollbackCheckout?: () => Promise<void>;
   }
@@ -302,6 +303,7 @@ export async function remoteGit(
     }
     let headOid: string | undefined;
     let checkoutUpdated = false;
+    let candidate: { staging: string; target: string } | undefined;
     let swapped: SwappedCheckout | undefined;
     if (sync) {
       if (!branches.includes(sync.branch)) throw new GitFailure("branch");
@@ -338,7 +340,7 @@ export async function remoteGit(
             .trim();
           await rm(join(staging, ".git"), { recursive: true, force: true });
           await sanitizeCheckoutTree(staging);
-          swapped = await swapDirectory(staging, sync.checkoutDir);
+          candidate = { staging, target: sync.checkoutDir };
           checkoutUpdated = true;
         } catch (error) {
           await rm(staging, { recursive: true, force: true }).catch(
@@ -351,8 +353,23 @@ export async function remoteGit(
     return {
       headOid,
       checkoutUpdated,
-      commitCheckout: swapped?.commit,
-      rollbackCheckout: swapped?.rollback,
+      // The service publishes only after validating the lease, revision and
+      // permissions under the project lock. Failed candidates remain private.
+      ...(candidate && {
+        publishCheckout: async () => {
+          swapped = await swapDirectory(candidate.staging, candidate.target);
+        },
+        commitCheckout: async () => {
+          await swapped?.commit();
+        },
+        rollbackCheckout: async () => {
+          if (swapped) await swapped.rollback();
+          else
+            await rm(candidate.staging, { recursive: true, force: true }).catch(
+              () => undefined,
+            );
+        },
+      }),
       branches: branches.sort(),
       defaultBranch,
       empty: branches.length === 0,

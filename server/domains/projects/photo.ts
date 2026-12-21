@@ -1,8 +1,9 @@
+import { saveResourcePhoto, lockedPhoto } from "../clients/resource-photo";
 import type { ProjectFields } from "../../../shared/types/projects";
 import { updateProjectFields } from "./commands";
 import { currentOrganizationId, transaction } from "../../lib/database";
 import { recordDiagnostic } from "../audit/diagnostics";
-import { resolveLogoContent, runWithLogoFile } from "../../lib/file-storage";
+import { resolveLogoContent } from "../../lib/file-storage";
 import { fail } from "../../lib/security";
 import {
   readProject,
@@ -15,15 +16,9 @@ import {
 } from "./policy";
 export function readProjectPhoto(actorId: string, id: string) {
   return transaction(async (db) => {
-    await db.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
     const companyId = await currentOrganizationId(db);
+    const row = await lockedPhoto(db, "projects", id);
     await readProject(db, actorId, id);
-    const row = (
-      await db.query<{ storedOnDisk: boolean; content: Buffer | null }>(
-        'SELECT stored_on_disk AS "storedOnDisk", content FROM forgia_project_photo WHERE project_id=$1',
-        [id],
-      )
-    ).rows[0];
     const resolved = await resolveLogoContent(
       companyId,
       "projects",
@@ -58,7 +53,7 @@ export function writeProjectPhoto(
   content: Buffer | null,
   fields?: ProjectFields,
 ) {
-  return runWithLogoFile("projects", id, content, (writeLogo) =>
+  return saveResourcePhoto("projects", id, content, (writeLogo) =>
     transaction(async (db) => {
       await lockProjects(db);
       const company = await currentOrganizationId(db);
@@ -67,18 +62,7 @@ export function writeProjectPhoto(
       assertProjectEditable(project);
       assertProjectRevision(project.revision, revision);
       if (fields) await updateProjectFields(db, actorId, id, fields);
-      if (content) {
-        await writeLogo(company);
-        await db.query(
-          "INSERT INTO forgia_project_photo(project_id,content,stored_on_disk) VALUES($1,NULL,true) ON CONFLICT(project_id) DO UPDATE SET content=NULL,stored_on_disk=true",
-          [id],
-        );
-      } else {
-        await writeLogo(company);
-        await db.query("DELETE FROM forgia_project_photo WHERE project_id=$1", [
-          id,
-        ]);
-      }
+      await writeLogo(db, company);
       await bumpProject(db, id);
       await projectAudit(
         db,

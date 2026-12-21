@@ -1,4 +1,9 @@
-import { getRootDatabase, getSchedulerOrganization } from "../../lib/database";
+import {
+  getRootDatabase,
+  getSchedulerOrganization,
+  transaction,
+} from "../../lib/database";
+import { pruneLogoFiles } from "../../lib/file-storage";
 import { getConfig } from "../../lib/config";
 import {
   dueOrganizations,
@@ -31,6 +36,41 @@ export async function runHousekeeping() {
         org.schema_name,
         org.database_key,
       );
+      await transaction(async (client) => {
+        // An upload may have already staged its file without committing the
+        // new pointer. Skip a busy row and leave it to the next sweep.
+        const {
+          rows: [photo],
+        } = await client.query<{ file_id: string | null; has_photo: boolean }>(
+          "SELECT file_id,has_photo FROM forgia_organization_photo WHERE id=1 FOR UPDATE SKIP LOCKED",
+        );
+        if (!photo) return;
+        const keep = new Set<string>();
+        if (photo.has_photo)
+          keep.add(
+            photo.file_id
+              ? `organization-${photo.file_id}.enc`
+              : "organization.enc",
+          );
+        await pruneLogoFiles(org.id, "organization", keep);
+        for (const [kind, sql] of [
+          [
+            "projects",
+            "SELECT coalesce(file_id,project_id) AS id FROM forgia_project_photo WHERE stored_on_disk",
+          ],
+          [
+            "clients",
+            "SELECT coalesce(file_id,client_id) AS id FROM forgia_client_photo WHERE stored_on_disk",
+          ],
+        ] as const) {
+          const { rows } = await client.query<{ id: string }>(sql);
+          await pruneLogoFiles(
+            org.id,
+            kind,
+            new Set(rows.map((r) => r.id + ".enc")),
+          );
+        }
+      }, db);
       if (days !== null)
         await db.query(
           "DELETE FROM forgia_audit WHERE created_at<now()-make_interval(days=>$1)",

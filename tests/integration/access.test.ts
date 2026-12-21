@@ -1,10 +1,17 @@
+import {
+  verifyInterruptedLogos,
+  verifyResourceCrash,
+} from "./api/logo-recovery";
 import { mailLinks, tokenOf } from "../support/test-mail";
 import sharp from "sharp";
 import {
   verifyLogo,
   verifyOrganizationLogoConflict,
 } from "./browser/access-logos";
-import { integrationExec } from "../support/integration-container";
+import {
+  integrationExec,
+  upgradeIntegration,
+} from "../support/integration-container";
 import assert from "node:assert/strict";
 import test from "node:test";
 import pg from "pg";
@@ -962,6 +969,32 @@ test(
         type + " logo crop, replacement, cancellation and confirmed deletion",
         () => verifyLogo(page, "/" + type + "/" + id),
       );
+    for (const [kind, id] of [
+      ["clients", clientId],
+      ["projects", projectId],
+    ] as const) {
+      await scenario(
+        kind +
+          " logo survives a crash during replacement and concurrent updates",
+        async () => {
+          const color = (background: string) =>
+            sharp({
+              create: { width: 24, height: 24, channels: 3, background },
+            })
+              .png()
+              .toBuffer();
+          await verifyResourceCrash(
+            db,
+            org,
+            kind,
+            id,
+            api,
+            await color("#773311"),
+            await color("#336699"),
+          );
+        },
+      );
+    }
     await scenario(
       "A stale organization logo draft cannot overwrite a concurrent upload",
       () => verifyOrganizationLogoConflict(page, otherAdmin, org),
@@ -1026,6 +1059,17 @@ test(
           ).status(),
           403,
         );
+        const malformed = await api.put(url, {
+          headers: {
+            ...headers,
+            "content-type": "multipart/form-data; boundary=broken",
+          },
+          data: Buffer.from(
+            '--broken\r\nContent-Disposition: form-data; name="logo"\r\n\r\ntruncated',
+          ),
+        });
+        assert.equal(malformed.status(), 400);
+        assert.deepEqual(await read(), expected);
         assert.equal((await change(Buffer.from("invalid"))).status(), 400);
         assert.deepEqual(await read(), expected);
         // Simulate an unavailable volume in the isolated application container.
@@ -1055,6 +1099,10 @@ test(
             "DROP TRIGGER reject_logo_commit ON organization_default.forgia_organization_photo; DROP FUNCTION organization_default.reject_logo_commit()",
           );
         }
+        await verifyInterruptedLogos(db, org, logoDir, () =>
+          change(replacement),
+        );
+        assert.deepEqual(await read(), expected);
         assert.equal((await remove()).status(), 200);
         assert.equal((await directory()).name, profile.name);
         assert.equal((await directory()).revision, before.revision + 1);
@@ -1063,6 +1111,99 @@ test(
           profile.description,
         );
         assert.equal((await api.get(path)).status(), 404);
+      },
+    );
+    await scenario(
+      "The shipped migrator preserves a pre-077 organization, its logo and both sessions across a web restart",
+      async () => {
+        const photo = members(org).replace("/members", "/photo");
+        const expected = (await get("/api/organizations")).find(
+          (item: { id: string }) => item.id === org,
+        );
+        const legacy = await sharp({
+          create: { width: 40, height: 40, channels: 3, background: "#60aabb" },
+        })
+          .png()
+          .toBuffer();
+        await upgradeIntegration(async () => {
+          await db.query(
+            "UPDATE organization_default.forgia_organization_photo SET content=$1,has_photo=true WHERE id=1",
+            [legacy],
+          );
+          for (const kind of ["client", "project"]) {
+            const set = await db.query(
+              `UPDATE organization_default.forgia_${kind}_photo SET content=$1,stored_on_disk=false WHERE ${kind}_id=$2`,
+              [legacy, kind === "client" ? clientId : projectId],
+            );
+            assert.equal(set.rowCount, 1);
+          }
+          await db.query(`BEGIN;
+          ALTER TABLE organization_default.forgia_organization_photo DROP COLUMN file_id;
+          ALTER TABLE organization_default.forgia_client_photo DROP COLUMN file_id;
+          ALTER TABLE organization_default.forgia_project_photo DROP COLUMN file_id;
+          DELETE FROM organization_default.forgia_migration WHERE name IN ('077_organization_logo_version.sql','078_resource_logo_version.sql');
+          UPDATE public.forgia_organization SET schema_version='prior' WHERE schema_name='organization_default';
+          COMMIT`);
+        });
+        await expect
+          .poll(
+            async () =>
+              (await api.get("/api/health").catch(() => null))?.status(),
+            { timeout: 20000 },
+          )
+          .toBe(200);
+        assert.equal(
+          (
+            await db.query(
+              "SELECT count(*)::int AS n FROM organization_default.forgia_migration WHERE name IN ('077_organization_logo_version.sql','078_resource_logo_version.sql')",
+            )
+          ).rows[0].n,
+          2,
+        );
+        for (const [kind, id] of [
+          ["clients", clientId],
+          ["projects", projectId],
+        ]) {
+          const path = "/api/" + kind + "/" + id;
+          assert.deepEqual(
+            await (await otherAdmin.get(path + "/photo")).body(),
+            legacy,
+          );
+          const revision = (await get(path)).revision;
+          assert.equal(
+            (
+              await api.put(path + "/photo?revision=" + revision, {
+                headers: { ...headers, "content-type": "image/png" },
+                data: legacy,
+              })
+            ).status(),
+            200,
+          );
+          assert.equal((await get(path)).revision, revision + 1);
+          assert.equal((await otherAdmin.get(path + "/photo")).status(), 200);
+        }
+        assert.deepEqual(await (await otherAdmin.get(photo)).body(), legacy);
+        const after = (await get("/api/organizations")).find(
+          (item: { id: string }) => item.id === org,
+        );
+        assert.equal(after.name, expected.name);
+        assert.equal(after.revision, expected.revision);
+        const update = await api.put(photo + "?revision=" + after.revision, {
+          headers: { ...headers, "content-type": "image/png" },
+          data: legacy,
+        });
+        assert.equal(update.status(), 200);
+        const stored = (
+          await db.query(
+            "SELECT content,file_id,revision FROM organization_default.forgia_organization_photo WHERE id=1",
+          )
+        ).rows[0];
+        assert.equal(stored.content, null);
+        assert.ok(stored.file_id);
+        assert.equal(stored.revision, after.revision + 1);
+        const current = await otherAdmin.get(photo);
+        assert.equal(current.status(), 200);
+        assert.equal((await sharp(await current.body()).metadata()).width, 40);
       },
     );
     await diagnostics.assertClean();

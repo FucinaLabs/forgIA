@@ -160,11 +160,14 @@ export async function addInterviewAttachment(
     }, database);
   } catch (error) {
     if (writtenFile) {
-      await deleteEncryptedAttachmentFile(
+      // Lost COMMIT acknowledgement or a concurrent idempotent request.
+      // Leave the file for housekeeping if the database is unavailable.
+      await removeUnreferencedAttachment(
+        database,
         writtenFile.companyId,
         writtenFile.interviewId,
         writtenFile.attachmentId,
-      );
+      ).catch(() => undefined);
     }
     throw error;
   }
@@ -224,7 +227,12 @@ export async function removeInterviewAttachment(
     );
     return company;
   }, database);
-  await deleteEncryptedAttachmentFile(companyId, interviewId, attachmentId);
+  await removeUnreferencedAttachment(
+    database,
+    companyId,
+    interviewId,
+    attachmentId,
+  );
   return listInterviewAttachmentsInScope(actor, projectId, interviewId);
 }
 
@@ -391,6 +399,7 @@ async function migrateLegacyAttachments(database: pg.Pool, companyId: string) {
   ).rows;
   for (const row of legacy) {
     await transaction(async (db) => {
+      await lockProjects(db);
       const locked = (
         await db.query<{
           kind: "image" | "text";
@@ -511,6 +520,9 @@ async function migrateLegacyLogos(database: pg.Pool, companyId: string) {
           )
         ).rows[0];
         if (!locked) return;
+        await db.query(
+          "SELECT id FROM forgia_organization_photo WHERE id=1 FOR SHARE",
+        );
         await writeEncryptedLogoFile(
           companyId,
           target.kind,
@@ -531,7 +543,33 @@ const UUID_DIR_RE =
 const ORPHAN_GRACE_MS = 24 * 60 * 60 * 1000;
 const STAGING_LEFTOVER_RE = /^\.(?:tmp|bak)-[0-9a-f-]{36}$/i;
 
-async function sweepStaleStagingFiles(dirPath: string, now: number) {
+// Request IDs are reusable after rollback or deletion. A late cleanup must
+// never unlink a replacement between its write and its database commit.
+async function removeUnreferencedAttachment(
+  database: pg.Pool,
+  companyId: string,
+  interviewId: string,
+  id: string,
+) {
+  await transaction(async (db) => {
+    await lockProjects(db);
+    const live = await db.query(
+      "SELECT 1 FROM forgia_interview_attachment WHERE interview_id=$1 AND id=$2",
+      [interviewId, id],
+    );
+    if (!live.rowCount)
+      await deleteEncryptedAttachmentFile(companyId, interviewId, id);
+  }, database);
+}
+
+async function sweepStaleFiles(
+  database: pg.Pool,
+  companyId: string,
+  interviewId: string,
+  dirPath: string,
+  now: number,
+  live: ReadonlySet<string>,
+) {
   let dir: Awaited<ReturnType<typeof opendir>>;
   try {
     dir = await opendir(dirPath);
@@ -539,11 +577,22 @@ async function sweepStaleStagingFiles(dirPath: string, now: number) {
     return;
   }
   for await (const entry of dir) {
-    if (!entry.isFile() || !STAGING_LEFTOVER_RE.test(entry.name)) continue;
+    if (!entry.isFile()) continue;
+    const id = entry.name.endsWith(".enc") ? entry.name.slice(0, -4) : "";
+    if (live.has(interviewId + ":" + id)) continue;
+    if (!UUID_DIR_RE.test(id) && !STAGING_LEFTOVER_RE.test(entry.name))
+      continue;
     const full = join(dirPath, entry.name);
     const info = await lstat(full).catch(() => null);
     if (info && now - info.mtimeMs >= ORPHAN_GRACE_MS) {
-      await rm(full, { force: true }).catch(() => undefined);
+      if (id)
+        await removeUnreferencedAttachment(
+          database,
+          companyId,
+          interviewId,
+          id,
+        );
+      else await rm(full, { force: true }).catch(() => undefined);
     }
   }
 }
@@ -554,18 +603,6 @@ async function cleanupOrphanAttachmentDirs(
 ) {
   if (!UUID_DIR_RE.test(companyId)) return;
   const now = Date.now();
-  await sweepStaleStagingFiles(
-    join(getConfig().filesDir, "logos", companyId),
-    now,
-  );
-  await sweepStaleStagingFiles(
-    join(getConfig().filesDir, "logos", companyId, "clients"),
-    now,
-  );
-  await sweepStaleStagingFiles(
-    join(getConfig().filesDir, "logos", companyId, "projects"),
-    now,
-  );
   const orgDir = join(getConfig().filesDir, "interviews", companyId);
   let dir: Awaited<ReturnType<typeof opendir>>;
   try {
@@ -587,13 +624,28 @@ async function cleanupOrphanAttachmentDirs(
         )
       ).rows.map((r) => r.id),
     );
+    const live = new Set(
+      (
+        await database.query<{ id: string; owner: string }>(
+          "SELECT id::text,interview_id::text AS owner FROM forgia_interview_attachment WHERE interview_id=ANY($1::uuid[])",
+          [batch],
+        )
+      ).rows.map((r) => r.owner + ":" + r.id),
+    );
     for (const id of batch) {
       if (removed >= 100) break;
       if (!existing.has(id)) {
         await deleteEncryptedInterviewDir(companyId, id);
         removed++;
       } else {
-        await sweepStaleStagingFiles(join(orgDir, id), now);
+        await sweepStaleFiles(
+          database,
+          companyId,
+          id,
+          join(orgDir, id),
+          now,
+          live,
+        );
       }
     }
     batch = [];
@@ -641,7 +693,12 @@ async function cleanupOrganizationInterviews(
     )
   ).rows;
   for (const item of removedAttachments) {
-    await deleteEncryptedAttachmentFile(companyId, item.interviewId, item.id);
+    await removeUnreferencedAttachment(
+      database,
+      companyId,
+      item.interviewId,
+      item.id,
+    );
   }
   const removedPublished = (
     await database.query<{ id: string }>(

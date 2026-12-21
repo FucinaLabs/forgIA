@@ -62,6 +62,7 @@ export function configureOrganizationMigrations(
     "074_work_triggers.sql",
     "076_implementation_preparation.sql",
     "077_organization_logo_version.sql",
+    "078_resource_logo_version.sql",
   ]);
   expectedBusinessMigrations = companyNames.size;
   const installationNames = new Set([

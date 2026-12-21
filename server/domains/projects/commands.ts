@@ -1,3 +1,4 @@
+import { lockedPhoto } from "../clients/resource-photo";
 import type pg from "pg";
 import { currentOrganizationId } from "../../lib/database";
 import { randomUUID } from "node:crypto";
@@ -126,7 +127,9 @@ export async function changeProjectState(
   action: "archive" | "reactivate" | "delete" | "restore" | "purge",
   revision: number,
 ) {
-  let cleanup: { companyId: string; interviewIds: string[] } | undefined;
+  let cleanup:
+    | { companyId: string; fileId?: string | null; interviewIds: string[] }
+    | undefined;
   const result = await transaction(async (db) => {
     await lockProjects(db);
     const project = await readProject(db, actorId, id);
@@ -173,7 +176,11 @@ export async function changeProjectState(
           [id],
         )
       ).rows.map((row) => row.id);
-      cleanup = { companyId, interviewIds };
+      cleanup = {
+        companyId,
+        interviewIds,
+        fileId: (await lockedPhoto(db, "projects", id))?.fileId,
+      };
       await db.query("DELETE FROM forgia_project WHERE id = $1", [id]);
     } else {
       const assignment = {
@@ -197,7 +204,12 @@ export async function changeProjectState(
   });
   if (cleanup) {
     await removeProjectCheckouts(cleanup.companyId, id).catch(() => undefined);
-    await deleteEncryptedLogoFile(cleanup.companyId, "projects", id);
+    await deleteEncryptedLogoFile(
+      cleanup.companyId,
+      "projects",
+      id,
+      cleanup.fileId,
+    );
     for (const interviewId of cleanup.interviewIds) {
       await releaseRuntimeSession(interviewId).catch(() => undefined);
       await deleteEncryptedInterviewDir(cleanup.companyId, interviewId);

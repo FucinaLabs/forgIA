@@ -152,6 +152,13 @@ async function runKeyRotationAndStorageSubprocess(input: {
       await writeFile(freshTmp, "fresh");
       await utimes(staleTmp, oldTime, oldTime);
       await utimes(staleBak, oldTime, oldTime);
+      const valid = randomUUID(), abandoned = randomUUID(), recent = randomUUID();
+      const encrypted = id => join(targetLiveDir, id+".enc");
+      for(const id of [valid,abandoned,recent]){
+        await writeEncryptedAttachmentFile(orgId,liveIds[0],id,Buffer.from("data"));
+        if(id!==recent) await utimes(encrypted(id),oldTime,oldTime);
+      }
+      await db.query("INSERT INTO forgia_interview_attachment(id,interview_id,kind,name,mime_type,size_bytes,stored_on_disk) VALUES($1,$2,'text','data.txt','text/plain',4,true)",[valid,liveIds[0]]);
       await utimes(targetLiveDir, oldTime, oldTime);
 
       await cleanupExpiredInterviews();
@@ -162,6 +169,9 @@ async function runKeyRotationAndStorageSubprocess(input: {
       await assert.rejects(() => access(staleTmp));
       await assert.rejects(() => access(staleBak));
       await access(freshTmp);
+      await access(encrypted(valid));
+      await access(encrypted(recent));
+      await assert.rejects(access(encrypted(abandoned)),{code:"ENOENT"});
       for (const id of liveIds) {
         await access(join(orgInterviewsDir, id));
       }

@@ -53,3 +53,29 @@ export function integrationFault(action: "pause" | "unpause" | "restart") {
     { stdio: "pipe", timeout: 20000 },
   );
 }
+
+// Bring down only the disposable web process while reconstructing the
+// pre-upgrade schema. Exercise the exact migrator shipped with its image.
+export async function upgradeIntegration(prepare: () => Promise<void>) {
+  const compose = (...args: string[]) =>
+    execFileSync(
+      "docker",
+      [
+        "compose",
+        "--project-directory",
+        ".",
+        "--env-file",
+        "/dev/null",
+        "-p",
+        isolatedProject(),
+        "-f",
+        "tests/compose/integration.yaml",
+        ...args,
+      ],
+      { stdio: "pipe", timeout: 60000 },
+    );
+  compose("stop", "--timeout", "2", "forgia");
+  await prepare();
+  compose("run", "--rm", "--no-deps", "migrator");
+  compose("start", "forgia");
+}

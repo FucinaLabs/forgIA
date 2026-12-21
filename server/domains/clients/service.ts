@@ -1,9 +1,9 @@
+import { saveResourcePhoto, lockedPhoto } from "./resource-photo";
 import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import {
   deleteEncryptedLogoFile,
   resolveLogoContent,
-  runWithLogoFile,
 } from "../../lib/file-storage";
 import {
   clientCapabilityIds,
@@ -191,6 +191,7 @@ export async function changeClientState(
   revision: number,
 ) {
   let purgedCompanyId: string | undefined;
+  let retired: string | null | undefined;
   const result = await transaction(async (db) => {
     await lock(db, id);
     const client = await readClient(db, actorId, id);
@@ -218,6 +219,7 @@ export async function changeClientState(
       );
     if (action === "purge") {
       purgedCompanyId = await currentOrganizationId(db);
+      retired = (await lockedPhoto(db, "clients", id))?.fileId;
       await db.query("DELETE FROM forgia_client WHERE id = $1", [id]);
     } else
       await db.query(
@@ -233,7 +235,7 @@ export async function changeClientState(
     return { updated: true };
   });
   if (purgedCompanyId) {
-    await deleteEncryptedLogoFile(purgedCompanyId, "clients", id);
+    await deleteEncryptedLogoFile(purgedCompanyId, "clients", id, retired);
   }
   return result;
 }
@@ -410,7 +412,7 @@ export function writeClientPhoto(
   revision: number,
   content: Buffer | null,
 ) {
-  return runWithLogoFile("clients", id, content, (writeLogo) =>
+  return saveResourcePhoto("clients", id, content, (writeLogo) =>
     transaction(async (db) => {
       await lock(db, id);
       const company = await currentOrganizationId(db);
@@ -419,18 +421,7 @@ export function writeClientPhoto(
       assertRevision(client.revision, revision);
       if (client.deletedAt)
         fail(409, "Ripristina il cliente prima di modificarlo.");
-      if (content) {
-        await writeLogo(company);
-        await db.query(
-          "INSERT INTO forgia_client_photo(client_id,content,stored_on_disk) VALUES($1,NULL,true) ON CONFLICT(client_id) DO UPDATE SET content=NULL,stored_on_disk=true",
-          [id],
-        );
-      } else {
-        await writeLogo(company);
-        await db.query("DELETE FROM forgia_client_photo WHERE client_id=$1", [
-          id,
-        ]);
-      }
+      await writeLogo(db, company);
       await db.query(
         "UPDATE forgia_client SET revision=revision+1 WHERE id=$1",
         [id],
@@ -447,15 +438,9 @@ export function writeClientPhoto(
 }
 export function readClientPhoto(actorId: string, id: string) {
   return transaction(async (db) => {
-    await db.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
     const companyId = await currentOrganizationId(db);
+    const row = await lockedPhoto(db, "clients", id);
     await readClient(db, actorId, id);
-    const row = (
-      await db.query<{ storedOnDisk: boolean; content: Buffer | null }>(
-        'SELECT stored_on_disk AS "storedOnDisk", content FROM forgia_client_photo WHERE client_id=$1',
-        [id],
-      )
-    ).rows[0];
     const resolved = await resolveLogoContent(
       companyId,
       "clients",

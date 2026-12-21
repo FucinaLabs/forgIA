@@ -81,7 +81,10 @@ test("Checkout sweep preserves live, recent, symlinked and recoverable resources
   const missing = "00000000-0000-4000-8000-000000000004";
   const backup = ".backup-00000000-0000-4000-8000-000000000005";
   const stage = ".staging-00000000-0000-4000-8000-000000000006";
+  const realStage = await mkdtemp(join(directory, ".staging-"));
   const old = new Date(Date.now() - 3 * 86400000);
+  await utimes(realStage, old, old);
+  const recentStage = await mkdtemp(join(directory, ".staging-"));
   for (const id of [live, orphan, recent, backup, stage]) {
     await mkdir(join(directory, id));
     await writeFile(join(directory, id, "source.ts"), "source");
@@ -94,8 +97,10 @@ test("Checkout sweep preserves live, recent, symlinked and recoverable resources
       new Set([live, "00000000-0000-4000-8000-000000000007"]),
       100,
     ),
-    2,
+    3,
   );
+  await assert.rejects(access(realStage), { code: "ENOENT" });
+  await access(recentStage);
   await access(join(directory, live, "source.ts"));
   await access(join(directory, recent, "source.ts"));
   await access(join(directory, backup, "source.ts"));

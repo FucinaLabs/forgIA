@@ -8,7 +8,12 @@ import {
 import { getConfig } from "../../lib/config";
 import { lockProjects } from "../projects/policy";
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
-const temporary = /^\.(?:staging|backup)-[a-f0-9-]{36}$/;
+// mkdtemp appends six alphanumeric characters. Older staging paths
+// and rollback directories use UUIDs.
+const temporary = (name: string) =>
+  /^\.staging-[A-Za-z0-9]{6}$/.test(name) ||
+  (/^\.(?:staging|backup)-/.test(name) &&
+    uuid.test(name.slice(name.indexOf("-") + 1)));
 const GRACE_MS = 24 * 60 * 60 * 1000;
 
 export async function sweepProjectCheckouts(
@@ -30,7 +35,7 @@ export async function sweepProjectCheckouts(
   for await (const entry of await opendir(directory)) {
     if (removed >= budget) break;
     if (!entry.isDirectory() || live.has(entry.name)) continue;
-    if (!uuid.test(entry.name) && !temporary.test(entry.name)) continue;
+    if (!uuid.test(entry.name) && !temporary(entry.name)) continue;
     // A backup may be the only recoverable copy after a process crash.
     if (entry.name.startsWith(".backup-") && missingLiveCheckout) continue;
     const path = join(directory, entry.name);

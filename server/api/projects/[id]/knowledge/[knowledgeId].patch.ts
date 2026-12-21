@@ -1,4 +1,4 @@
-import { getRouterParam } from "h3";
+import { getHeader, getRouterParam } from "h3";
 import { z } from "zod";
 import { projectKnowledgePatchSchema } from "../../../../../shared/schemas/knowledge";
 import { projectId } from "../../../../domains/projects/http";
@@ -11,5 +11,11 @@ export default defineEventHandler(async (event) => {
   const id = z.uuid().safeParse(getRouterParam(event, "knowledgeId"));
   if (!id.success) fail(404, "Documento knowledge non trovato.");
   const input = await body(event, projectKnowledgePatchSchema, 256 * 1024);
-  return updateProjectKnowledge(actor.id, projectId(event), id.data, input);
+  return updateProjectKnowledge(
+    actor.id,
+    projectId(event),
+    id.data,
+    input,
+    getHeader(event, "x-forgia-knowledge-version"),
+  );
 });

@@ -11,5 +11,6 @@ export default defineEventHandler(async (event) => {
   return deleteOrganizationKnowledge(
     actor.id,
     parseOrganizationKnowledgeId(getRouterParam(event, "knowledgeId")),
+    getHeader(event, "x-forgia-knowledge-version"),
   );
 });

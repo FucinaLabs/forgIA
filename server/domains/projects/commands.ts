@@ -1,8 +1,10 @@
+import type pg from "pg";
 import { currentOrganizationId } from "../../lib/database";
 import { randomUUID } from "node:crypto";
 import { transaction } from "../../lib/database";
 import { fail } from "../../lib/security";
 import type {
+  ProjectFields,
   ProjectCreateInput,
   ProjectUpdateInput,
 } from "../../../shared/types/projects";
@@ -61,27 +63,35 @@ export function createProject(actorId: string, input: ProjectCreateInput) {
     }),
   );
 }
+export async function updateProjectFields(
+  db: pg.PoolClient,
+  actorId: string,
+  id: string,
+  input: ProjectFields,
+) {
+  await uniqueProjectName(() =>
+    db.query(
+      "UPDATE forgia_project SET name = $2, description = $3 WHERE id = $1",
+      [id, input.name, input.description],
+    ),
+  );
+  await projectAudit(db, actorId, "project.updated", id);
+}
 export function updateProject(
   actorId: string,
   id: string,
   input: ProjectUpdateInput,
 ) {
-  return uniqueProjectName(() =>
-    transaction(async (db) => {
-      await lockProjects(db);
-      const project = await readProject(db, actorId, id);
-      assertProjectCapability(project, "project.update");
-      assertProjectEditable(project);
-      assertProjectRevision(project.revision, input.revision);
-      await db.query(
-        "UPDATE forgia_project SET name = $2, description = $3 WHERE id = $1",
-        [id, input.name, input.description],
-      );
-      await bumpProject(db, id);
-      await projectAudit(db, actorId, "project.updated", id);
-      return { updated: true };
-    }),
-  );
+  return transaction(async (db) => {
+    await lockProjects(db);
+    const project = await readProject(db, actorId, id);
+    assertProjectCapability(project, "project.update");
+    assertProjectEditable(project);
+    assertProjectRevision(project.revision, input.revision);
+    await updateProjectFields(db, actorId, id, input);
+    await bumpProject(db, id);
+    return { updated: true };
+  });
 }
 export function transferProject(
   actorId: string,

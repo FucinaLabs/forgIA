@@ -84,7 +84,16 @@ const title = computed(() =>
         ? tx("Nomina amministratore del progetto")
         : tx("Revoca amministratore del progetto"),
 );
+watch(
+  () => state.email,
+  () => {
+    found.value = null;
+    searched.value = false;
+    lookup.error.value = "";
+  },
+);
 async function search() {
+  const email = state.email;
   searched.value = false;
   found.value = null;
   const result = await lookup.run(() =>
@@ -93,7 +102,7 @@ async function search() {
       { method: "POST", body: projectLookupSchema.parse(state), retry: 0 },
     ),
   );
-  if (result) {
+  if (result && addingPerson.value && state.email === email) {
     searched.value = true;
     found.value = result.person;
   }

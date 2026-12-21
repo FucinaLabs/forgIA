@@ -250,6 +250,7 @@ export async function updateOrganizationKnowledge(
     content?: string;
     enabled?: boolean;
   },
+  expectedVersion?: string,
 ): Promise<OrganizationKnowledgeItem> {
   return transaction(async (db) => {
     await lockProjects(db);
@@ -261,6 +262,8 @@ export async function updateOrganizationKnowledge(
       ])
     ).rows[0];
     if (!existing) fail(404, notFoundMessage);
+    if (expectedVersion !== undefined && existing.updatedAt !== expectedVersion)
+      fail(409, "I dati sono stati modificati. Aggiorna la pagina e riprova.");
 
     const next = {
       title: input.title ?? existing.title,
@@ -288,7 +291,7 @@ export async function updateOrganizationKnowledge(
       const row = (
         await db.query<KnowledgeRow>(
           `UPDATE forgia_organization_knowledge
-           SET title = $2, category = $3, content = NULL, content_encrypted = $4, byte_length = $5, enabled = $6, updated_by = $7, updated_at = now()
+           SET title = $2, category = $3, content = NULL, content_encrypted = $4, byte_length = $5, enabled = $6, updated_by = $7, updated_at = greatest(clock_timestamp(), updated_at + interval '1 microsecond')
            WHERE id = $1
            RETURNING id::text, title, category, content,
              content_encrypted AS "contentEncrypted", byte_length AS "byteLength", enabled,
@@ -316,10 +319,24 @@ export async function updateOrganizationKnowledge(
 export async function deleteOrganizationKnowledge(
   actorId: string,
   knowledgeId: string,
+  expectedVersion?: string,
 ): Promise<{ deleted: true }> {
   return transaction(async (db) => {
     await lockProjects(db);
     await assertOrganizationAdmin(db, actorId);
+    if (expectedVersion !== undefined) {
+      const current = (
+        await db.query<{ version: string }>(
+          "SELECT updated_at::text AS version FROM forgia_organization_knowledge WHERE id = $1",
+          [knowledgeId],
+        )
+      ).rows[0];
+      if (current && current.version !== expectedVersion)
+        fail(
+          409,
+          "I dati sono stati modificati. Aggiorna la pagina e riprova.",
+        );
+    }
     const result = await db.query(
       "DELETE FROM forgia_organization_knowledge WHERE id = $1",
       [knowledgeId],

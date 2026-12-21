@@ -1,3 +1,5 @@
+import type { ProjectFields } from "../../../shared/types/projects";
+import { updateProjectFields } from "./commands";
 import { currentOrganizationId, transaction } from "../../lib/database";
 import { recordDiagnostic } from "../audit/diagnostics";
 import { resolveLogoContent, runWithLogoFile } from "../../lib/file-storage";
@@ -54,6 +56,7 @@ export function writeProjectPhoto(
   id: string,
   revision: number,
   content: Buffer | null,
+  fields?: ProjectFields,
 ) {
   return runWithLogoFile("projects", id, content, (writeLogo) =>
     transaction(async (db) => {
@@ -63,6 +66,7 @@ export function writeProjectPhoto(
       assertProjectCapability(project, "project.update");
       assertProjectEditable(project);
       assertProjectRevision(project.revision, revision);
+      if (fields) await updateProjectFields(db, actorId, id, fields);
       if (content) {
         await writeLogo(company);
         await db.query(

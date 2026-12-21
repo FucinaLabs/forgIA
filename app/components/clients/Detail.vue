@@ -59,9 +59,16 @@ const primaryAction = computed(() => {
 const title = computed(() =>
   section.value === "projects" ? tx("Progetti") : tx("Panoramica"),
 );
+async function createProject() {
+  if (section.value !== "projects") {
+    await router.push({ hash: "#projects" });
+    await nextTick();
+  }
+  projectList.value?.openCreate();
+}
 function runPrimaryAction() {
   if (primaryAction.value === "edit") edit(true);
-  else if (primaryAction.value === "create") projectList.value?.openCreate();
+  else if (primaryAction.value === "create") void createProject();
   else if (primaryAction.value === "restore") confirm("restore");
 }
 const actions = computed(() => {
@@ -75,7 +82,7 @@ const actions = computed(() => {
           {
             label: tx("Nuovo progetto"),
             icon: "i-lucide-plus",
-            onSelect: () => projectList.value?.openCreate(),
+            onSelect: () => void createProject(),
           },
         ]
       : []),

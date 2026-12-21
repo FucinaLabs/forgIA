@@ -76,9 +76,7 @@ const command = useProjectCommand(toRef(props, "id"));
 const editing = ref(false);
 const logoBusy = ref(false);
 const logoError = ref("");
-const request = useOrganizationFetch();
-const scope = useOrganizationScope();
-const { $queryClient } = useNuxtApp();
+const resources = useResourceContext();
 const editRevision = ref(0);
 const transferring = ref(false);
 const destination = ref("");
@@ -153,36 +151,39 @@ async function save(input: ProjectFields, logo?: File | null) {
   if (logoBusy.value) return;
   logoBusy.value = true;
   logoError.value = "";
+  const revision = editRevision.value;
   try {
-    await command.mutateAsync({
-      kind: "update",
-      input: { ...input, revision: editRevision.value },
-    });
-    editRevision.value++;
-    if (logo !== undefined) {
-      await request(
-        `/api/projects/${props.id}/photo`,
-        logo === null
-          ? {
-              method: "DELETE",
-              body: { revision: editRevision.value },
-              retry: 0,
-            }
-          : {
-              method: "PUT",
-              query: { revision: editRevision.value },
-              body: logo,
-              headers: { "content-type": logo.type },
-              retry: 0,
-            },
-      );
-      editRevision.value++;
-      await $queryClient.invalidateQueries({ queryKey: ["projects", scope] });
-      await refetch();
+    if (logo === undefined) {
+      await command.mutateAsync({
+        kind: "update",
+        input: { ...input, revision },
+      });
+    } else {
+      const url = `/api/projects/${props.id}/photo`;
+      if (logo === null) {
+        await resources.request(url, {
+          method: "DELETE",
+          body: { revision, fields: input },
+          retry: 0,
+        });
+      } else {
+        const body = new FormData();
+        body.set("name", input.name);
+        body.set("description", input.description);
+        body.set("logo", logo);
+        await resources.request(url, {
+          method: "PUT",
+          query: { revision },
+          body,
+          retry: 0,
+        });
+      }
+      await resources.invalidate();
     }
     editing.value = false;
   } catch (cause) {
     logoError.value = formatActionError(cause);
+    if (logo !== undefined) await resources.failed(cause);
   } finally {
     logoBusy.value = false;
   }

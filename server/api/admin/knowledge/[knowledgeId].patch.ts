@@ -10,5 +10,10 @@ export default defineEventHandler(async (event) => {
   const actor = await requireAdmin(event);
   const id = parseOrganizationKnowledgeId(getRouterParam(event, "knowledgeId"));
   const input = await body(event, organizationKnowledgePatchSchema, 256 * 1024);
-  return updateOrganizationKnowledge(actor.id, id, input);
+  return updateOrganizationKnowledge(
+    actor.id,
+    id,
+    input,
+    getHeader(event, "x-forgia-knowledge-version"),
+  );
 });

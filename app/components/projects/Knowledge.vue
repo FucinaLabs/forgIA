@@ -312,6 +312,8 @@ async function save() {
     if (editing.value) {
       await request(`${endpoint.value}/${editing.value.id}`, {
         method: "PATCH",
+        headers: { "x-forgia-knowledge-version": editing.value.updatedAt },
+        retry: 0,
         body: {
           title: form.title,
           category: form.category,
@@ -349,6 +351,8 @@ async function confirmDelete() {
   await action.run(async () => {
     await request(`${endpoint.value}/${target.id}`, {
       method: "DELETE",
+      headers: { "x-forgia-knowledge-version": target.updatedAt },
+      retry: 0,
     });
     deleting.value = null;
     notifications.show({

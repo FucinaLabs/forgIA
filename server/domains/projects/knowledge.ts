@@ -210,6 +210,7 @@ export async function updateProjectKnowledge(
     content?: string;
     enabled?: boolean;
   },
+  expectedVersion?: string,
 ): Promise<ProjectKnowledgeItem> {
   return transaction(async (db) => {
     await lockProjects(db);
@@ -225,6 +226,8 @@ export async function updateProjectKnowledge(
       )
     ).rows[0];
     if (!existing) fail(404, "Documento knowledge non trovato.");
+    if (expectedVersion !== undefined && existing.updatedAt !== expectedVersion)
+      fail(409, "I dati sono stati modificati. Aggiorna la pagina e riprova.");
 
     const nextTitle = input.title ?? existing.title;
     const nextCategory = input.category ?? existing.category;
@@ -259,7 +262,7 @@ export async function updateProjectKnowledge(
       const row = (
         await db.query<KnowledgeRow>(
           `UPDATE forgia_project_knowledge
-           SET title = $3, category = $4, content = NULL, content_encrypted = $5, byte_length = $6, enabled = $7, updated_by = $8, updated_at = now()
+           SET title = $3, category = $4, content = NULL, content_encrypted = $5, byte_length = $6, enabled = $7, updated_by = $8, updated_at = greatest(clock_timestamp(), updated_at + interval '1 microsecond')
            WHERE id = $1 AND project_id = $2
            RETURNING id::text, project_id::text AS "projectId", title, category, content,
              content_encrypted AS "contentEncrypted", byte_length AS "byteLength", enabled,
@@ -294,6 +297,7 @@ export async function deleteProjectKnowledge(
   actorId: string,
   projectId: string,
   knowledgeId: string,
+  expectedVersion?: string,
 ): Promise<{ deleted: true }> {
   return transaction(async (db) => {
     await lockProjects(db);
@@ -301,6 +305,19 @@ export async function deleteProjectKnowledge(
     assertProjectCapability(project, "project.update");
     assertProjectEditable(project);
 
+    if (expectedVersion !== undefined) {
+      const current = (
+        await db.query<{ version: string }>(
+          "SELECT updated_at::text AS version FROM forgia_project_knowledge WHERE id = $1 AND project_id = $2",
+          [knowledgeId, projectId],
+        )
+      ).rows[0];
+      if (current && current.version !== expectedVersion)
+        fail(
+          409,
+          "I dati sono stati modificati. Aggiorna la pagina e riprova.",
+        );
+    }
     const result = await db.query(
       `DELETE FROM forgia_project_knowledge WHERE id = $1 AND project_id = $2`,
       [knowledgeId, projectId],

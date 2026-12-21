@@ -4,6 +4,7 @@ import type { DropdownMenuItem } from "@nuxt/ui";
 import { aiOptions } from "~/queries/ai";
 import {
   aiLabels,
+  selectableAiModels,
   subscriptionProviderSchema,
   type AiConnection,
   type ApiKeyProvider,
@@ -65,7 +66,7 @@ const rows = computed(() => [
     url: "",
     connections: null,
     model:
-      item.models.find((model) => model.id === item.model)?.name ||
+      selectableAiModels(item).find((model) => model.id === item.model)?.name ||
       tx("Da configurare"),
     isDefault: item.isDefault,
     hasCredential: true,

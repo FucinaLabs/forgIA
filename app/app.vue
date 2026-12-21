@@ -16,6 +16,11 @@ const rootStyle = computed(() =>
     .join(";"),
 );
 const notifications = useAppNotification();
+const route = useRoute();
+// Keep the right-hand interview editor and its bottom actions accessible.
+const notificationPosition = computed(() =>
+  route.query.interview ? "bottom-left" : "bottom-right",
+);
 const identity = useState<import("#shared/types/identity").Identity | null>(
   "identity",
 );
@@ -45,7 +50,7 @@ useHead(() => ({
 <template>
   <UApp
     :locale="locale === 'en' ? en : it"
-    :toaster="{ position: 'bottom-right', duration: 6000, max: 3 }"
+    :toaster="{ position: notificationPosition, duration: 6000, max: 3 }"
   >
     <NuxtRouteAnnouncer />
     <AppShell><NuxtPage /></AppShell>

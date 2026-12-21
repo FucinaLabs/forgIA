@@ -884,11 +884,26 @@ test(
                 ? /fixture-other.*Original fixture description/
                 : /fixture-other.*Jira fixture description/,
             );
+            // Reproduce an error notification still present over the Jira
+            // editor. The primary action must work before the toast expires.
+            const notification = page
+              .locator(".forgia-notification-error")
+              .last();
+            if (!split) {
+              await chat.locator('input[type="file"]').setInputFiles({
+                name: "empty.txt",
+                mimeType: "text/plain",
+                buffer: Buffer.alloc(0),
+              });
+              await expect(notification).toBeVisible();
+            }
             await button(chat, "Genera proposta").click();
             await expect(title).toHaveValue("Proposta iniziale");
             if (split) await removeFirst();
             await title.fill("Changed existing issue");
+            if (!split) await expect(notification).toBeVisible();
             await button(chat, "Aggiorna ticket").click();
+            if (!split) await expect(notification).toBeVisible();
             const confirm = dialog("Conferma aggiornamento");
             if (split) await expect(confirm).toContainText("un solo ticket");
             await confirm.getByPlaceholder("Digita AGGIORNA").fill("AGGIORNA");

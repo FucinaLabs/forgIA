@@ -22,6 +22,7 @@ const props = defineProps<{
   busy: boolean;
   canInterview: boolean;
   selected: boolean;
+  first: boolean;
 }>();
 const emit = defineEmits<{
   disconnect: [];
@@ -59,6 +60,9 @@ const pageSize = ref<number>(
 );
 const { syncToUrl } = useUrlQuerySync(
   () => ({
+    // A separate router.replace for the tab would race the restored filters.
+    ticketing:
+      props.first && !route.query.interview ? undefined : props.connection.id,
     status: statusId.value === ALL_STATUSES ? undefined : statusId.value,
     q: search.value.trim() || undefined,
     page: page.value === 1 ? undefined : page.value,
@@ -66,8 +70,8 @@ const { syncToUrl } = useUrlQuerySync(
   }),
   { enabled: () => props.active && props.selected },
 );
-watch([statusId, search, page, pageSize, () => props.selected], () => {
-  if (props.selected) syncToUrl();
+watch([statusId, search, page, pageSize, () => props.selected], syncToUrl, {
+  immediate: true,
 });
 const enabled = computed(() => props.active && props.connection.hasCredential);
 const statuses = useQuery(

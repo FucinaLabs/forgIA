@@ -117,10 +117,40 @@ https
           res.end(JSON.stringify({ models }));
           return;
         }
+        if (
+          input.action === "models" &&
+          ["openai", "google", "opencode"].includes(input.provider)
+        ) {
+          const models =
+            input.apiKey === "fixture-key-" + input.provider
+              ? ["small", "large"].map((size) => ({
+                  id: input.provider + "-" + size,
+                  name: "Fixture " + size,
+                }))
+              : [];
+          res.end(JSON.stringify({ models }));
+          return;
+        }
         if (input.action === "start") {
           const id = randomUUID();
-          aiLogins.set(id, input.provider);
-          res.end(JSON.stringify({ id, state: "pending" }));
+          const login = {
+            id,
+            state: "pending",
+            url: "https://login.example.test/" + input.provider,
+          };
+          if (input.provider === "github-copilot") login.code = "TEST-CODE";
+          if (input.provider === "anthropic")
+            login.prompt = {
+              type: "select",
+              id: randomUUID(),
+              message: "Fixture account",
+              options: [
+                { id: "work", label: "Work" },
+                { id: "deny", label: "Refuse" },
+              ],
+            };
+          aiLogins.set(id, login);
+          res.end(JSON.stringify(login));
           return;
         }
         if (input.action === "resolve") {
@@ -144,6 +174,39 @@ https
           res.writeHead(404);
           res.end("{}");
           return;
+        }
+        const login = aiLogins.get(input.id);
+        if (login.prompt) {
+          if (input.action === "poll") return res.end(JSON.stringify(login));
+          const prompt = login.prompt;
+          if (
+            input.action !== "answer" ||
+            input.step !== prompt.id ||
+            (prompt.options &&
+              !prompt.options.some((o) => o.id === input.answer))
+          ) {
+            res.writeHead(409);
+            return res.end("{}");
+          }
+          if (prompt.type === "select" && input.answer === "work") {
+            login.prompt = {
+              id: randomUUID(),
+              type: "secret",
+              message: "Fixture PIN",
+            };
+            return res.end(JSON.stringify(login));
+          }
+          if (prompt.type === "secret" && input.answer === "fixture-pin") {
+            login.prompt = {
+              id: randomUUID(),
+              type: "manual_code",
+              message: "Fixture authorization",
+            };
+            return res.end(JSON.stringify(login));
+          }
+          if (prompt.type !== "manual_code" || input.answer !== "fixture-grant")
+            return res.end(JSON.stringify({ id: input.id, state: "failed" }));
+          delete login.prompt;
         }
         res.end(
           JSON.stringify({

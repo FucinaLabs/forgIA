@@ -87,19 +87,6 @@ watch(
   },
   { immediate: true },
 );
-const { syncToUrl } = useUrlQuerySync(
-  () => ({
-    ticketing:
-      selectedConnection.value &&
-      selectedConnection.value !== connections.value[0]?.id
-        ? selectedConnection.value
-        : undefined,
-  }),
-  { enabled: () => props.active && connections.value.length > 0 },
-);
-watch(selectedConnection, () => {
-  syncToUrl();
-});
 const manages = computed(
   () =>
     props.project.state === "active" &&
@@ -257,6 +244,7 @@ async function remove() {
         :project-id="project.id"
         :connection="item"
         :selected="selectedConnection === item.id"
+        :first="connections[0]?.id === item.id"
         :active="active"
         :manages="manages"
         :busy="busy"

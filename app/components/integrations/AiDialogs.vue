@@ -17,6 +17,8 @@ const { tx } = useAppLocale(),
 const { $queryClient } = useNuxtApp(),
   action = useAction(),
   notice = useAppNotification();
+// A cancelled OAuth request can still settle after another dialog opens.
+const oauth = shallowRef(useAction());
 const query = useQuery(aiOptions(request, scope));
 const connecting = ref<SubscriptionProvider | null>(null);
 const login = shallowRef<AiLoginState | null>(null),
@@ -69,7 +71,7 @@ function schedule() {
     void poll();
   }, 2000);
 }
-async function apply(raw: unknown) {
+async function apply(raw: unknown, current: number) {
   const state = aiLoginStateSchema.parse(raw);
   login.value = state;
   if (state.state === "complete") {
@@ -79,6 +81,7 @@ async function apply(raw: unknown) {
     openAiMode.value = false;
     keyProvider.value = null;
     await invalidate();
+    if (current !== generation) return;
     const row = query.data.value?.items.find(
       (item) => item.provider === provider,
     );
@@ -87,31 +90,34 @@ async function apply(raw: unknown) {
   } else if (state.state === "pending") schedule();
 }
 async function start(provider: SubscriptionProvider, keepOpenAi = false) {
-  await cancel();
+  cancel();
   if (!keepOpenAi) openAiMode.value = false;
   keyProvider.value = null;
   connecting.value = provider;
   const current = ++generation;
-  await action.run(async () => {
+  await oauth.value.run(async () => {
     const result = await request("/api/ai", {
       method: "POST",
       body: { action: "start", provider },
       retry: 0,
     });
-    if (current === generation) await apply(result);
+    if (current === generation) await apply(result, current);
+    else await revoke(aiLoginStateSchema.parse(result).id);
   });
 }
 async function poll() {
+  if (!login.value && connecting.value)
+    return start(connecting.value, openAiMode.value);
   if (!login.value || login.value.state !== "pending") return;
   const id = login.value.id,
     current = generation;
-  await action.run(async () => {
+  await oauth.value.run(async () => {
     const result = await request("/api/ai", {
       method: "POST",
       body: { action: "poll", id },
       retry: 0,
     });
-    if (current === generation) await apply(result);
+    if (current === generation) await apply(result, current);
   });
 }
 async function answer() {
@@ -119,32 +125,36 @@ async function answer() {
   clearTimeout(timer);
   const { id, prompt } = login.value,
     current = generation;
-  await action.run(async () => {
+  await oauth.value.run(async () => {
     const result = await request("/api/ai", {
       method: "POST",
       body: { action: "answer", id, step: prompt.id, answer: response.value },
       retry: 0,
     });
+    if (current !== generation) return;
     response.value = "";
-    if (current === generation) await apply(result);
+    await apply(result, current);
   });
 }
-async function cancel() {
+function cancel() {
   generation++;
+  oauth.value = useAction();
   clearTimeout(timer);
   const id = login.value?.id;
   login.value = null;
   connecting.value = null;
   response.value = "";
-  if (id)
-    await request("/api/ai", {
-      method: "POST",
-      body: { action: "cancel", id },
-      retry: 0,
-    }).catch(() => {});
+  if (id) void revoke(id);
+}
+async function revoke(id: string) {
+  await request("/api/ai", {
+    method: "POST",
+    body: { action: "cancel", id },
+    retry: 0,
+  }).catch(() => {});
 }
 onBeforeUnmount(() => {
-  void cancel();
+  cancel();
 });
 const openAiMode = ref(false);
 const openAiTab = ref<"oauth" | "key">("oauth");
@@ -163,8 +173,9 @@ function closeConnectModal() {
   openAiMode.value = false;
   keyProvider.value = null;
   connectedRow.value = null;
+  keyForm.apiKey = "";
   action.error.value = "";
-  void cancel();
+  cancel();
 }
 function openOpenAi() {
   openAiMode.value = true;
@@ -178,11 +189,13 @@ function openOpenAi() {
 }
 function switchOpenAiTab(tab: "oauth" | "key") {
   if (openAiTab.value === tab) return;
+  if (action.busy.value) return;
+  keyForm.apiKey = "";
   openAiTab.value = tab;
   connectedRow.value = null;
   action.error.value = "";
   if (tab === "key") {
-    void cancel();
+    cancel();
     keyProvider.value = "openai";
   } else {
     keyProvider.value = null;
@@ -190,7 +203,7 @@ function switchOpenAiTab(tab: "oauth" | "key") {
   }
 }
 function openKey(provider: ApiKeyProvider) {
-  void cancel();
+  cancel();
   openAiMode.value = false;
   keyProvider.value = provider;
   connectedRow.value = null;
@@ -215,6 +228,7 @@ async function saveKey() {
       },
       retry: 0,
     });
+    keyForm.apiKey = "";
     await invalidate();
     const row = query.data.value?.items.find(
       (item) => item.provider === provider,
@@ -479,7 +493,7 @@ defineExpose({
           </AppFormActions>
         </form>
         <div v-if="!isKeyMode" class="ds-stack-section">
-          <AppNotice color="error" :description="action.error.value" />
+          <AppNotice color="error" :description="oauth.error.value" />
           <p v-if="login?.state === 'failed'">
             {{
               tx("Accesso AI non riuscito. Chiudi e riprova il collegamento.")
@@ -590,14 +604,14 @@ defineExpose({
                 ><UButton
                   type="submit"
                   :disabled="login.prompt.type === 'manual_code' && !response"
-                  :loading="action.busy.value"
+                  :loading="oauth.busy.value"
                   >{{ tx("Continua") }}</UButton
                 ></AppFormActions
               >
             </form>
 
             <div
-              v-if="!login?.prompt && !action.error.value"
+              v-if="!login?.prompt && !oauth.error.value"
               role="status"
               class="flex items-start ds-gap-related ds-divider-top ds-border ds-pt-field ds-type-body ds-text-muted"
             >
@@ -618,7 +632,7 @@ defineExpose({
               </div>
             </div>
             <UButton
-              v-if="action.error.value"
+              v-if="oauth.error.value"
               color="neutral"
               variant="outline"
               @click="poll"

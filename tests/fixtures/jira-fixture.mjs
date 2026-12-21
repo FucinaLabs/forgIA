@@ -132,6 +132,9 @@ export async function jiraFixture(req, res, url) {
     if (!jql.startsWith('project = 10000 AND assignee = "fixture-jira-admin"'))
       return json({}, 400);
     let items = [...tickets.values()];
+    const query = /summary ~ "([^"]+)"/.exec(jql)?.[1];
+    if (query && query !== "scopebad")
+      items = items.filter((item) => item.fields.summary.includes(query));
     if (jql.includes('status = "2"')) items = [];
     const offset = Number(url.searchParams.get("nextPageToken") || 0),
       max = Number(url.searchParams.get("maxResults") || 20);

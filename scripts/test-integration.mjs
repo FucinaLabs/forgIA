@@ -40,7 +40,8 @@ function setup() {
 }
 async function suite(name) {
   const project = `forgia-identity-test-${randomUUID()}`;
-  const overlay = name !== "identity" && name !== "resources";
+  const overlay =
+    name !== "identity" && name !== "resources" && name !== "integrations";
   const compose = [
     "compose",
     "--env-file",
@@ -94,9 +95,11 @@ const focus = [
   "access",
   "account",
   "resources",
+  "integrations",
 ].find((name) => process.argv.includes("--" + name));
 if (!focus) await suite("identity");
 if (!focus || focus === "resources") await suite("resources");
+if (!focus || focus === "integrations") await suite("integrations");
 // The inherited production service definitions require substitution before
 // Compose applies the isolated overrides. Never reuse installation secrets.
 Object.assign(process.env, {

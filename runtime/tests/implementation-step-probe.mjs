@@ -246,6 +246,16 @@ if (cancel) {
   assert.equal(running.workers[0].busy, true);
   assert.equal(running.workers[0].role, "coder");
   assert.ok(running.workers[0].stepDurationMs >= 0);
+  for (const [endpoint, data] of [
+    ["/release/" + sessionKey, {}],
+    ["/sessions/" + sessionKey + "/prune", { epoch: 2 }],
+  ])
+    assert.equal((await dispatch(data, endpoint)).status, 409);
+  assert.equal(
+    (await dispatch({ ...input, stepId: randomUUID() })).status,
+    429,
+  );
+  assert.equal((await (await get("/health")).json()).activeSteps, 1);
   console.log("Cancelling active build", gate);
   const abort = await dispatch({}, "/abort/" + stepId);
   assert.equal((await abort.json()).aborted, true);
@@ -326,3 +336,70 @@ assert.equal(
   afterFailure.workers[0].stepsFailed,
   completed.workers[0].stepsFailed + 1,
 );
+
+// A new epoch runs until the supervisor accepts the review. The previous
+// planner record must remain readable until the explicit prune request.
+const context = { userFollowups: [], history: [] };
+async function runRole(role, task) {
+  const next = randomUUID(),
+    dir = join(org, project, next);
+  const gate = join("/workspaces", dir);
+  await mkdir(gate, { mode: 0o700 });
+  await mkdir(join(gate, repoId), { mode: 0o755 });
+  const response = await dispatch({
+    ...input,
+    stepId: next,
+    sandboxId: 2300 + context.history.length,
+    sessionEpoch: 2,
+    role,
+    task,
+    context,
+    repositories: [{ ...input.repositories[0], path: join(dir, repoId) }],
+  });
+  const result = await response.json();
+  assert.equal(response.status, 200, role + " " + result.code);
+  assert.equal(result.role, role);
+  assert.ok(result.usage.input > 0 && result.usage.output > 0);
+  assert.equal((await stat(gate)).mode & 0o777, 0o700);
+  const frames = await events(await get("/stream/" + next));
+  assert.equal(frames[0].role, role);
+  assert.equal(frames.at(-1).type, "done");
+  return result;
+}
+for (const role of ["planner", "coder", "reviewer"]) {
+  const { decision } = await runRole("supervisor", "Coordinate delivery");
+  assert.equal(decision.action, "delegate");
+  assert.equal(decision.targetRole, role);
+  const result = await runRole(role, decision.task);
+  if (role === "planner") {
+    assert.ok(result.plan);
+    context.latestPlan = result.plan;
+  } else if (role === "reviewer") {
+    assert.equal(result.review.verdict, "approved");
+    context.latestReview = result.review;
+  } else {
+    assert.match(result.testsRun, /passed/);
+    assert.ok(result.summary);
+  }
+  context.history.push({
+    role,
+    cycle: 0,
+    kind: role === "coder" ? "implementation" : role,
+    content: JSON.stringify(result),
+  });
+}
+assert.equal(
+  (await runRole("supervisor", "Complete delivery")).decision.action,
+  "complete",
+);
+assert.equal((await (await get("/health")).json()).activeSteps, 0);
+const done = await metrics();
+assert.equal(
+  done.workers[0].stepsCompleted,
+  afterFailure.workers[0].stepsCompleted + 7,
+);
+assert.equal(done.workers[0].busy, false);
+assert.ok(
+  !(await readdir("/tmp")).some((name) => name.startsWith("forgia-impl-turn-")),
+);
+console.log("Completed session", sessionKey);

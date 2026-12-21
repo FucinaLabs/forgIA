@@ -242,17 +242,20 @@ export async function pruneSessionEpochs(
       throw new Error("session-invalid");
     for await (const entry of await opendir(directory)) {
       if (!entry.isFile()) continue;
-      const match = entry.name.match(/^epoch-(\d+)\.jsonl$/);
-      if (match && Number(match[1]) < epoch) {
-        await rm(join(directory, entry.name), { force: true });
+      // Pi stores one transcript per epoch, implementations one per role.
+      const match = entry.name.match(
+        /^(?:(?:supervisor|planner|coder|reviewer)-)?epoch-(\d+)\.jsonl(\.[a-f0-9]+\.tmp)?$/,
+      );
+      if (!match) continue;
+      if (!match[2]) {
+        if (Number(match[1]) < epoch)
+          await rm(join(directory, entry.name), { force: true });
         continue;
       }
-      if (/^epoch-\d+\.jsonl\.[a-f0-9]+\.tmp$/.test(entry.name)) {
-        const tmpPath = join(directory, entry.name);
-        const info = await lstat(tmpPath).catch(() => null);
-        if (info && now - info.mtimeMs >= GRACE_MS) {
-          await rm(tmpPath, { force: true });
-        }
+      const tmpPath = join(directory, entry.name);
+      const info = await lstat(tmpPath).catch(() => null);
+      if (info && now - info.mtimeMs >= GRACE_MS) {
+        await rm(tmpPath, { force: true });
       }
     }
   } catch (error) {

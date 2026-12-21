@@ -1,3 +1,4 @@
+import { oauthProbe } from "../runtime/tests/pool-http.mjs";
 import { collectContainers } from "./instrumentation/containers.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -247,7 +248,23 @@ try {
       );
     }
   }
-  docker(probe);
+  await oauthProbe(base, headers, until);
+  const completedSession = docker(probe).match(
+    /Completed session ([a-f0-9-]{36})/,
+  );
+  assert.ok(completedSession);
+  const verifySession = (kind, id) =>
+    docker([
+      "exec",
+      docker([...compose, "ps", "-q", kind + "-coordinator"]),
+      "node",
+      "--input-type=module",
+      "-e",
+      readFileSync("runtime/tests/session-probe.mjs", "utf8"),
+      kind,
+      id,
+    ]);
+  verifySession("impl", completedSession[1]);
   const secretStat = JSON.parse(
     docker([
       "exec",
@@ -389,6 +406,10 @@ try {
     kind: "question",
     question: "Organization knowledge inherited.",
   });
+  const epoch = await turn({ ...input, sessionKey, sessionEpoch: 2 });
+  assert.equal(epoch.status, 200);
+  assert.equal((await epoch.json()).reply.kind, "question");
+  verifySession("pi", sessionKey);
   const sessionFileCount = Number(
     docker([
       "exec",
@@ -523,6 +544,16 @@ try {
     409,
     "An active session cannot be removed by cleanup",
   );
+  assert.equal(
+    (
+      await fetch(base + "/sessions/" + hangingSession + "/prune", {
+        headers,
+        method: "POST",
+        body: JSON.stringify({ epoch: 1 }),
+      })
+    ).status,
+    409,
+  );
   const drainedJobId = randomUUID();
   const drained = turn({ ...input, jobId: drainedJobId });
   await until(async () => {
@@ -602,6 +633,34 @@ try {
     "impl-coordinator",
     "impl-worker",
   ];
+  // A cancelled answer must not replace the durable checkpoint, even if
+  // the coordinator is restarted before the next request.
+  const resumeKey = randomUUID();
+  const checkpoint = await turn({ ...input, sessionKey: resumeKey });
+  assert.equal(checkpoint.status, 200);
+  const { reply } = await checkpoint.json();
+  const checkpointHash = () =>
+    docker([
+      "exec",
+      coordinatorContainer(),
+      "sha256sum",
+      "/sessions/" + resumeKey + "/epoch-0.jsonl",
+    ]);
+  const saved = checkpointHash();
+  const interruption = new AbortController();
+  const pending = turn(
+    {
+      ...input,
+      sessionKey: resumeKey,
+      history: [{ question: reply.question, answer: "fixture-hang" }],
+    },
+    { signal: interruption.signal },
+  ).catch((error) => error);
+  await until(() => workerBusy().some(Boolean));
+  interruption.abort();
+  assert.equal((await pending).name, "AbortError");
+  await until(() => workerBusy().every((b) => !b));
+  assert.equal(checkpointHash(), saved);
   await collectContainers(compose, services, env);
   command([...compose, "restart", "pi-coordinator"]);
   await until(async () => {
@@ -612,6 +671,30 @@ try {
     }
   });
   assert.equal((await turn(input)).status, 200);
+  assert.equal(checkpointHash(), saved);
+  const resumed = await turn({
+    ...input,
+    sessionKey: resumeKey,
+    history: [
+      { question: reply.question, answer: "fixture-answer-all-methods" },
+    ],
+  });
+  assert.equal(resumed.status, 200);
+  const restored = await resumed.json();
+  assert.equal(restored.reply.kind, "proposal");
+  assert.match(restored.reply.description, /fixtureMethod1/);
+  assert.deepEqual(restored.usage, {
+    input: 2,
+    output: 2,
+    cacheRead: 0,
+    cacheWrite: 0,
+  });
+  assert.notEqual(checkpointHash(), saved);
+  assert.equal(
+    (await fetch(base + "/release/" + resumeKey, { method: "POST", headers }))
+      .status,
+    200,
+  );
   env.FORGIA_AI_WORKERS = "1";
   command([...compose, "up", "-d", "--wait"]);
   assert.equal(

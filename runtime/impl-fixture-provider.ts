@@ -77,10 +77,13 @@ export function implFixtureStream(
             .join(" ")
       : "";
 
-  if (text.includes("/skill:implementa-supervisor")) {
-    const hasPlan = text.includes('"latestPlan"');
-    const hasReview = text.includes('"latestReview"');
-    const approved = text.includes('"verdict":"approved"');
+  // Pi expands the skill command before the provider receives the prompt.
+  const start = text.indexOf('{"role":');
+  const prompt = start < 0 ? "" : text.slice(start);
+  if (prompt.startsWith('{"role":"supervisor"')) {
+    const hasPlan = prompt.includes('"latestPlan"');
+    const hasReview = prompt.includes('"latestReview"');
+    const approved = prompt.includes('"verdict":"approved"');
     if (!hasPlan) {
       return callTool(model, "supervisor_decision", {
         action: "delegate",
@@ -90,7 +93,7 @@ export function implFixtureStream(
       });
     }
     if (!hasReview) {
-      if (text.includes('"kind":"implementation"')) {
+      if (prompt.includes('"kind":"implementation"')) {
         return callTool(model, "supervisor_decision", {
           action: "delegate",
           targetRole: "reviewer",
@@ -119,7 +122,7 @@ export function implFixtureStream(
       rationale: "La revisione ha richiesto correzioni.",
     });
   }
-  if (text.includes("/skill:implementa-planner")) {
+  if (prompt.startsWith('{"role":"planner"')) {
     return callTool(model, "submit_plan", {
       plan: "1. Aggiornare il file di esempio.\n2. Eseguire i test di verifica.",
     });
@@ -130,13 +133,13 @@ export function implFixtureStream(
     return callTool(model, "bash", {
       command: "printf ready > build-running && sleep 30",
     });
-  if (text.includes("/skill:implementa-coder")) {
+  if (prompt.startsWith('{"role":"coder"')) {
     return callTool(model, "submit_implementation_report", {
       summary: "Modifica applicata nel workspace fixture.",
       testsRun: "fixture-tests: passed",
     });
   }
-  if (text.includes("/skill:implementa-reviewer")) {
+  if (prompt.startsWith('{"role":"reviewer"')) {
     return callTool(model, "submit_review", {
       verdict: "approved",
       summary: "Diff coerente con il ticket fixture.",

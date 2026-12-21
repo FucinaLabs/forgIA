@@ -89,6 +89,12 @@ test(
         201,
       );
       await authenticate(api, email);
+      const monitor = await api.patch("/api/admin/monitor-settings", {
+        headers,
+        data: { metricsEnabled: true },
+      });
+      assert.equal(monitor.status(), 200);
+      const metrics = () => get("/api/admin/metrics?scope=company&window=1h");
       const invited = "other@example.test";
       const { link } = await post(
         "/api/admin/invitations",
@@ -296,6 +302,28 @@ test(
           assert.equal(saved.history.length, 0);
           assert.equal(saved.usage?.input, 240);
           assert.equal(saved.usage?.output, 24);
+          const recorded = await metrics();
+          assert.equal(recorded.summary.turnsTotal, 1);
+          assert.equal(recorded.summary.turnsSucceeded, 1);
+          assert.equal(recorded.summary.inputTokens, saved.usage.input);
+          assert.equal(recorded.summary.outputTokens, saved.usage.output);
+          assert.equal(recorded.providers[0].provider, provider);
+          assert.equal(recorded.providers[0].model, "fixture-main");
+          assert.equal(
+            (
+              await db.query(
+                "SELECT project_id FROM public.forgia_runtime_turn_metric",
+              )
+            ).rows[0].project_id,
+            id,
+          );
+          assert.ok(recorded.runtime.available);
+          assert.ok(
+            recorded.runtime.snapshot.workers.some(
+              (worker: { turnsCompleted: number }) =>
+                worker.turnsCompleted >= 1,
+            ),
+          );
           await chat.getByText("Consumo token", { exact: true }).click();
           await expect(
             chat.getByText(/240 token in ingresso.*24 in uscita/),
@@ -932,6 +960,7 @@ test(
         "failed partial stream is discarded, retry is explicit",
         async () => {
           await open("github", "INTERRUPT_MARK");
+          const before = (await metrics()).summary;
           const failed = operation("turn");
           await diagnostics.allowFailure(
             (url, status) => url.includes("/interviews/") && status === 502,
@@ -941,6 +970,10 @@ test(
               await expect(button(chat, "Riprova").first()).toBeEnabled();
             },
           );
+          const interrupted = (await metrics()).summary;
+          assert.equal(interrupted.turnsFailed, before.turnsFailed + 1);
+          assert.equal(interrupted.inputTokens, before.inputTokens);
+          assert.equal(interrupted.outputTokens, before.outputTokens);
           const failedTurn = await read();
           assert.equal(failedTurn.state, "ready");
           assert.equal(failedTurn.output, null);
@@ -948,6 +981,16 @@ test(
           await button(chat, "Riprova").first().click();
           const recovered = await question();
           assert.equal(recovered.output?.reply.kind, "question");
+          const after = (await metrics()).summary;
+          assert.equal(after.turnsSucceeded, before.turnsSucceeded + 1);
+          assert.equal(
+            after.inputTokens - before.inputTokens,
+            recovered.usage?.input,
+          );
+          assert.equal(
+            after.outputTokens - before.outputTokens,
+            recovered.usage?.output,
+          );
           assert.match(recovered.output.reply.question, /Verificato README/);
           assert.doesNotMatch(
             JSON.stringify(recovered.output),

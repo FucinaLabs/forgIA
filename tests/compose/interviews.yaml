@@ -1,0 +1,65 @@
+# A second web process reads live events for a turn started on the first.
+services:
+  forgia: &web
+    healthcheck:
+      interval: 1s
+      retries: 45
+    environment:
+      FORGIA_PI_COORDINATOR_URL: http://pi-coordinator:4319
+    volumes:
+      - pi-repos:/var/lib/forgia/repos
+    networks: [default, pi-control]
+    depends_on:
+      pi-coordinator:
+        condition: service_healthy
+  observer:
+    <<: *web
+    extends:
+      file: tests/compose/integration.yaml
+      service: forgia
+    build: !reset null
+    pull_policy: never
+    volumes: !override
+      - ./.data/git-test:/git-test:ro
+      - pi-repos:/var/lib/forgia/repos
+    ports: !override []
+  runtime-secret:
+    extends:
+      file: compose.yaml
+      service: runtime-secret
+  pi-coordinator:
+    healthcheck:
+      interval: 1s
+      retries: 45
+    extends:
+      file: compose.yaml
+      service: pi-coordinator
+    image: forgia-pi-coordinator:integration-test
+    restart: "no"
+  ai-worker:
+    healthcheck:
+      interval: 1s
+      retries: 45
+    extends:
+      file: compose.yaml
+      service: ai-worker
+    image: forgia-ai-worker:integration-test
+    restart: "no"
+  model:
+    image: node:26.13.1-bookworm-slim
+    user: node
+    read_only: true
+    cap_drop: [ALL]
+    networks: [pi-egress, pi-control]
+    command: ["node", "/model.mjs"]
+    volumes:
+      - ./tests/fixtures/interview-model.mjs:/model.mjs:ro
+volumes:
+  pi-token:
+  pi-repos:
+  pi-sessions:
+networks:
+  pi-control:
+    internal: true
+  pi-egress:
+    internal: true

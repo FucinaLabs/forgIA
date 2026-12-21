@@ -40,7 +40,7 @@ function setup() {
 }
 async function suite(name) {
   const project = `forgia-identity-test-${randomUUID()}`;
-  const implementations = name === "implementations";
+  const runtime = name !== "identity";
   const compose = [
     "compose",
     "--env-file",
@@ -51,7 +51,7 @@ async function suite(name) {
     project,
     "-f",
     "tests/compose/integration.yaml",
-    ...(implementations ? ["-f", "tests/compose/implementations.yaml"] : []),
+    ...(runtime ? ["-f", `tests/compose/${name}.yaml`] : []),
   ];
   try {
     command("docker", [
@@ -75,16 +75,21 @@ async function suite(name) {
     );
     await collectContainers(
       compose,
-      implementations
+      name === "implementations"
         ? ["forgia", "impl-coordinator", "impl-worker"]
-        : ["forgia"],
+        : name === "interviews"
+          ? ["forgia", "observer", "pi-coordinator", "ai-worker"]
+          : ["forgia"],
     );
   } finally {
     command("docker", [...compose, "down", "--volumes", "--remove-orphans"]);
   }
 }
 setup();
-if (!process.argv.includes("--implementations")) await suite("identity");
+const focus = ["implementations", "interviews"].find((name) =>
+  process.argv.includes("--" + name),
+);
+if (!focus) await suite("identity");
 // The inherited production service definitions require substitution before
 // Compose applies the isolated overrides. Never reuse installation secrets.
 Object.assign(process.env, {
@@ -93,6 +98,7 @@ Object.assign(process.env, {
   FORGIA_SESSION_PREVIOUS_KEYS: "",
   FORGIA_SESSION_ENCRYPTION_KEY:
     "integration-only-auth-secret-32-characters-minimum",
+  FORGIA_AI_WORKERS: "2",
   FORGIA_IMPL_WORKERS: "1",
   BETTER_AUTH_SECRET: "integration-only-auth-secret-32-characters-minimum",
   FORGIA_BOOTSTRAP_TOKEN: "integration-only-bootstrap-token-32-characters",
@@ -101,4 +107,5 @@ Object.assign(process.env, {
   FORGIA_DB_SCHEDULER_PASSWORD: "fixture-scheduler-credential-32-bytes-long",
   FORGIA_DB_PASSWORD: "integration-only",
 });
-await suite("implementations");
+if (!focus || focus === "implementations") await suite("implementations");
+if (!focus || focus === "interviews") await suite("interviews");

@@ -189,6 +189,9 @@ export async function publishInterview(
         if (
           ticket.subject !== reconciliationStep.items[pending!]?.title ||
           created.some((item) => item.id === ticket.id) ||
+          (pending > 0 &&
+            ticket.parentId !== undefined &&
+            ticket.parentId !== created[0]?.id) ||
           (pending === 0 &&
             reconciliationStep.row.originalTicket &&
             reconciliationStep.row.originalTicket.id !== ticket.id)

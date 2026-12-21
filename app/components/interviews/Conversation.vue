@@ -21,6 +21,7 @@ const emit = defineEmits<{
 const props = defineProps<{
   projectId: string;
   id: string;
+  consolidateSubtasks: boolean;
   precheckedRevision?: number | null;
   preacceptedCopy?: boolean;
 }>();
@@ -183,6 +184,17 @@ function onAttachmentSelected(event: Event) {
   const file = inputEl.files?.[0];
   inputEl.value = "";
   if (file) void uploadAttachmentFile(file);
+}
+function onDropAttachment(event: DragEvent) {
+  const files = event.dataTransfer?.files;
+  if (!files?.length) return;
+  event.preventDefault();
+  if (!canEditAttachments.value || busy.value) return;
+  if (files.length !== 1) {
+    action.error.value = tx("Trascina un solo file alla volta.");
+    return;
+  }
+  void uploadAttachmentFile(files[0]!);
 }
 function onPasteAttachment(event: ClipboardEvent) {
   if (!canEditAttachments.value || busy.value) return;
@@ -1161,6 +1173,11 @@ watch(
                       turn(false)
                     "
                     @paste="onPasteAttachment"
+                    @dragover="
+                      if ($event.dataTransfer?.types.includes('Files'))
+                        $event.preventDefault();
+                    "
+                    @drop="onDropAttachment"
                 /></UFormField>
                 <div
                   v-if="
@@ -1332,6 +1349,7 @@ watch(
           tab === 'proposal' && ['proposal', 'uncertain'].includes(data.state)
         "
         :interview="data"
+        :consolidate-subtasks="consolidateSubtasks"
         :busy="
           busy ||
           !!data.output?.contextDirty ||
@@ -1430,6 +1448,11 @@ watch(
                   )
                 "
                 @paste="onPasteAttachment"
+                @dragover="
+                  if ($event.dataTransfer?.types.includes('Files'))
+                    $event.preventDefault();
+                "
+                @drop="onDropAttachment"
               />
               <div
                 v-if="

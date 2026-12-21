@@ -10,7 +10,11 @@ interface DraftTicket {
   criteria: string;
   openQuestions: string;
 }
-const props = defineProps<{ interview: SavedInterview; busy: boolean }>();
+const props = defineProps<{
+  interview: SavedInterview;
+  busy: boolean;
+  consolidateSubtasks: boolean;
+}>();
 const emit = defineEmits<{ command: [input: InterviewCommand] }>();
 const { tx, localizedSchema, formatDate } = useAppLocale();
 const drafts = ref<DraftTicket[]>([
@@ -146,7 +150,7 @@ const retryLabel = computed(() =>
 );
 const submitLabel = computed(() => {
   if (uncertain.value) return retryLabel.value;
-  if (drafts.value.length === 1)
+  if (props.consolidateSubtasks || drafts.value.length === 1)
     return props.interview.mode === "new"
       ? tx("Crea ticket")
       : tx("Aggiorna ticket");
@@ -160,6 +164,10 @@ const submitLabel = computed(() => {
     : tx("Aggiorna e crea {value0} sotto-task", { value0: count });
 });
 const publishConfirmBody = computed(() => {
+  if (props.consolidateSubtasks && drafts.value.length > 1)
+    return tx(
+      "Verrà creato un solo ticket con i sotto-task nella descrizione, assegnato al tuo account del ticketing.",
+    );
   if (drafts.value.length === 1)
     return tx(
       "Verrà creato un ticket nel progetto esterno scelto, assegnato al tuo account del ticketing.",
@@ -515,7 +523,9 @@ const publishConfirmBody = computed(() => {
       :body="
         tx(
           drafts.length > 1
-            ? 'Verrà aggiornato il ticket esterno e creati i sotto-task indicati nella proposta.'
+            ? consolidateSubtasks
+              ? 'Verrà aggiornato un solo ticket con i sotto-task nella descrizione.'
+              : 'Verrà aggiornato il ticket esterno e creati i sotto-task indicati nella proposta.'
             : hasOpenQuestions
               ? 'Verranno sostituiti titolo e descrizione del ticket esterno con la proposta salvata, i criteri di accettazione e i punti aperti ancora da chiarire.'
               : 'Verranno sostituiti titolo e descrizione del ticket esterno con la proposta salvata e i criteri di accettazione.',

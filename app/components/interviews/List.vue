@@ -315,6 +315,17 @@ function onCreateAttachmentSelected(event: Event) {
     });
   }
 }
+function onCreateDrop(event: DragEvent) {
+  const files = event.dataTransfer?.files;
+  if (!files?.length) return;
+  event.preventDefault();
+  if (action.busy.value || createdInterview.value) return;
+  if (files.length !== 1) {
+    createAttachmentError.value = tx("Trascina un solo file alla volta.");
+    return;
+  }
+  void stageCreateFile(files[0]!);
+}
 function onCreateTopicPaste(event: ClipboardEvent) {
   if (action.busy.value || stagedCount.value >= 10) return;
   const imageItem = [...(event.clipboardData?.items || [])].find((item) =>
@@ -520,6 +531,7 @@ async function create() {
           :key="`${scope}:${projectId}:${selected}`"
           :id="selected"
           :project-id="projectId"
+          :consolidate-subtasks="connection.provider === 'gitlab'"
           :prechecked-revision="
             precheckedStart?.id === selected ? precheckedStart.revision : null
           "
@@ -781,6 +793,11 @@ async function create() {
               :disabled="action.busy.value || !!createdInterview"
               class="w-full"
               @paste="onCreateTopicPaste"
+              @dragover="
+                if ($event.dataTransfer?.types.includes('Files'))
+                  $event.preventDefault();
+              "
+              @drop="onCreateDrop"
           /></UFormField>
           <UFormField v-if="modelChoices.length" :label="tx('Modello AI')">
             <AppSelectMenu

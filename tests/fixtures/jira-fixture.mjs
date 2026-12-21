@@ -1,4 +1,5 @@
 // Synthetic Atlassian OAuth and Jira REST service. No real accounts or endpoints.
+import { appendFileSync } from "node:fs";
 const cloudId = "2a73508c-c986-49a7-8fa4-d002322ffec2";
 const site = "https://forgia-fixture.atlassian.net";
 const tickets = new Map();
@@ -102,12 +103,14 @@ export async function jiraFixture(req, res, url) {
       issueTypes: [
         { id: "10001", name: "Task", subtask: false },
         { id: "10002", name: "Bug", subtask: false },
+        { id: "10003", name: "Subtask", subtask: true },
       ],
-      total: 2,
+      total: 3,
     });
   if (
     api === "issue/createmeta/10000/issuetypes/10001" ||
-    api === "issue/createmeta/10000/issuetypes/10002"
+    api === "issue/createmeta/10000/issuetypes/10002" ||
+    api === "issue/createmeta/10000/issuetypes/10003"
   )
     return json({
       fields: [
@@ -116,12 +119,13 @@ export async function jiraFixture(req, res, url) {
         "assignee",
         "issuetype",
         "project",
+        ...(api.endsWith("/10003") ? ["parent"] : []),
       ].map((fieldId) => ({
         fieldId,
         required: fieldId !== "description",
         hasDefaultValue: false,
       })),
-      total: 5,
+      total: api.endsWith("/10003") ? 6 : 5,
     });
   if (api === "search/jql") {
     const jql = url.searchParams.get("jql") || "";
@@ -152,7 +156,10 @@ export async function jiraFixture(req, res, url) {
     if (
       req.method === "POST" &&
       (body.fields.project?.id !== "10000" ||
-        body.fields.issuetype?.id !== "10001" ||
+        (body.fields.parent
+          ? body.fields.issuetype?.id !== "10003" ||
+            !tickets.has(body.fields.parent.id)
+          : body.fields.issuetype?.id !== "10001") ||
         body.fields.assignee?.accountId !== "fixture-jira-admin")
     )
       return json({}, 400);
@@ -170,9 +177,28 @@ export async function jiraFixture(req, res, url) {
     current.fields = {
       ...current.fields,
       ...body.fields,
+      ...(body.fields.issuetype
+        ? {
+            issuetype: {
+              ...body.fields.issuetype,
+              name: body.fields.parent ? "Subtask" : "Task",
+              subtask: !!body.fields.parent,
+            },
+          }
+        : {}),
       updated: new Date().toISOString(),
     };
     tickets.set(ticketId, current);
+    appendFileSync(
+      "/tmp/interview-writes",
+      JSON.stringify({
+        provider: "jira",
+        id: ticketId,
+        title: current.fields.summary,
+        description: JSON.stringify(current.fields.description),
+        parent: current.fields.parent?.id,
+      }) + "\n",
+    );
     if (req.method === "PUT") {
       res.writeHead(204);
       res.end();

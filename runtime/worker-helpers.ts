@@ -341,8 +341,9 @@ export async function openEncryptedSessionManager(params: {
   );
   return {
     sessionManager,
-    persistAndCleanup: async () => {
+    persistAndCleanup: async (persist = true) => {
       try {
+        if (!persist) return;
         await persistSessionBuffer({
           tempFile,
           sessionFile,

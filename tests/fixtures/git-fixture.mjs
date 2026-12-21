@@ -74,6 +74,9 @@ git(["add", "README.md"]);
 git(["commit", "-m", "Second fixture revision"]);
 const interviewTickets = new Map();
 let interviewTicketSequence = 100;
+let dropBeforeWrite = true;
+const receipt = (record) =>
+  appendFileSync("/tmp/interview-writes", JSON.stringify(record) + "\n");
 https
   .createServer(
     {
@@ -266,6 +269,25 @@ https
         );
         return;
       }
+      const link = /\/github\/interviews\/.*\/issues\/(\d+)\/sub_issues$/.exec(
+        url.pathname,
+      );
+      if (
+        link &&
+        req.method === "POST" &&
+        req.headers.authorization === "Bearer fixture-github-admin"
+      ) {
+        let body = "";
+        for await (const chunk of req) body += chunk;
+        const child = [...interviewTickets.values()].find(
+          (item) => item.nodeId === JSON.parse(body).sub_issue_id,
+        );
+        if (!child || !interviewTickets.has("github:51:" + link[1]))
+          return res.writeHead(422).end("{}");
+        child.parent = Number(link[1]);
+        receipt({ provider: "github", link: child.id, parent: child.parent });
+        return res.end("{}");
+      }
       // Synthetic write-capable APIs, isolated from the read-only provider fixtures.
       if (
         url.pathname.includes("/interviews/") &&
@@ -309,6 +331,7 @@ https
                 issue: {
                   id: value.id,
                   subject: value.title,
+                  ...(value.parent ? { parent: { id: value.parent } } : {}),
                   description: value.description,
                   project: { id: 7, name: "Fixture" },
                   status: { id: 1, name: "New" },
@@ -330,6 +353,7 @@ https
                 }
               : {
                   number: value.id,
+                  id: value.nodeId,
                   title: value.title,
                   body: value.description,
                   state: "open",
@@ -370,6 +394,11 @@ https
         const body = JSON.parse(raw),
           payload = provider === "redmine" ? body.issue : body;
         const title = payload.subject || payload.title;
+        if (title === "__not_applied__" && dropBeforeWrite) {
+          dropBeforeWrite = false;
+          receipt({ provider, lost: true, title });
+          return res.destroy();
+        }
         if (title === "__write_reject__") {
           res.writeHead(422);
           res.end('{"error":"fixture-write-secret"}');
@@ -404,13 +433,19 @@ https
         const id = ticketId || interviewTicketSequence++;
         const value = {
           id,
+          nodeId: provider === "github" ? 800000 + id : undefined,
+          parent: payload.parent_issue_id,
           version: (interviewTickets.get(mapKey(id))?.version || 0) + 1,
           title,
           description: payload.description || payload.body || "",
           updatedAt: new Date().toISOString(),
         };
         interviewTickets.set(mapKey(id), value);
-        if (title === "__write_unknown__") {
+        receipt({ provider, ...value });
+        if (
+          title === "__write_unknown__" ||
+          value.description.includes("__lost_receipt__")
+        ) {
           res.destroy();
           return;
         }

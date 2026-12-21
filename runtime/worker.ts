@@ -166,7 +166,7 @@ async function openInterviewSessionManager(
   workspaceCwd: string,
 ): Promise<{
   sessionManager: SessionManager;
-  persistAndCleanup: () => Promise<void>;
+  persistAndCleanup: (persist: boolean) => Promise<void>;
 }> {
   const sessionEpoch = input.sessionEpoch ?? 0;
   return openEncryptedSessionManager({
@@ -361,6 +361,10 @@ async function main(input: InterviewInput) {
       retry: { enabled: false },
     }),
   });
+  // Pi exposes totals over the entire restored session. The API accumulates
+  // completed turns, so only report the difference since the last checkpoint.
+  const previous = session.getSessionStats().tokens;
+  let completed = false;
   let aborted = false;
   const timeout = setTimeout(() => {
     aborted = true;
@@ -578,14 +582,14 @@ async function main(input: InterviewInput) {
       sessionManager.appendCustomEntry("forgia_consulted", [...consulted]);
 
     const stats = session.getSessionStats().tokens;
-    return interviewOutput.parse({
-      ...(stats.total > 0
+    const output = interviewOutput.parse({
+      ...(stats.total > previous.total
         ? {
             usage: {
-              input: stats.input,
-              output: stats.output,
-              cacheRead: stats.cacheRead,
-              cacheWrite: stats.cacheWrite,
+              input: stats.input - previous.input,
+              output: stats.output - previous.output,
+              cacheRead: stats.cacheRead - previous.cacheRead,
+              cacheWrite: stats.cacheWrite - previous.cacheWrite,
             },
           }
         : {}),
@@ -595,12 +599,16 @@ async function main(input: InterviewInput) {
         .filter((r) => allConsultedIds.has(r.id))
         .map((r) => ({ repositoryId: r.id, commit: r.commit })),
     });
+    completed = true;
+    return output;
   } finally {
     clearTimeout(timeout);
     unsubscribe();
     session.dispose();
     credentialMap.clear();
-    await persistAndCleanup();
+    // A failed prompt is still editable. Keep the last successful context
+    // and discard the temporary session, including partial tool results.
+    await persistAndCleanup(completed);
   }
 }
 

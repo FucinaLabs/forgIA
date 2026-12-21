@@ -805,9 +805,23 @@ test(
       async () => {
         await db.query(`INSERT INTO public."user"(id,name,email)
       SELECT gen_random_uuid()::text,'Sample '||n,'sample'||n||'@example.test' FROM generate_series(10,32) n`);
+        // The SSR input must not accept text before Vue has attached its handlers.
+        const ssr = await browser.newContext({
+          baseURL: base,
+          javaScriptEnabled: false,
+          storageState: await page.context().storageState(),
+        });
+        try {
+          const preview = await ssr.newPage();
+          await preview.goto("/users");
+          await expect(preview.getByLabel("Cerca utenti")).toBeDisabled();
+        } finally {
+          await ssr.close();
+        }
         await page.goto("/users");
-        const users = page.getByRole("table", { name: "Utenti", exact: true });
         const search = page.getByLabel("Cerca utenti");
+        const users = page.getByRole("table", { name: "Utenti", exact: true });
+        await expect(search).toBeEnabled();
         await search.fill("Sample");
         await expect(
           page.getByText("Totale: 23", { exact: true }),

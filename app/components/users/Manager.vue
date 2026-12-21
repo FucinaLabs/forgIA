@@ -23,6 +23,7 @@ watch(
   },
   { immediate: true },
 );
+const hydrationReady = useHydrationReady();
 const initialQuery = readStringParam(route.query, "q");
 const search = ref(initialQuery);
 const appliedSearch = ref(initialQuery);
@@ -298,6 +299,7 @@ async function savePerson(input: RoleAssignmentsInput) {
           >
             <AppSearch
               v-model="search"
+              :disabled="!hydrationReady"
               align="start"
               :aria-label="
                 tab === 'users' ? tx('Cerca utenti') : tx('Cerca ruoli')

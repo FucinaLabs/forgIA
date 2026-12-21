@@ -91,9 +91,13 @@ async function drill() {
   const source = join(root, "source"),
     restored = join(root, "restored");
   const authSecret = generateKey(),
-    sessionSecret = generateKey();
+    sessionSecret = generateKey(),
+    dataKey = generateKey(),
+    rotatedKey = generateKey(),
+    rotatedSession = generateKey();
   // New process per pass so cached config and database pools cannot be reused.
   const pass = (mode, url, folder) => {
+    const rotating = mode === "rotate" || mode === "retired";
     execFileSync(
       process.execPath,
       ["--import", "tsx", import.meta.filename, "--fixture", mode],
@@ -110,7 +114,22 @@ async function drill() {
           FORGIA_FILES_DIR: join(folder, "files"),
           FORGIA_IMPL_WORKSPACES_DIR: join(folder, "workspaces"),
           BETTER_AUTH_SECRET: mode === "wrong" ? generateKey() : authSecret,
-          SESSION_KEY: mode === "wrong" ? generateKey() : sessionSecret,
+          SESSION_KEY:
+            mode === "wrong"
+              ? generateKey()
+              : rotating
+                ? rotatedSession
+                : sessionSecret,
+          FORGIA_ENCRYPTION_KEY_ID: rotating ? "k2" : "k1",
+          FORGIA_ENCRYPTION_KEY:
+            mode === "wrong" ? generateKey() : rotating ? rotatedKey : dataKey,
+          FORGIA_REPOSITORY_HMAC_KEY: authSecret,
+          ...(mode === "rotate"
+            ? {
+                FORGIA_ENCRYPTION_KEYS: JSON.stringify({ k1: dataKey }),
+                DR_PRIOR_SESSION_KEY: sessionSecret,
+              }
+            : {}),
           FORGIA_BOOTSTRAP_TOKEN: generateKey(),
           FORGIA_IMPL_SCHEDULER_ENABLED: "false",
           GIT_CONFIG_NOSYSTEM: "1",
@@ -161,6 +180,8 @@ async function drill() {
       execFileSync("tar", ["-C", restored, "-xpf", "-"], { input: fsBytes });
       pass("wrong", url, restored);
       pass("restore", url, restored);
+      pass("rotate", url, restored);
+      pass("retired", url, restored);
     });
   } finally {
     await rm(root, { recursive: true, force: true });

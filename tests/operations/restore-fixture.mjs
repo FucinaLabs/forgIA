@@ -11,6 +11,7 @@ import {
   closeDatabases,
   transaction,
 } from "../../server/lib/database.ts";
+import { reencryptRotatedRecords } from "../../server/domains/organizations/reencrypt.ts";
 import { upgradeDatabase } from "../../server/lib/upgrade.ts";
 import { getContext } from "unctx";
 import {
@@ -30,6 +31,7 @@ import {
   writeEncryptedSessionFile,
 } from "../../runtime/session-files.ts";
 import {
+  parseEnvelopeHeader,
   encryptValue,
   decryptValue,
   repositoryIdentity,
@@ -54,7 +56,7 @@ function repositoryGit(dir, gitdir) {
 }
 
 export async function restoreFixture(mode, databaseName) {
-  assert.ok(["source", "wrong", "restore"].includes(mode));
+  assert.ok(["source", "wrong", "restore", "rotate", "retired"].includes(mode));
   const url = new URL(process.env.DR_FIXTURE_DATABASE);
   assert.equal(url.hostname, "127.0.0.1");
   assert.ok(url.port);
@@ -135,6 +137,10 @@ export async function restoreFixture(mode, databaseName) {
         "SELECT * FROM forgia_interview_attachment WHERE stored_on_disk",
       )
     ).rows[0];
+    if (mode === "rotate" || mode === "retired") {
+      await verifyKeyRollover({ ...data, row, attachment }, mode === "rotate");
+      return;
+    }
     if (mode === "wrong") {
       await assert.rejects(
         readEncryptedAttachmentFile(
@@ -458,5 +464,85 @@ async function verifyRestored({
   assert.equal(calls, 0);
   console.log(
     "Restore drill passed for two tenants, sequence, job, checkpoint, encrypted payloads, Git tree and two recovery passes.",
+  );
+}
+
+// Use distinct processes for rollover and removal of the old key. Existing
+// files are rewritten explicitly. Database rotation runs via the real batch.
+async function verifyKeyRollover(
+  { db, org, remote, row, attachment, session, secret, payload, text },
+  rewrite,
+) {
+  const company = {
+    id: org,
+    schema_name: "organization_default",
+    database_key: "local",
+  };
+  const context = org + ":" + row.repository_id;
+  assert.equal(decryptValue(row.url_encrypted, "git-url", context), remote);
+  assert.equal(
+    parseEnvelopeHeader(row.url_encrypted).keyId,
+    rewrite ? "k1" : "k2",
+  );
+  if (rewrite) {
+    await transaction(async (reader) => {
+      await reader.query(
+        "SELECT id FROM organization_default.forgia_repository WHERE id=$1 FOR UPDATE",
+        [row.repository_id],
+      );
+      assert.equal(await reencryptRotatedRecords(company), 0);
+      assert.deepEqual(
+        (
+          await reader.query(
+            "SELECT url_encrypted FROM organization_default.forgia_repository WHERE id=$1",
+            [row.repository_id],
+          )
+        ).rows[0].url_encrypted,
+        row.url_encrypted,
+      );
+    }, getRootDatabase());
+    assert.ok((await reencryptRotatedRecords(company)) > 0);
+  }
+  assert.equal(await reencryptRotatedRecords(company), 0);
+  const updated = (
+    await db.query("SELECT url_encrypted FROM forgia_repository WHERE id=$1", [
+      row.repository_id,
+    ])
+  ).rows[0].url_encrypted;
+  assert.equal(parseEnvelopeHeader(updated).keyId, "k2");
+  assert.equal(decryptValue(updated, "git-url", context), remote);
+  const link = [org, attachment.interview_id, attachment.id];
+  const artifact = [org, row.implementation_id, row.id];
+  const bytes = await readEncryptedAttachmentFile(...link);
+  const diff = await readEncryptedDiffArtifact(
+    ...artifact,
+    row.diff_artifact_id,
+  );
+  assert.deepEqual(bytes, payload);
+  assert.match(diff, /\+changed/);
+  if (rewrite) {
+    await writeEncryptedAttachmentFile(...link, bytes);
+    await writeEncryptedDiffArtifact(...artifact, diff, row.diff_artifact_id);
+  }
+  for (const [id, impl] of [
+    [attachment.interview_id, false],
+    [row.implementation_id, true],
+  ]) {
+    const path = session(id, impl);
+    const old = process.env.DR_PRIOR_SESSION_KEY;
+    const options = { keyId: "k2", previousKeys: rewrite ? { k1: old } : {} };
+    assert.deepEqual(
+      await readDecryptedSessionFile(path, secret, id, 1, options),
+      text,
+    );
+    if (rewrite) {
+      await writeEncryptedSessionFile(path, text, secret, id, 1, "k2");
+      await assert.rejects(readDecryptedSessionFile(path, old, id, 1));
+    }
+  }
+  console.log(
+    rewrite
+      ? "Rotated database, attachment, diff and both sessions."
+      : "Restored data verified without old keys.",
   );
 }

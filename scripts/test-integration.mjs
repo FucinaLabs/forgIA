@@ -40,8 +40,7 @@ function setup() {
 }
 async function suite(name) {
   const project = `forgia-identity-test-${randomUUID()}`;
-  const overlay =
-    name !== "identity" && name !== "resources" && name !== "integrations";
+  const overlay = name !== "resources" && name !== "integrations";
   const compose = [
     "compose",
     "--env-file",
@@ -82,10 +81,18 @@ async function suite(name) {
         ? ["forgia", "impl-coordinator", "impl-worker"]
         : name === "interviews"
           ? ["forgia", "observer", "pi-coordinator", "ai-worker"]
-          : ["forgia"],
+          : name === "identity"
+            ? ["forgia", "successor"]
+            : ["forgia"],
     );
   } finally {
-    command("docker", [...compose, "down", "--volumes", "--remove-orphans"]);
+    command("docker", [
+      ...compose,
+      ...(name === "identity" ? ["--profile", "failover"] : []),
+      "down",
+      "--volumes",
+      "--remove-orphans",
+    ]);
   }
 }
 setup();

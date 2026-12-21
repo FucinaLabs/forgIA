@@ -1,0 +1,30 @@
+# A second web replica shares only this test project's persistent data.
+services:
+  forgia:
+    volumes:
+      - identity-files:/var/lib/forgia/files
+      - identity-repos:/var/lib/forgia/repos
+      - identity-work:/var/lib/forgia/impl-workspaces
+      - identity-steps:/var/lib/forgia/impl-steps
+  successor:
+    extends:
+      file: tests/compose/integration.yaml
+      service: forgia
+    profiles: [failover]
+    build: !reset null
+    pull_policy: never
+    cpus: 1
+    mem_limit: 768m
+    ports: !override []
+    volumes:
+      - identity-files:/var/lib/forgia/files
+      - identity-repos:/var/lib/forgia/repos
+      - identity-work:/var/lib/forgia/impl-workspaces
+      - identity-steps:/var/lib/forgia/impl-steps
+    healthcheck:
+      interval: 1s
+volumes:
+  identity-files:
+  identity-repos:
+  identity-work:
+  identity-steps:

@@ -826,6 +826,22 @@ async function main() {
       phase: "prepare",
     });
     const availableJob = await insertJob(availableProject, availableImpl);
+    // Below the cap, project load does not rank otherwise equal work.
+    // The older candidate in the busy project wins even with an idle peer.
+    const olderImpl = await insertImpl(projectId, { phase: "prepare" });
+    const older = await insertJob(projectId, olderImpl, {
+      createdAt: new Date(0),
+    });
+    assert.equal(await claimInAnotherProcess(2, 2, 2, 2), older);
+    assert.equal(await claimInAnotherProcess(2, 2, 2, 2), null);
+    await db.query(
+      "UPDATE public.forgia_implementation_job SET state='completed',lease_token=NULL,lease_expires_at=NULL WHERE id=$1",
+      [older],
+    );
+    await db.query(
+      "UPDATE forgia_implementation SET state='paused' WHERE id=$1",
+      [olderImpl],
+    );
     assert.equal(await claimInAnotherProcess(2, 2, 2, 1), availableJob);
     await db.query(
       "UPDATE public.forgia_implementation_job SET state='completed',lease_token=NULL,lease_expires_at=NULL WHERE id=$1",

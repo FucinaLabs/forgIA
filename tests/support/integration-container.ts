@@ -79,3 +79,31 @@ export async function upgradeIntegration(prepare: () => Promise<void>) {
   compose("run", "--rm", "--no-deps", "migrator");
   compose("start", "forgia");
 }
+
+export function identityReplica(action: "join" | "kill" | "recover") {
+  const commands = {
+    join: ["up", "-d", "--wait", "--no-deps", "successor"],
+    kill: ["kill", "-s", "SIGKILL", "forgia"],
+    recover: ["start", "forgia"],
+  };
+  execFileSync(
+    "docker",
+    [
+      "compose",
+      "--project-directory",
+      ".",
+      "--env-file",
+      "/dev/null",
+      "-p",
+      isolatedProject(),
+      "-f",
+      "tests/compose/integration.yaml",
+      "-f",
+      "tests/compose/identity.yaml",
+      "--profile",
+      "failover",
+      ...commands[action],
+    ],
+    { stdio: "pipe", timeout: 30000 },
+  );
+}

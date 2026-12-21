@@ -2,9 +2,14 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import type pg from "pg";
-import type { APIRequestContext, APIResponse } from "@playwright/test";
+import {
+  expect,
+  type APIRequestContext,
+  type APIResponse,
+} from "@playwright/test";
 import {
   integrationExec,
+  identityReplica,
   integrationFault,
 } from "../../support/integration-container";
 
@@ -193,6 +198,52 @@ export async function verifyCloneQueue(
     );
     await waitStopped(a.id, "git-token-required");
 
+    // Two independent Nitro schedulers on a shared test volume. The second
+    // must not take over until expiry, even after losing the first container.
+    gate("hold");
+    await command(a.id, "resume", token);
+    await held(a.id);
+    const attempt = async (job?: string) =>
+      (
+        await db.query(
+          "SELECT id,worker_id,attempts,lease_token,state FROM public.forgia_implementation_job WHERE implementation_id=$1 AND (id=$2 OR ($2 IS NULL AND state='running'))",
+          [a.id, job ?? null],
+        )
+      ).rows[0];
+    const owner = await attempt();
+    assert.ok(owner.worker_id && owner.lease_token);
+    identityReplica("join");
+    assert.deepEqual(await attempt(), owner);
+    identityReplica("kill");
+    try {
+      gate("open");
+      assert.deepEqual(await attempt(), owner);
+      const lost = await db.query(
+        "UPDATE public.forgia_implementation_job SET lease_expires_at=clock_timestamp()-interval '1 second' WHERE id=$1 AND lease_token=$2 AND state='running'",
+        [owner.id, owner.lease_token],
+      );
+      assert.equal(lost.rowCount, 1);
+      const interrupted = await waitStopped(a.id, "git-token-required");
+      assert.equal(interrupted.receipts, 0);
+      assert.equal(interrupted.pending, 0);
+      const successor = await attempt(owner.id);
+      assert.ok(successor.worker_id);
+      assert.notEqual(successor.worker_id, owner.worker_id);
+      assert.equal(successor.attempts, owner.attempts + 1);
+      assert.equal(successor.lease_token, null);
+    } finally {
+      identityReplica("recover");
+    }
+    await until(
+      async () =>
+        (await admin.get("/api/health").catch(() => null))?.status() === 200,
+      "primary did not recover",
+    );
+    assert.equal(
+      (await body(await admin.get(api + "/" + a.id))).lastErrorCode,
+      "git-token-required",
+    );
+
     gate("hold");
     await command(a.id, "resume", token);
     await held(a.id);
@@ -240,6 +291,57 @@ export async function verifyCloneQueue(
       ]);
       assert.equal(ids.toString().trim(), before[0].workspace_resource);
     }
+    // A real periodic sweep with both replicas alive. Keep the registered
+    // checkout, recent work, and the same path under an unknown organization.
+    const directory = "/var/lib/forgia/repos/" + org + "/" + projectId;
+    const foreign = directory.replace(org, randomUUID());
+    const live = directory + "/" + privateRepo.id;
+    const recent = directory + "/" + randomUUID();
+    const orphan = directory + "/" + randomUUID();
+    const backup = directory + "/.backup-" + randomUUID();
+    const stage = integrationExec("forgia", [
+      "mktemp",
+      "-d",
+      directory + "/.staging-XXXXXX",
+    ])
+      .toString()
+      .trim();
+    integrationExec("forgia", [
+      "mkdir",
+      "-p",
+      foreign + "/" + privateRepo.id,
+      recent,
+      orphan,
+      backup,
+    ]);
+    integrationExec("forgia", [
+      "touch",
+      "-d",
+      "3 days ago",
+      stage,
+      orphan,
+      backup,
+      live,
+      foreign + "/" + privateRepo.id,
+    ]);
+    const listing = () =>
+      integrationExec("forgia", ["ls", "-A1", directory])
+        .toString()
+        .trim()
+        .split("\n")
+        .sort();
+    const beforeSweep = listing();
+    const stale = [stage, backup, orphan].map((path) => path.split("/").at(-1));
+    assert.ok(stale.every((id) => id && beforeSweep.includes(id)));
+    await db.query(
+      "UPDATE public.forgia_periodic SET next_run=now() WHERE task='cleanup'",
+    );
+    await expect
+      .poll(listing, { timeout: 45000, intervals: [500, 1500, 3000] })
+      .toEqual(beforeSweep.filter((item) => !stale.includes(item)));
+    integrationExec("forgia", ["test", "-d", foreign + "/" + privateRepo.id]);
+    integrationExec("forgia", ["test", "-d", live]);
+    integrationExec("forgia", ["test", "-d", recent]);
   } finally {
     gate("open");
     const linked = await body(await admin.get(base + "/repositories"));

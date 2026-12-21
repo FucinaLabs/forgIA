@@ -1,3 +1,4 @@
+import { flushBrowserCoverage } from "../../support/browser-coverage";
 import type { BrowserDiagnostics } from "../../support/browser-diagnostics";
 import { setColorMode } from "../../support/color-mode";
 import { contrast } from "../../../shared/appearance/themes";
@@ -414,7 +415,7 @@ export async function verifyPreferencesBrowser(
     .context()
     .browser()!
     .newContext({ hasTouch: true, isMobile: true });
-  diagnostics.attach(publicContext);
+  await diagnostics.attach(publicContext);
   try {
     const login = await publicContext.newPage();
     await login.setViewportSize({ width: 320, height: 844 });
@@ -475,6 +476,7 @@ export async function verifyPreferencesBrowser(
       "draft@example.test",
     );
   } finally {
+    await flushBrowserCoverage(publicContext);
     await publicContext.close();
   }
   await page.goto(base + "/profile");

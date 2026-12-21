@@ -1,3 +1,4 @@
+import { collectContainers } from "./instrumentation/containers.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
@@ -595,6 +596,13 @@ try {
         typeof w.maxToolCalls === "number",
     ),
   );
+  const services = [
+    "pi-coordinator",
+    "ai-worker",
+    "impl-coordinator",
+    "impl-worker",
+  ];
+  await collectContainers(compose, services, env);
   command([...compose, "restart", "pi-coordinator"]);
   await until(async () => {
     try {
@@ -621,6 +629,7 @@ try {
   console.log(
     "Worker pool: full stack boot, two replicas, authentication, fixture interview, failure, saturation, timeout, cancellation and restart passed.",
   );
+  await collectContainers(compose, services, env);
 } finally {
   command([...compose, "down", "--volumes", "--remove-orphans"]);
   rmSync(directory, { recursive: true, force: true });

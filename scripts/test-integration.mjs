@@ -1,3 +1,4 @@
+import { collectContainers } from "./instrumentation/containers.mjs";
 import { mkdirSync, chmodSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -66,6 +67,7 @@ try {
       FORGIA_TEST_DATABASE_URL: `postgresql://forgia:integration-only@127.0.0.1:${process.env.FORGIA_TEST_DB_PORT || 4318}/forgia_test`,
     },
   );
+  await collectContainers(compose, ["forgia"]);
 } finally {
   command("docker", [...compose, "down", "--remove-orphans"]);
 }

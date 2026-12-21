@@ -30,7 +30,8 @@
     "test:scale": "node --import tsx tests/operations/scale.mjs",
     "hooks:install": "git config core.hooksPath .githooks",
     "release:preflight": "npm run check && npm run build && npm run test:integration && npm run test:pool",
-    "check": "npm run format:check && npm run typecheck && npm run check:unused && npm run check:architecture && npm run check:design-system && npm run test:guards && npm run test:unit && npm run test:runtime"
+    "check": "npm run format:check && npm run typecheck && npm run check:unused && npm run check:architecture && npm run check:design-system && npm run test:guards && npm run test:unit && npm run test:runtime",
+    "test:coverage": "node scripts/test-coverage.mjs"
   },
   "dependencies": {
     "@fontsource-variable/inter": "5.3.1",
@@ -58,6 +59,10 @@
     "@types/pg": "8.23.1",
     "@types/qrcode": "1.5.6",
     "@vue/compiler-dom": "3.5.47",
+    "istanbul-lib-coverage": "3.2.2",
+    "istanbul-lib-instrument": "6.0.3",
+    "istanbul-lib-report": "3.0.1",
+    "istanbul-reports": "3.2.0",
     "knip": "6.55.0",
     "prettier": "3.10.2",
     "tsx": "4.23.15",

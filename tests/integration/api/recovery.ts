@@ -1,3 +1,4 @@
+import { flushBrowserCoverage } from "../../support/browser-coverage";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
@@ -287,7 +288,7 @@ export async function verifyRecoveryBrowser(
     .context()
     .browser()!
     .newContext({ viewport: { width: 1280, height: 900 } });
-  diagnostics.attach(anonContext);
+  await diagnostics.attach(anonContext);
   try {
     const page = await anonContext.newPage();
     await page.goto(base + "/login");
@@ -341,6 +342,7 @@ export async function verifyRecoveryBrowser(
       .getByRole("heading", { name: "Dashboard", exact: true })
       .waitFor();
   } finally {
+    await flushBrowserCoverage(anonContext);
     await anonContext.close();
   }
 

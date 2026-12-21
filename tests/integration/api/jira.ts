@@ -52,7 +52,7 @@ export async function verifyJira(
     storageState: await admin.storageState(),
     viewport: { width: 1440, height: 1000 },
   });
-  diagnostics.attach(context);
+  await diagnostics.attach(context);
   let systemId = "";
   try {
     const page = await context.newPage();
@@ -216,7 +216,7 @@ export async function verifyJira(
       409,
       "OAuth state cannot be replayed",
     );
-    diagnostics.assertClean();
+    await diagnostics.assertClean();
   } finally {
     await context.close();
     await browser.close();
@@ -312,7 +312,7 @@ export async function verifyJira(
   const projectContext = await projectBrowser.newContext({
     storageState: await admin.storageState(),
   });
-  projectDiagnostics.attach(projectContext);
+  await projectDiagnostics.attach(projectContext);
   let connection: { id: string };
   try {
     const page = await projectContext.newPage();
@@ -359,7 +359,7 @@ export async function verifyJira(
       path: ".data/test-artifacts/jira-ticket-count.png",
       fullPage: true,
     });
-    projectDiagnostics.assertClean();
+    await projectDiagnostics.assertClean();
   } finally {
     await projectContext.close();
     await projectBrowser.close();

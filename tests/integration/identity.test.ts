@@ -1313,7 +1313,7 @@ test(
               viewport: { width: 1440, height: 1050 },
               colorScheme: "light",
             });
-            diagnostics.attach(context);
+            await diagnostics.attach(context);
             context.setDefaultTimeout(12000);
             const page = await context.newPage();
             async function accountItem(target: typeof page, name: string) {
@@ -1804,7 +1804,7 @@ test(
               viewport: { width: 390, height: 844 },
               colorScheme: "dark",
             });
-            diagnostics.attach(invitedContext);
+            await diagnostics.attach(invitedContext);
             invitedContext.setDefaultTimeout(12000);
             const invited = await invitedContext.newPage();
             await invited.goto(invite);
@@ -2007,6 +2007,8 @@ test(
                 exact: true,
               })
               .click();
+            // Keep both rows ahead of unrelated diagnostics from other browser flows.
+            // Insert the newest first so sorting by id alone still fails.
             const newestDiagnosticRef = randomUUID();
             const olderDiagnosticRef = randomUUID();
             const orderingDetails = (summary: string) =>
@@ -2026,7 +2028,7 @@ test(
               [newestDiagnosticRef, orderingDetails("Evento più recente")],
             );
             await db.query(
-              "INSERT INTO public.forgia_diagnostic(source,reference_id,event,created_at,details_encrypted) VALUES('server',$1,'diagnostic-order-old',now() - interval '1 minute',$2)",
+              "INSERT INTO public.forgia_diagnostic(source,reference_id,event,created_at,details_encrypted) VALUES('server',$1,'diagnostic-order-old',now() + interval '30 seconds',$2)",
               [olderDiagnosticRef, orderingDetails("Evento meno recente")],
             );
             const orderedDiagnostics = await context.request.get(
@@ -2446,7 +2448,7 @@ test(
               ),
               "SSR caches must be isolated between people",
             );
-            diagnostics.assertClean();
+            await diagnostics.assertClean();
             assert.deepEqual(
               externalRequests,
               [],

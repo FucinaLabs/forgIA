@@ -1,15 +1,19 @@
+import {
+  collectBrowserCoverage,
+  flushBrowserCoverage,
+} from "./browser-coverage";
 import assert from "node:assert/strict";
 import type { BrowserContext, Page } from "@playwright/test";
 
 type FailurePredicate = (url: string, status: number) => boolean;
 
 export interface BrowserDiagnostics {
-  attach: (context: BrowserContext) => void;
+  attach: (context: BrowserContext) => Promise<void>;
   allowFailure: <T>(
     predicate: FailurePredicate,
     run: () => Promise<T>,
   ) => Promise<T>;
-  assertClean: () => void;
+  assertClean: () => Promise<void>;
 }
 
 const RESOURCE_ERROR_RE =
@@ -28,6 +32,7 @@ function isApiUrl(rawUrl: string, base: string): boolean {
 export function createBrowserDiagnostics(base: string): BrowserDiagnostics {
   const errors: string[] = [];
   const expectedFailures: FailurePredicate[] = [];
+  const contexts = new Set<BrowserContext>();
   const monitored = new WeakSet<Page>();
 
   const isExpected = (url: string, status: number): boolean =>
@@ -79,7 +84,9 @@ export function createBrowserDiagnostics(base: string): BrowserDiagnostics {
   };
 
   return {
-    attach(context: BrowserContext) {
+    async attach(context: BrowserContext) {
+      contexts.add(context);
+      await collectBrowserCoverage(context, base);
       for (const page of context.pages()) attachPage(page);
       context.on("page", attachPage);
     },
@@ -95,7 +102,8 @@ export function createBrowserDiagnostics(base: string): BrowserDiagnostics {
         if (index !== -1) expectedFailures.splice(index, 1);
       }
     },
-    assertClean() {
+    async assertClean() {
+      for (const context of contexts) await flushBrowserCoverage(context);
       assert.deepEqual(errors, []);
     },
   };

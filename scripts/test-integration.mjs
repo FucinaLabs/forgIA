@@ -26,7 +26,7 @@ function setup() {
       "-subj",
       "/CN=git-fixture",
       "-addext",
-      "subjectAltName=DNS:git-fixture",
+      "subjectAltName=DNS:git-fixture,DNS:smtp",
       "-keyout",
       ".data/git-test/key.pem",
       "-out",
@@ -40,7 +40,7 @@ function setup() {
 }
 async function suite(name) {
   const project = `forgia-identity-test-${randomUUID()}`;
-  const runtime = name !== "identity";
+  const overlay = name !== "identity";
   const compose = [
     "compose",
     "--env-file",
@@ -51,7 +51,7 @@ async function suite(name) {
     project,
     "-f",
     "tests/compose/integration.yaml",
-    ...(runtime ? ["-f", `tests/compose/${name}.yaml`] : []),
+    ...(overlay ? ["-f", `tests/compose/${name}.yaml`] : []),
   ];
   try {
     command("docker", [
@@ -86,7 +86,7 @@ async function suite(name) {
   }
 }
 setup();
-const focus = ["implementations", "interviews"].find((name) =>
+const focus = ["implementations", "interviews", "access"].find((name) =>
   process.argv.includes("--" + name),
 );
 if (!focus) await suite("identity");
@@ -109,3 +109,4 @@ Object.assign(process.env, {
 });
 if (!focus || focus === "implementations") await suite("implementations");
 if (!focus || focus === "interviews") await suite("interviews");
+if (!focus || focus === "access") await suite("access");

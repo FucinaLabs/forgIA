@@ -26,10 +26,22 @@ function roleNames(person: Person) {
     ? labels.map((label) => tx(label)).join(" · ")
     : personRoleLabel(person, []);
 }
+const personLabel = (person: Person) => `${person.name} ${person.email}`;
+const mfaLabel = (person: Person) =>
+  person.twoFactorEnabled ? tx("Attiva") : tx("Da configurare");
+const cards = computed(() => {
+  const query = props.searchQuery.trim().toLocaleLowerCase();
+  if (!query) return props.people;
+  return props.people.filter((person) =>
+    [personLabel, roleNames, mfaLabel].some((label) =>
+      label(person).toLocaleLowerCase().includes(query),
+    ),
+  );
+});
 const columns: TableColumn<Person>[] = [
   {
     id: "name",
-    accessorFn: (person) => `${person.name} ${person.email}`,
+    accessorFn: personLabel,
     get header() {
       return tx("Persona");
     },
@@ -43,8 +55,7 @@ const columns: TableColumn<Person>[] = [
   },
   {
     id: "twoFactorEnabled",
-    accessorFn: (person) =>
-      person.twoFactorEnabled ? tx("Attiva") : tx("Da configurare"),
+    accessorFn: mfaLabel,
     get header() {
       return tx("MFA");
     },
@@ -65,11 +76,11 @@ const columns: TableColumn<Person>[] = [
       class="grid grid-cols-1 ds-gap-field sm:grid-cols-2 lg:grid-cols-3"
       :aria-label="tx('Utenti')"
     >
-      <p v-if="!people.length" class="ds-text-muted">
+      <p v-if="!cards.length" class="ds-text-muted">
         {{ tx("Nessuna persona corrisponde alla ricerca.") }}
       </p>
       <AppSection
-        v-for="person in people"
+        v-for="person in cards"
         :key="person.id"
         variant="framed"
         class="ds-stack-field min-w-0"
@@ -104,7 +115,7 @@ const columns: TableColumn<Person>[] = [
             "
             :status="person.twoFactorEnabled ? 'success' : 'warning'"
           >
-            {{ person.twoFactorEnabled ? tx("Attiva") : tx("Da configurare") }}
+            {{ mfaLabel(person) }}
           </AppStatusBadge>
         </div>
         <div class="flex flex-wrap items-center ds-gap-related">
@@ -192,9 +203,7 @@ const columns: TableColumn<Person>[] = [
           "
           :status="row.original.twoFactorEnabled ? 'success' : 'warning'"
         >
-          {{
-            row.original.twoFactorEnabled ? tx("Attiva") : tx("Da configurare")
-          }}
+          {{ mfaLabel(row.original) }}
         </AppStatusBadge>
       </template>
       <template #actions-cell="{ row }"

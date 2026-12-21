@@ -29,7 +29,9 @@ const uploader = ref<{ prepare: () => Promise<File | null | undefined> }>();
 const logo = ref<File | null>();
 const logoError = ref("");
 const logoBusy = ref(false);
-const company = computed(() =>
+// Keep the revision the user saw. Saving settings refreshes identity and
+// may otherwise silently adopt another session's newer logo revision.
+const company = shallowRef(
   identity.value?.organizations?.find(
     (c) => c.id === identity.value?.organizationId,
   ),
@@ -66,7 +68,8 @@ async function submit() {
       props.section === "invitations"
         ? undefined
         : await uploader.value?.prepare();
-    await mutation.mutateAsync(schema.value.parse(state));
+    if (image === undefined || dirty.value)
+      await mutation.mutateAsync(schema.value.parse(state));
     if (image !== undefined && company.value) {
       await request(
         `/api/organizations/${company.value.id}/photo`,
@@ -84,6 +87,12 @@ async function submit() {
               retry: 0,
             },
       );
+      logo.value = undefined;
+      company.value = {
+        ...company.value,
+        hasPhoto: image !== null,
+        revision: (company.value.revision ?? 0) + 1,
+      };
       await refreshIdentity();
     }
     sync(props.settings);
@@ -169,6 +178,7 @@ async function submit() {
         /></UFormField>
         <UFormField :label="tx('Logo')"
           ><AppImageUpload
+            :key="company?.revision"
             ref="uploader"
             v-model="logo"
             :existing-url="

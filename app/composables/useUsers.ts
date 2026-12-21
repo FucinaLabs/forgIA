@@ -48,6 +48,7 @@ export function useRoles() {
   };
 }
 export function useRolePeople(role: Ref<RoleReference | undefined>) {
+  const hydrationReady = useHydrationReady();
   const request = useOrganizationFetch();
   const scope = useOrganizationScope();
   const { identity, refreshIdentity } = useIdentity();
@@ -73,7 +74,7 @@ export function useRolePeople(role: Ref<RoleReference | undefined>) {
             `/api/admin/roles/${selected!.scope}/${encodeURIComponent(selected!.id)}/people`,
             { signal, retry: 0 },
           ),
-        enabled: allowed.value && !!selected,
+        enabled: hydrationReady.value && allowed.value && !!selected,
       };
     }),
   );

@@ -47,6 +47,18 @@ const columns = computed(() => [
         { label: tx('Riprova caricamento'), onClick: () => refetch() },
       ]"
     />
+    <UButton
+      v-if="
+        !identity?.preview &&
+        (role.scope !== 'installation' || identity?.user?.isInstallationAdmin)
+      "
+      icon="i-lucide-eye"
+      color="neutral"
+      variant="outline"
+      :loading="impersonation.busy.value"
+      @click="impersonation.startRole(role.scope, role.id)"
+      >{{ tx("Anteprima ruolo") }}</UButton
+    >
     <AppDataTable
       :data="people"
       :columns="columns"

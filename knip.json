@@ -8,6 +8,7 @@
     "tests/fixtures/git-fixture.mjs",
     "tests/fixtures/implementation-model.mjs",
     "tests/fixtures/interview-model.mjs",
+    "tests/fixtures/access-smtp.mjs",
     "tests/integration/api/implementations-subprocess.ts"
   ],
   "project": [

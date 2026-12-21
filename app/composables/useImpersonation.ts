@@ -24,7 +24,7 @@ export function useImpersonation() {
     }
   }
   async function startRole(
-    scope: "installation" | "company" | "project",
+    scope: "installation" | "company" | "client" | "project",
     id: string,
   ) {
     if (busy.value) return;

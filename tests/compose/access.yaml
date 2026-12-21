@@ -1,0 +1,25 @@
+services:
+  forgia:
+    environment:
+      SMTP_HOST: smtp
+      SMTP_PORT: "2465"
+      SMTP_SECURE: "true"
+      SMTP_FROM: system@example.test
+    networks: [default, mail]
+    depends_on:
+      smtp:
+        condition: service_started
+  smtp:
+    image: node:26.13.1-bookworm-slim
+    user: node
+    read_only: true
+    cap_drop: [ALL]
+    networks: [mail]
+    command: ["node", "/smtp.mjs"]
+    volumes:
+      - ./tests/fixtures/access-smtp.mjs:/smtp.mjs:ro
+      - ./.data/git-test/ca.pem:/cert.pem:ro
+      - ./.data/git-test/key.pem:/key.pem:ro
+networks:
+  mail:
+    internal: true

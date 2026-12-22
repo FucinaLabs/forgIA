@@ -86,7 +86,7 @@ interface StreamOptions {
     current_phase: string;
     cycle_count: number;
   }>;
-  authorize: () => Promise<boolean>;
+  authorize: () => Promise<boolean | ImplementationLiveEvent>;
   onBeforeStream?: () => void;
   replay?: () => Promise<{ payload: unknown; cursor: string }[]>;
   send: (payload: unknown, cursor?: string) => void;
@@ -175,10 +175,15 @@ export async function streamImplementationEvents(params: StreamOptions) {
     timer = undefined;
     const batch = take();
     try {
-      if (!(await params.authorize()) || stopped || overflow) return stop();
+      const current = await params.authorize();
+      if (!current || stopped || overflow) return stop();
       if (!(await replay())) return stop();
       if (batch.length) deliver(batch);
-      else params.keepAlive?.();
+      // A completion on another Web replica never reaches the local emitter.
+      // Drain its committed progress before closing on the authorized state.
+      if (typeof current === "object" && isTerminalImplementationEvent(current))
+        deliver([current]);
+      else if (!batch.length) params.keepAlive?.();
       schedule();
     } catch {
       stop();

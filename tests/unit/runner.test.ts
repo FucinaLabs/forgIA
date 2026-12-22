@@ -1,4 +1,8 @@
 import test from "node:test";
+import {
+  streamImplementationEvents,
+  emitImplementationEvent,
+} from "../../server/domains/implementations/events";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
@@ -185,3 +189,46 @@ test("missed renewals abort local IPC before expiry and prevent completion", asy
   );
   assert.ok(renewed && aborted && !completed);
 });
+
+test(
+  "a second replica replays authorized progress and closes on the persisted terminal state",
+  { timeout: 3000 },
+  async () => {
+    const { organizationId, implementationId } = fixture();
+    const sent: unknown[] = [];
+    let reading = true;
+    let replayed = false;
+    await streamImplementationEvents({
+      organizationId,
+      implementationId,
+      readSnapshot: async () => ({
+        state: "running",
+        current_phase: "coder",
+        cycle_count: 1,
+      }),
+      authorize: async () =>
+        reading ? true : { type: "state", state: "ready_for_review" },
+      replay: async () => {
+        if (reading || replayed) return [];
+        replayed = true;
+        return [
+          { payload: { type: "stage", stage: "finished" }, cursor: "42" },
+        ];
+      },
+      onClose: () => {
+        reading = false;
+        emitImplementationEvent(organizationId, implementationId, {
+          type: "checkpoint",
+        });
+        return () => {};
+      },
+      send: (payload, cursor) => sent.push([payload, cursor]),
+      end: () => {},
+    });
+    assert.deepEqual(sent[1], [{ type: "stage", stage: "finished" }, "42"]);
+    assert.deepEqual(sent.at(-1), [
+      { type: "state", state: "ready_for_review" },
+      undefined,
+    ]);
+  },
+);

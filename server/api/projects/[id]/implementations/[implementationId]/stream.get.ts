@@ -47,13 +47,21 @@ export default defineEventHandler(async (event) => {
       )
         return false;
       const allowed = await pool.query(
-        `SELECT 1 FROM forgia_implementation i
+        `SELECT i.state,i.current_phase,i.cycle_count FROM forgia_implementation i
         WHERE i.id=$1 AND i.project_id=$2
           AND forgia_project_can_read(i.project_id,$3)
           AND forgia_project_has_capability(i.project_id,$3,'project.update')`,
         [id, project, actor.id],
       );
-      return allowed.rowCount === 1;
+      const row = allowed.rows[0];
+      return row
+        ? {
+            type: "state" as const,
+            state: row.state,
+            phase: row.current_phase,
+            cycle: row.cycle_count,
+          }
+        : false;
     },
     onBeforeStream: () => {
       setHeader(event, "content-type", "text/event-stream; charset=utf-8");

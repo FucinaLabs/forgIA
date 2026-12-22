@@ -27,14 +27,14 @@ export type Send = (
   signal: AbortSignal,
 ) => Promise<unknown>;
 
-function send(
+export function postNode(
   url: string,
   ca: string,
   identity: Credentials | undefined,
-  command: NodeCommand,
+  command: unknown,
   signal: AbortSignal,
+  timeout = 6000,
 ) {
-  const timeout = command.action === "pull" ? command.waitMs + 6000 : 6000;
   return new Promise<unknown>((resolve, reject) => {
     const req = request(
       url,
@@ -84,12 +84,13 @@ export function client(
     for (let i = 0; ; i++) {
       const index = selected;
       try {
-        return await send(
+        return await postNode(
           origins[index] + `/v${protocolVersion}/runner`,
           endpoint.ca,
           credentials(),
           command,
           signal,
+          command.action === "pull" ? command.waitMs + 6000 : 6000,
         );
       } catch (error) {
         if (signal.aborted || (error instanceof Refused && error.status < 500))

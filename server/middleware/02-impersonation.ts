@@ -48,6 +48,7 @@ export default defineEventHandler(async (event) => {
     path.startsWith("/api/auth/") ||
     path.startsWith("/api/account/") ||
     isAiRead ||
+    path === "/api/gateway" ||
     path.startsWith("/api/profile/") ||
     path.startsWith("/api/security/") ||
     path.startsWith("/api/companies") ||

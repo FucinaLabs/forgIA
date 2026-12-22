@@ -31,7 +31,7 @@ export async function load(file: string) {
     throw error;
   }
 }
-function generate() {
+export function generate() {
   const pair = generateKeyPairSync("ec", {
     namedCurve: "prime256v1",
     privateKeyEncoding: { type: "pkcs8", format: "pem" },

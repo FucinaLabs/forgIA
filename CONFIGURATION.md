@@ -370,3 +370,11 @@ For standalone runtime tests or an explicitly custom launcher, the code also acc
 | `FORGIA_WORKER_PORT` | `4320` | HTTP port of a standalone `worker-server`. |
 | `FORGIA_SKILLS_DIR` | `/app/skills` | Root directory from which the worker loads the shipped `intervista-ticket` skill. |
 | `FORGIA_PI_FIXTURE` | unset | Test-only synthetic provider/session mode. Set to `1` only in isolated tests; do not enable it in production. |
+
+## Gateway configuration laboratory
+
+Use `node scripts/test-integration.mjs --gateway` in a disposable checkout with Node from .nvmrc, Chromium, Docker and test dependencies. Only synthetic sensor credentials are accepted. Existing application connections continue to use their existing storage. The production Compose deployment does not enable this experiment.
+
+The Web service may read `FORGIA_GATEWAY_DIRECTORY`, a read-only JSON file containing the public registration root and current signed grants. Keep the registrar, node identity files, custody database and recovery keys outside Web. Distribute the pinned public directory to the trusted browser bundle independently. A missing grant disables the domain. The test uses a single Web replica and in-memory delivery with an eight-second deadline.
+
+The node image also contains `gateway/forgia-gateway.ts` (use Node as its entrypoint in the lab). Each domain requires private state and a distinct keys directory. Never share those paths with a runner, another tenant or an agent. The Gateway opens outbound HTTPS to `/v1/gateway` on the node listener. Use TCP TLS passthrough on 443 to internal 4343 for external access. An HTTP proxy terminating TLS cannot forward the original peer certificate as a trusted identity header. No inbound port is required at the Gateway.

@@ -5,6 +5,7 @@
   },
   "entry": [
     "runner/forgia-runner.ts",
+    "gateway/forgia-gateway.ts",
     "scripts/*.{mjs,ts}",
     "tests/fixtures/git-fixture.mjs",
     "tests/fixtures/execution-runner.mjs",
@@ -16,6 +17,7 @@
   ],
   "project": [
     "runner/**/*.ts",
+    "gateway/**/*.ts",
     "app/**/*.{ts,vue,css}",
     "server/**/*.ts",
     "shared/**/*.ts",

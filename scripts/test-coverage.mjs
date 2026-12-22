@@ -35,6 +35,7 @@ try {
     "server",
     "shared",
     "runner",
+    "gateway",
     "public",
     "runtime",
     "scripts",

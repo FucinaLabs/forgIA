@@ -1,0 +1,14 @@
+services:
+  edge:
+    image: traefik:v3.8
+    pull_policy: never
+    command:
+      - --entrypoints.control.address=:443
+      - --providers.file.filename=/config.yaml
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    ports:
+      - "127.0.0.1::443"
+    volumes:
+      - ./tests/compose/gateway-route.yaml:/config.yaml:ro

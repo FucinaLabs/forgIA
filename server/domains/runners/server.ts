@@ -1,3 +1,4 @@
+import { gatewayControl } from "../gateway/channel";
 import { createServer } from "node:https";
 import type { IncomingMessage } from "node:http";
 import { TLSSocket } from "node:tls";
@@ -64,12 +65,14 @@ function notifications() {
   };
 }
 
-async function parse(request: IncomingMessage) {
+async function parse(request: IncomingMessage, gateway = false) {
   const parts: Buffer[] = [];
   let bytes = 0;
   const limit =
     request.socket instanceof TLSSocket && request.socket.authorized
-      ? 4 * 1024 * 1024
+      ? gateway
+        ? 16384
+        : 4 * 1024 * 1024
       : 2048;
   for await (const part of request) {
     bytes += part.length;
@@ -77,7 +80,7 @@ async function parse(request: IncomingMessage) {
     parts.push(part);
   }
   try {
-    return nodeCommand.parse(JSON.parse(Buffer.concat(parts).toString()));
+    return JSON.parse(Buffer.concat(parts).toString()) as unknown;
   } catch {
     throw new ProtocolError(400);
   }
@@ -89,9 +92,13 @@ async function dispatch(
   hub: ReturnType<typeof notifications>,
 ) {
   if (mode === "off" || request.method !== "POST") throw new ProtocolError();
+  if (request.url === "/v1/gateway")
+    return gatewayControl(request, ca, await parse(request, true));
   if (request.url !== `/v${protocolVersion}/runner`)
     throw new ProtocolError(426);
-  const command = await parse(request);
+  const parsed = nodeCommand.safeParse(await parse(request));
+  if (!parsed.success) throw new ProtocolError(400);
+  const command = parsed.data;
   if (command.action === "enroll")
     return enroll(ca, command.token, command.publicKey, mode);
   const socket = request.socket;

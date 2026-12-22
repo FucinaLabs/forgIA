@@ -1,0 +1,13 @@
+tcp:
+  routers:
+    control:
+      entryPoints: [control]
+      rule: "HostSNI(`localhost`)"
+      service: control
+      tls:
+        passthrough: true
+  services:
+    control:
+      loadBalancer:
+        servers:
+          - address: "forgia:4343"

@@ -14,11 +14,11 @@ import {
 import test from "node:test";
 import pg from "pg";
 import assert from "node:assert/strict";
-import { chromium, expect, type APIRequestContext } from "@playwright/test";
+import { chromium, expect } from "@playwright/test";
 import { createBrowserDiagnostics } from "../support/browser-diagnostics";
-import { totp } from "../support/totp";
+import { enroll, password } from "./browser/enrollment";
 import { tokenOf } from "../support/test-mail";
-import { read, post } from "./browser/resource-actions";
+import { post } from "./browser/resource-actions";
 import {
   verifyProfile,
   verifyCodes,
@@ -27,24 +27,6 @@ import {
 } from "./browser/account-security";
 
 const base = process.env.FORGIA_TEST_URL!;
-const password = "Isolated account 445! test";
-async function enroll(api: APIRequestContext, email: string) {
-  await post(api, "/api/auth/sign-in/email", { email, password });
-  const result = await post(api, "/api/auth/two-factor/enable", {
-    method: "totp",
-    password,
-  });
-  await post(api, "/api/auth/two-factor/verify-totp", {
-    code: totp(result.totpURI),
-  });
-  const identity = await read(api, "/api/identity");
-  assert.equal(identity.user.email, email);
-  return {
-    uri: result.totpURI as string,
-    codes: result.backupCodes as string[],
-    company: identity.companyId as string,
-  };
-}
 
 test(
   "Account and shared controls on an isolated installation",

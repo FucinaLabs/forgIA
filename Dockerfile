@@ -10,6 +10,7 @@ COPY nuxt.config.ts tsconfig.json ./
 COPY runtime/package.json ./runtime/package.json
 COPY app ./app
 COPY server ./server
+COPY gateway ./gateway
 COPY shared ./shared
 COPY public ./public
 RUN npm run build
@@ -19,6 +20,9 @@ WORKDIR /app
 COPY --from=build /app/node_modules/zod ./node_modules/zod
 COPY shared/schemas/runner.ts shared/schemas/execution.ts shared/schemas/implementations.ts shared/schemas/ai.ts shared/schemas/ai-errors.ts shared/schemas/ai-exclusions.ts shared/schemas/interviews.ts ./shared/schemas/
 COPY runner ./runner
+COPY gateway ./gateway
+COPY shared/schemas/connector.ts shared/schemas/gateway.ts ./shared/schemas/
+COPY --from=build /app/node_modules/jose ./node_modules/jose
 RUN install -d -o node -g node -m 0700 /var/lib/forgia/node /var/lib/forgia/runner-bootstrap
 USER node
 ENTRYPOINT ["node","runner/forgia-runner.ts"]

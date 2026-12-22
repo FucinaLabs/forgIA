@@ -10,6 +10,7 @@ interface Resource {
   revision?: number;
   projectCount?: number | null;
 }
+const hydrationReady = useHydrationReady();
 const props = withDefaults(
   defineProps<{
     data: Resource[];
@@ -137,6 +138,7 @@ const columns = computed<TableColumn<Resource>[]>(() => [
           kind === 'clients' && showProjectCount && item.projectCount != null
         "
         :aria-label="`${tx('Progetti')} · ${item.name}: ${item.projectCount}`"
+        :disabled="!hydrationReady"
         @click="emit('projects', item)"
         >{{ tx("Progetti") }}: {{ item.projectCount }}</AppInlineLink
       >
@@ -206,6 +208,7 @@ const columns = computed<TableColumn<Resource>[]>(() => [
       <AppInlineLink
         v-if="row.original.projectCount != null"
         :aria-label="`${tx('Progetti')} · ${row.original.name}: ${row.original.projectCount}`"
+        :disabled="!hydrationReady"
         @click="emit('projects', row.original)"
         >{{ row.original.projectCount }}</AppInlineLink
       >

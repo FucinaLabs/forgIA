@@ -1,3 +1,4 @@
+import { measureClaims } from "./execution-contract";
 import { verifyPreparationRecovery } from "./preparation-recovery";
 import { captureImplementationPolicy } from "../../../server/domains/implementations/file-policy";
 import {
@@ -985,6 +986,30 @@ async function main() {
       [jobs],
     );
     await verifyAdmission(projectId);
+    const sample = await Promise.all(
+      Array.from({ length: 40 }, async () =>
+        insertJob(projectId, await insertImpl(projectId, { phase: "prepare" })),
+      ),
+    );
+    const measured = await promisify(execFile)(
+      process.execPath,
+      ["--import", "tsx", process.argv[1]!, "--measure", ...sample],
+      {
+        timeout: 15000,
+        env: {
+          ...process.env,
+          FORGIA_IMPL_WORKERS: "5",
+          FORGIA_IMPL_MAX_CONCURRENT_PER_USER: "5",
+          FORGIA_IMPL_MAX_CONCURRENT_PER_PROJECT: "5",
+          FORGIA_IMPL_MAX_CONCURRENT_PER_ORG: "5",
+        },
+      },
+    );
+    process.stdout.write(measured.stdout);
+    await db.query(
+      "UPDATE forgia_implementation SET state='paused' WHERE id IN (SELECT implementation_id FROM public.forgia_implementation_job WHERE id=ANY($1::uuid[]))",
+      [sample],
+    );
     const preparation = await insertImpl(projectId);
     await insertRepoRow(preparation, repoId);
     await insertJob(projectId, preparation);
@@ -1717,6 +1742,12 @@ if (process.argv[2] === "--cleanup") {
     ))
       throw error;
     process.stdout.write("limited");
+  } finally {
+    await closeDatabases();
+  }
+} else if (process.argv[2] === "--measure") {
+  try {
+    await measureClaims(db, process.argv.slice(3));
   } finally {
     await closeDatabases();
   }

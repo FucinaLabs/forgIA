@@ -348,7 +348,7 @@ const implementationDiffFileStatSchema = z.strictObject({
   status: z.enum(["added", "modified", "deleted", "renamed", "other"]),
 });
 
-const gitObjectId = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
+export const gitObjectId = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
 const patchCheckSchema = z.strictObject({
   kind: z.literal("git-diff-check"),
   mode: z.enum(["off", "report", "required"]),
@@ -371,7 +371,7 @@ const patchCheckSchema = z.strictObject({
 });
 export type ImplementationPatchCheck = z.infer<typeof patchCheckSchema>;
 
-const implementationDiffStatsSchema = z.strictObject({
+export const implementationDiffStatsSchema = z.strictObject({
   artifactExpired: z.boolean().optional(),
   reviewTree: gitObjectId.optional(),
   patchCheck: patchCheckSchema.optional(),

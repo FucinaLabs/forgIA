@@ -14,11 +14,8 @@ import {
 } from "../repositories/service";
 import { fail } from "../../lib/security";
 import { projectAudit } from "../projects/policy";
-import {
-  implementationWorkspacePath,
-  pushWorkspaceBranch,
-  verifyRemoteBranch,
-} from "../repositories/git-workspace";
+import { workspaceRef } from "./execution";
+import { localPublisher, requireLocalWorkspace } from "./local-workspace";
 import { prepareReviewedPublication } from "./review";
 import { hasPatchEvidence } from "./patch-check";
 import {
@@ -100,6 +97,7 @@ export async function pushImplementation(
       implementationId,
       input.revision,
     );
+    requireLocalWorkspace(row);
     if (row.state !== "ready_for_review") {
       fail(409, "L’implementazione non è pronta per il push.");
     }
@@ -218,18 +216,14 @@ export async function pushImplementation(
   for (const target of initial.targets) {
     if (!prepared.commits || !target.repository_id) break;
     const commitSha = prepared.commits.get(target.id)!;
-    const wsDir = implementationWorkspacePath(
-      initial.orgId,
-      projectId,
-      implementationId,
-      target.repository_id,
-      target.workspace_generation,
-      target.workspace_resource,
+    const workspace = workspaceRef(
+      { organizationId: initial.orgId, projectId, implementationId },
+      target,
     );
     let pendingWritten = false;
     let lease: string | undefined;
     try {
-      const creds = await transaction(async (db) => {
+      const publisher = await transaction(async (db) => {
         const current = await lockActivePush(db);
         if (current.pending_push) {
           fail(409, "L’operazione di push non è più attiva.");
@@ -280,21 +274,14 @@ export async function pushImplementation(
            WHERE id = $1`,
           [target.id, commitSha],
         );
-        return resolved;
+        return localPublisher(resolved);
       }, database);
       pendingWritten = true;
 
       // Create the remote ref outside the transaction, after committing pending_push.
-      const outcome = await pushWorkspaceBranch({
-        implementationId,
-        repositoryId: target.repository_id,
-        workspaceDir: wsDir,
-        url: creds.url,
-        username: creds.username,
-        token: creds.token,
-        branchName: initial.branchName,
-        commitSha,
-        authorize: () =>
+      const outcome = await publisher.publish(
+        { workspace, branchName: initial.branchName, commitSha },
+        () =>
           transaction(async (db) => {
             const current = await lockActivePush(db);
             if (
@@ -316,7 +303,7 @@ export async function pushImplementation(
             );
             return renewed.rowCount === 1;
           }, database),
-      });
+      );
 
       if (outcome.outcome === "pushed") {
         await transaction(async (db) => {
@@ -495,6 +482,7 @@ export async function reconcileImplementationPush(
       implementationId,
       input.revision,
     );
+    requireLocalWorkspace(row);
     if (row.state !== "uncertain") {
       fail(409, "Non ci sono push in stato incerto da riconciliare.");
     }
@@ -524,17 +512,17 @@ export async function reconcileImplementationPush(
             input.gitToken,
           )
         : null;
-    return { orgId, row, repoRow, creds };
+    return {
+      orgId,
+      row,
+      repoRow,
+      publisher: creds ? localPublisher(creds) : null,
+    };
   }, database);
 
   let verifiedCommit: string | null = null;
-  if (input.outcome === "pushed" && context.creds) {
-    verifiedCommit = await verifyRemoteBranch({
-      url: context.creds.url,
-      username: context.creds.username,
-      token: context.creds.token,
-      branchName: context.row.branch_name,
-    });
+  if (input.outcome === "pushed" && context.publisher) {
+    verifiedCommit = await context.publisher.resolve(context.row.branch_name);
     if (!verifiedCommit) {
       fail(
         409,

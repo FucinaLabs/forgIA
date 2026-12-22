@@ -1,4 +1,5 @@
-import { setHeader } from "h3";
+import { runnerEvents } from "../../../../../domains/runners/history";
+import { getHeader, setHeader } from "h3";
 import { requireMember } from "../../../../../lib/identity";
 import { projectId } from "../../../../../domains/projects/http";
 import { implementationId } from "../../../../../domains/implementations/http";
@@ -26,6 +27,13 @@ export default defineEventHandler(async (event) => {
   await streamImplementationEvents({
     organizationId,
     implementationId: id,
+    replay: runnerEvents(
+      pool,
+      organizationId,
+      id,
+      actor.id,
+      getHeader(event, "last-event-id"),
+    ),
     readSnapshot: () =>
       transaction(
         (db) => readImplementationRow(db, actor.id, project, id),
@@ -39,13 +47,21 @@ export default defineEventHandler(async (event) => {
       )
         return false;
       const allowed = await pool.query(
-        `SELECT 1 FROM forgia_implementation i
+        `SELECT i.state,i.current_phase,i.cycle_count FROM forgia_implementation i
         WHERE i.id=$1 AND i.project_id=$2
           AND forgia_project_can_read(i.project_id,$3)
           AND forgia_project_has_capability(i.project_id,$3,'project.update')`,
         [id, project, actor.id],
       );
-      return allowed.rowCount === 1;
+      const row = allowed.rows[0];
+      return row
+        ? {
+            type: "state" as const,
+            state: row.state,
+            phase: row.current_phase,
+            cycle: row.cycle_count,
+          }
+        : false;
     },
     onBeforeStream: () => {
       setHeader(event, "content-type", "text/event-stream; charset=utf-8");
@@ -53,7 +69,11 @@ export default defineEventHandler(async (event) => {
       setHeader(event, "connection", "keep-alive");
       res.flushHeaders?.();
     },
-    send: (payload) => write(`data: ${JSON.stringify(payload)}\n\n`),
+    send: (payload, cursor) =>
+      write(
+        (cursor ? `id: ${cursor}\n` : "") +
+          `data: ${JSON.stringify(payload)}\n\n`,
+      ),
     keepAlive: () => write(": keepalive\n\n"),
     end: () => {
       if (!res.destroyed && !res.writableEnded) res.end();

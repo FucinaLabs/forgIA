@@ -1,0 +1,1 @@
+{ "extends": "../runner/tsconfig.json", "include": ["*.ts"] }

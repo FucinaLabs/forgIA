@@ -1,9 +1,21 @@
+import { remoteExecution } from "../runners/remote";
+import { timing } from "../runners/config";
+import { availableRunners, composeRunnerId } from "./placement";
+import type { RunnerCapacity } from "../../../shared/schemas/execution";
 import { settlePublication } from "./publication-state";
 import { projectAudit } from "../projects/policy";
 import { randomUUID } from "node:crypto";
 import { forgetGitTokens, localSchedulerId } from "./preparation-secrets";
 import { prepareRepositories } from "./preparation";
-import { localPreparation } from "./local-preparation";
+import { localExecution } from "./local-execution";
+import {
+  scopeOf,
+  workspaceRef,
+  type ImplementationExecutor,
+  type WorkspaceExecutor,
+} from "./execution";
+import { dispatchStep, retireVersions } from "./execution-step";
+import type { StepIntent } from "../../../shared/schemas/execution";
 import { reclaimPreparations } from "./preparation-cleanup";
 import type pg from "pg";
 import { getConfig } from "../../lib/config";
@@ -15,16 +27,10 @@ import {
 } from "../../lib/database";
 import { listEnabledOrganizationKnowledge } from "../organizations/knowledge";
 import { listEnabledProjectKnowledge } from "../projects/knowledge";
-import { acquireAi } from "../ai/service";
-import {
-  implementationWorkspacePath,
-  workspaceExists,
-} from "../repositories/git-workspace";
 import { recordDiagnostic } from "../audit/diagnostics";
-import type { ImplStepInput } from "../../../shared/schemas/implementations";
-import {
-  consumeSseStream,
-  type ImplementationRole,
+import type {
+  ImplStepOutput,
+  ImplementationRole,
 } from "../../../shared/schemas/implementations";
 import {
   LeaseInterrupted,
@@ -38,24 +44,12 @@ import { watchLease } from "./lease-watch";
 import { recoverExpiredLeases } from "./lease-recovery";
 export { recoverExpiredLeases };
 import {
-  stageStep,
-  discardStep,
-  copyStepResult,
-  discardVersions,
-} from "./step-workspace";
-import {
   captureDiffSnapshots,
-  verifyReviewTrees,
   verifyCompletion,
   lockReviewEvidence,
 } from "./review";
 import { emitImplementationEvent } from "./events";
-import {
-  abortImplStep,
-  executeImplStep,
-  ImplRuntimeError,
-  openImplStepStream,
-} from "./transport";
+import { ImplRuntimeError } from "./transport";
 import {
   appendImplementationCheckpoint,
   appendImplementationMessage,
@@ -67,15 +61,11 @@ import {
 const POLL_INTERVAL_MS = 2_500;
 
 const activeJobs = new Set<string>();
-const activeStepsByLease = new Map<string, string>();
 let schedulerTimer: ReturnType<typeof setInterval> | undefined;
 let pumping = false;
 
-export function activeStepIdForLease(token: string): string | undefined {
-  return activeStepsByLease.get(token);
-}
-
 interface ClaimedJob extends JobLease {
+  runner_id: string;
   kind: "initial" | "followup" | "resume";
   deadline_at: Date;
   attempts: number;
@@ -225,9 +215,16 @@ async function recoverCandidates(root: pg.Pool) {
   }
 }
 
-export async function claimNextFairJob(): Promise<ClaimedJob | null> {
+export async function claimNextFairJob(
+  offers?: readonly RunnerCapacity[],
+): Promise<ClaimedJob | null> {
   const cfg = getConfig().implementation;
   if (activeJobs.size >= cfg.workers) return null;
+  const targets =
+    offers === undefined
+      ? [{ id: composeRunnerId, organization: null, capacity: cfg.workers }]
+      : availableRunners(offers, "implementation");
+  if (!targets.length) return null;
   const root = getSchedulerDatabase();
   const leaseToken = randomUUID();
   return transaction(async (db) => {
@@ -256,9 +253,33 @@ export async function claimNextFairJob(): Promise<ClaimedJob | null> {
            FROM public.forgia_implementation_job
            WHERE state = 'running'
            GROUP BY organization_id, project_id
+         ), runner_load AS (
+           SELECT runner_id, count(*)::int AS busy
+           FROM public.forgia_implementation_job WHERE state='running' GROUP BY runner_id
+         ), offers AS (
+           SELECT * FROM jsonb_to_recordset($8::jsonb) AS local_offer(id uuid,organization uuid,capacity int)
+           UNION ALL
+           SELECT r.id,b.organization_id,r.implementation FROM public.forgia_runner r
+           JOIN public.forgia_runner_binding b ON r.id=b.runner_id
+           WHERE $9::boolean AND b.enabled AND b.live_until>clock_timestamp()
+           AND (r.organization_id=b.organization_id OR (r.organization_id IS NULL AND $10))
+           AND r.version=1 AND r.available AND NOT r.draining AND r.revoked_at IS NULL AND r.expires_at>clock_timestamp()
+         ), slots AS MATERIALIZED (
+           SELECT offer.*, coalesce(load.busy,0) AS busy
+           FROM offers offer
+           LEFT JOIN runner_load load ON load.runner_id=offer.id
+           WHERE coalesce(load.busy,0)<offer.capacity
          ), candidate AS (
-           SELECT j.id
+           SELECT j.id, selected.id AS target
            FROM public.forgia_implementation_job j
+           CROSS JOIN LATERAL (
+             SELECT s.id FROM slots s
+             WHERE (s.organization IS NULL OR s.organization=j.organization_id) AND NOT ($9 AND NOT $10 AND s.organization IS NULL)
+               AND (j.runner_id IS NULL OR s.id=j.runner_id)
+               AND (s.organization IS NOT NULL OR j.runner_id IS NOT NULL OR NOT EXISTS(
+                 SELECT 1 FROM public.forgia_runner_binding b WHERE b.organization_id=j.organization_id ))
+             ORDER BY s.busy::numeric/s.capacity, hashtext(j.id::text || s.id::text), s.id LIMIT 1
+           ) selected
            LEFT JOIN org_load ol ON ol.organization_id = j.organization_id
            LEFT JOIN user_load ul ON ul.organization_id = j.organization_id AND ul.owner_id = j.owner_id
            LEFT JOIN project_load pl ON pl.organization_id = j.organization_id AND pl.project_id = j.project_id
@@ -280,7 +301,7 @@ export async function claimNextFairJob(): Promise<ClaimedJob | null> {
          )
          UPDATE public.forgia_implementation_job j
          SET state = 'running',
-             worker_id = $3,
+             worker_id = $3, runner_id = c.target,
              lease_token = $4,
              lease_expires_at = now() + make_interval(secs => $5),
              heartbeat_at = now(),
@@ -296,7 +317,7 @@ export async function claimNextFairJob(): Promise<ClaimedJob | null> {
          WHERE j.id = c.id AND o.id = j.organization_id
          RETURNING j.id, j.organization_id, j.project_id, j.implementation_id, j.owner_id,
                    j.kind, j.lease_token, j.deadline_at, j.attempts, j.max_attempts,
-                   j.resume_from_seq, o.schema_name,o.database_key`,
+                   j.resume_from_seq,j.runner_id, o.schema_name,o.database_key`,
         [
           cfg.maxConcurrentPerOrg,
           cfg.maxConcurrentPerUser,
@@ -305,6 +326,9 @@ export async function claimNextFairJob(): Promise<ClaimedJob | null> {
           leaseSeconds,
           cfg.workers,
           cfg.maxConcurrentPerProject,
+          JSON.stringify(targets),
+          offers === undefined && timing.mode !== "off",
+          timing.mode === "self-hosted",
         ],
       )
     ).rows[0];
@@ -327,43 +351,14 @@ function addUsage(
   };
 }
 
-async function relayStepStream(
-  job: JobLease,
-  stepId: string,
-  signal: AbortSignal,
-): Promise<void> {
-  const res = await openImplStepStream(stepId, signal);
-  if (!res?.body) return;
-  await consumeSseStream(res.body, signal, (raw) => {
-    const ev = raw as {
-      type?: "stage" | "text" | "thinking" | "tool";
-      stage?: string;
-      role?: string;
-      delta?: string;
-      tool?: string;
-    };
-    if (signal.aborted) return;
-    if (
-      ev.type === "stage" ||
-      ev.type === "text" ||
-      ev.type === "thinking" ||
-      ev.type === "tool"
-    ) {
-      emitImplementationEvent(job.organization_id, job.implementation_id, {
-        ...ev,
-        type: ev.type,
-      });
-    }
-  });
-}
-
 async function applyStepOutcome(params: {
   orgDb: ReturnType<typeof getSchedulerOrganization>;
   job: ClaimedJob;
   repos: StoredImplementationRepoRow[];
   currentRow: StoredImplementationRow;
   diffSummary: string;
-  output: Awaited<ReturnType<typeof executeImplStep>>;
+  output: ImplStepOutput;
+  workspace: WorkspaceExecutor;
   candidate?: StoredImplementationRepoRow[];
 }): Promise<{
   done: boolean;
@@ -471,9 +466,12 @@ async function applyStepOutcome(params: {
         ).rows[0]!;
       },
       repos,
+      params.workspace,
     );
     const previous = repos.splice(0, repos.length, ...candidate);
-    await discardVersions(job, previous).catch(schedulerFailure);
+    await retireVersions(job, previous, params.workspace).catch(
+      schedulerFailure,
+    );
     emitImplementationEvent(job.organization_id, job.implementation_id, {
       type: "checkpoint",
       phase: "coder",
@@ -566,7 +564,8 @@ async function applyStepOutcome(params: {
             code: capped ? "max-cycles-reached" : undefined,
           }
         : undefined;
-  if (finish?.state === "completed") await verifyCompletion(orgDb, job, repos);
+  if (finish?.state === "completed")
+    await verifyCompletion(orgDb, job, repos, params.workspace);
   currentRow = await withJobLease(
     orgDb,
     job,
@@ -665,8 +664,8 @@ async function buildStepInput(params: {
   currentRow: StoredImplementationRow;
   repos: StoredImplementationRepoRow[];
   knowledge: {
-    projectKnowledge: ImplStepInput["projectKnowledge"];
-    organizationKnowledge: ImplStepInput["organizationKnowledge"];
+    projectKnowledge: StepIntent["projectKnowledge"];
+    organizationKnowledge: StepIntent["organizationKnowledge"];
   };
   stepId: string;
   role: ImplementationRole;
@@ -674,13 +673,12 @@ async function buildStepInput(params: {
   diffSummary: string;
   stepTimeoutMs: number;
   remainingMs: number;
-}): Promise<Omit<ImplStepInput, "sandboxId">> {
+}): Promise<StepIntent> {
   const { orgDb, job, currentRow, repos, knowledge, role } = params;
   const { provider, model } = roleAiSelection(currentRow, role);
-  const aiCreds = await acquireAi(currentRow.owner_id, provider, orgDb);
   const messages = (
     await orgDb.query<{
-      role: ImplStepInput["context"]["history"][number]["role"];
+      role: StepIntent["context"]["history"][number]["role"];
       cycle: number;
       kind: string;
       content: string;
@@ -697,8 +695,14 @@ async function buildStepInput(params: {
     .map((m) => m.content.slice(0, 12_000));
   return {
     stepId: params.stepId,
-    implementationId: job.implementation_id,
-    sessionKey: job.implementation_id,
+    assignment: {
+      version: 1,
+      ...scopeOf(job),
+      runnerId: job.runner_id,
+      jobId: job.id,
+      attempt: job.attempts,
+      deadlineAt: job.deadline_at.toISOString(),
+    },
     sessionEpoch: currentRow.runtime_session_epoch,
     role,
     cycle: currentRow.cycle_count,
@@ -707,9 +711,6 @@ async function buildStepInput(params: {
     timeoutMs: Math.min(params.stepTimeoutMs, params.remainingMs),
     provider,
     model,
-    ...(aiCreds.baseUrl ? { baseUrl: aiCreds.baseUrl } : {}),
-    apiKey: aiCreds.apiKey,
-    ...(aiCreds.credential ? { credential: aiCreds.credential } : {}),
     ticket: {
       id: currentRow.ticket_snapshot.id,
       title: currentRow.ticket_snapshot.title,
@@ -733,7 +734,8 @@ async function buildStepInput(params: {
           name: repo.repository_name,
           baseBranch: repo.base_branch,
           baseCommit: repo.base_commit,
-          path: `${job.organization_id}/${job.project_id}/${params.stepId}/${repo.repository_id}`,
+          resourceId: repo.workspace_resource ?? null,
+          generation: repo.workspace_generation,
           rules: snap?.rules ?? [],
         };
       }),
@@ -752,108 +754,10 @@ async function buildStepInput(params: {
   };
 }
 
-async function dispatchStep(
-  orgDb: pg.Pool,
-  job: ClaimedJob & { signal: AbortSignal },
-  repos: StoredImplementationRepoRow[],
-  stepInput: Omit<ImplStepInput, "sandboxId">,
-) {
-  const stepId = stepInput.stepId;
-  if (stepInput.role === "reviewer") await verifyReviewTrees(job, repos);
-  await withJobLease(orgDb, job, (db) =>
-    db.query(
-      `INSERT INTO public.forgia_implementation_step_cleanup
-     (step_id,organization_id,project_id,job_id,attempt) VALUES ($1,$2,$3,$4,$5)`,
-      [stepId, job.organization_id, job.project_id, job.id, job.attempts],
-    ),
-  );
-  await stageStep(job, stepId, repos, stepInput.repositories, job.signal);
-  try {
-    const sandboxId = await withJobLease(orgDb, job, async (db) => {
-      await db.query(
-        "UPDATE forgia_implementation SET current_phase = $2, updated_at = now() WHERE id = $1",
-        [job.implementation_id, stepInput.role],
-      );
-      await appendImplementationCheckpoint(db, {
-        id: randomUUID(),
-        implementationId: job.implementation_id,
-        jobId: job.id,
-        cycle: stepInput.cycle,
-        phase: stepInput.role,
-        status: "started",
-        summary: `Avvio agente ${stepInput.role} (ciclo ${stepInput.cycle})`,
-      });
-      return (
-        await db.query<{ id: number }>(
-          "SELECT nextval('public.forgia_implementation_step_identity')::int AS id",
-        )
-      ).rows[0]!.id;
-    });
-    job.signal.throwIfAborted();
-    activeStepsByLease.set(job.lease_token, stepId);
-    emitImplementationEvent(job.organization_id, job.implementation_id, {
-      type: "stage",
-      stage: "starting",
-      role: stepInput.role,
-      cycle: stepInput.cycle,
-    });
-
-    const controller = new AbortController();
-    const abort = () => {
-      controller.abort();
-      void abortImplStep(stepId);
-    };
-    job.signal.addEventListener("abort", abort, { once: true });
-    const abortTimer = setTimeout(abort, stepInput.timeoutMs!);
-    const streamRelay = relayStepStream(job, stepId, controller.signal).catch(
-      () => undefined,
-    );
-    let output;
-    try {
-      output = await executeImplStep(
-        { ...stepInput, sandboxId },
-        controller.signal,
-      );
-    } finally {
-      job.signal.removeEventListener("abort", abort);
-      controller.abort();
-      clearTimeout(abortTimer);
-      await streamRelay;
-      activeStepsByLease.delete(job.lease_token);
-    }
-
-    job.signal.throwIfAborted();
-    if (output.role !== stepInput.role)
-      throw new ImplRuntimeError("worker-failed");
-
-    if (output.role !== "coder" && output.role !== "reviewer")
-      return { output };
-    // Discard a late result before importing any bytes. The pointer change
-    // and the checkpoint are fenced again in one transaction after import.
-    await withJobLease(orgDb, job, async () => undefined);
-    const candidate = await copyStepResult(
-      job,
-      stepId,
-      repos,
-      stepInput.repositories,
-      job.signal,
-    );
-    if (output.role === "reviewer") {
-      try {
-        await verifyReviewTrees(job, candidate);
-        await verifyReviewTrees(job, repos);
-      } finally {
-        await discardVersions(job, candidate).catch(schedulerFailure);
-      }
-      return { output };
-    }
-    return { output, candidate };
-  } finally {
-    await discardStep(job, stepId).catch(schedulerFailure);
-  }
-}
-
-export async function executeClaimedJob(claim: ClaimedJob): Promise<void> {
+export async function executeClaimedJob(
+  claim: ClaimedJob,
+  independent?: ImplementationExecutor,
+): Promise<void> {
   const orgDb = getSchedulerOrganization(
     claim.organization_id,
     claim.schema_name,
@@ -863,19 +767,25 @@ export async function executeClaimedJob(claim: ClaimedJob): Promise<void> {
   const access: ExecutionAccess = { pool: orgDb };
   const watch = watchLease({ ...claim, access }, claim.deadline_at);
   const job = { ...claim, access, signal: watch.signal };
+  access.managed = !independent && job.runner_id !== composeRunnerId;
+  const executor =
+    independent ??
+    (access.managed ? remoteExecution(orgDb, job) : localExecution(orgDb, job));
+  access.rules = (ref) => executor.rules(ref);
   let started = false;
   let preparing = false;
   try {
+    if (executor.runnerId !== job.runner_id) throw new AccessRevoked();
     preparing = await withJobLease(
       orgDb,
       job,
       async (db, row) => {
         await db.query(
-          `UPDATE forgia_implementation SET state='running',
+          `UPDATE forgia_implementation SET state='running', workspace_runner_id=$2,
         runtime_session_epoch=runtime_session_epoch+1,latest_review=NULL,last_error_code=NULL,
         prepared_repositories=CASE WHEN current_phase='prepare' THEN 0 ELSE prepared_repositories END,
         revision=revision+1,updated_at=now() WHERE id=$1`,
-          [row.id],
+          [row.id, job.runner_id],
         );
         return row.current_phase === "prepare";
       },
@@ -888,7 +798,7 @@ export async function executeClaimedJob(claim: ClaimedJob): Promise<void> {
         state: "running",
         phase: "prepare",
       });
-      await prepareRepositories(orgDb, job, localPreparation(orgDb, job));
+      await prepareRepositories(orgDb, job, executor.preparation);
       preparing = false;
       forgetGitTokens(job.id);
     }
@@ -918,15 +828,9 @@ export async function executeClaimedJob(claim: ClaimedJob): Promise<void> {
     // Verify all workspaces exist before running agents.
     for (const repo of initial.repos) {
       if (!repo.repository_id) continue;
-      const wsDir = implementationWorkspacePath(
-        job.organization_id,
-        job.project_id,
-        job.implementation_id,
-        repo.repository_id,
-        repo.workspace_generation,
-        repo.workspace_resource,
-      );
-      if (!(await workspaceExists(wsDir))) {
+      if (
+        !(await executor.workspace.exists(workspaceRef(scopeOf(job), repo)))
+      ) {
         await withJobLease(
           orgDb,
           job,
@@ -956,6 +860,9 @@ export async function executeClaimedJob(claim: ClaimedJob): Promise<void> {
       job,
       initial.repos,
       currentRow.ai_exclusion_policy,
+      undefined,
+      initial.repos,
+      executor.workspace,
     );
     let nextRole: ImplementationRole = "supervisor";
     let nextTask =
@@ -993,8 +900,11 @@ export async function executeClaimedJob(claim: ClaimedJob): Promise<void> {
         job,
         initial.repos,
         stepInput,
+        executor,
+        schedulerFailure,
       );
       const applied = await applyStepOutcome({
+        workspace: executor.workspace,
         orgDb,
         job,
         repos: initial.repos,
@@ -1011,7 +921,7 @@ export async function executeClaimedJob(claim: ClaimedJob): Promise<void> {
     }
 
     // Safety cap reached on supervisor steps.
-    await verifyCompletion(orgDb, job, initial.repos);
+    await verifyCompletion(orgDb, job, initial.repos, executor.workspace);
     await withJobLease(
       orgDb,
       job,
@@ -1046,9 +956,14 @@ export async function executeClaimedJob(claim: ClaimedJob): Promise<void> {
     }
   } finally {
     watch.stop();
-    activeStepsByLease.delete(job.lease_token);
-    if (preparing)
-      await reclaimPreparations(orgDb, job.organization_id, job.lease_token);
+    if (preparing && executor.preparation.discard)
+      await reclaimPreparations(
+        orgDb,
+        job.organization_id,
+        job.lease_token,
+        executor.preparation.discard,
+        executor.runnerId,
+      );
   }
 }
 

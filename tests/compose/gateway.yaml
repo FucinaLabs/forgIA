@@ -1,0 +1,8 @@
+services:
+  forgia:
+    environment:
+      FORGIA_RUNNER_MODE: cloud
+      FORGIA_RUNNER_HOST: localhost
+      FORGIA_GATEWAY_DIRECTORY: /git-test/directory.json
+    ports:
+      - "127.0.0.1::4343"

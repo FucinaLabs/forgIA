@@ -54,6 +54,9 @@ async function suite(name) {
     ...(overlay
       ? ["-f", `tests/compose/${name === "account" ? "access" : name}.yaml`]
       : []),
+    ...(name === "gateway" && process.env.FORGIA_TEST_EDGE === "1"
+      ? ["-f", "tests/compose/gateway-edge.yaml"]
+      : []),
   ];
   try {
     command("docker", [
@@ -101,6 +104,7 @@ const focus = [
   "interviews",
   "access",
   "account",
+  "gateway",
   "resources",
   "integrations",
 ].find((name) => process.argv.includes("--" + name));
@@ -128,3 +132,4 @@ if (!focus || focus === "implementations") await suite("implementations");
 if (!focus || focus === "interviews") await suite("interviews");
 if (!focus || focus === "access") await suite("access");
 if (!focus || focus === "account") await suite("account");
+if (!focus || focus === "gateway") await suite("gateway");

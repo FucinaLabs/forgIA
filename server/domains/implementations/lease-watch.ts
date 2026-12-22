@@ -1,8 +1,9 @@
 import { AccessRevoked } from "./execution-access";
 import { LeaseInterrupted, renewLease, type JobLease } from "./lease";
 
-const heartbeatMs = 20_000;
-const graceMs = 10_000;
+import { timing } from "../runners/config";
+const heartbeatMs = timing.renewMs;
+const graceMs = Math.min(10000, timing.marginMs);
 
 // Never overlap renewals. A stalled pool checkout or a broken connection
 // stops dispatch even when the database cannot confirm a cancellation.

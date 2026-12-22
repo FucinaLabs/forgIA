@@ -63,6 +63,7 @@ export function configureOrganizationMigrations(
     "076_implementation_preparation.sql",
     "077_organization_logo_version.sql",
     "078_resource_logo_version.sql",
+    "080_workspace_affinity.sql",
   ]);
   expectedBusinessMigrations = companyNames.size;
   const installationNames = new Set([
@@ -91,6 +92,8 @@ export function configureOrganizationMigrations(
     "072_database_routes.sql",
     "073_pending_work.sql",
     "075_serving_queue.sql",
+    "079_execution_assignment.sql",
+    "081_runner_protocol.sql",
   ]);
   if (
     migrations.some(

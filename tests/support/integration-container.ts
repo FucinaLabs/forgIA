@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 
 // The container user owns checkout files. Its UID need not match the host runner.
 export function integrationExec(
-  service: "forgia" | "git-fixture",
+  service: "forgia" | "git-fixture" | "forgia-runner",
   args: string[],
   input?: Buffer | string,
 ) {
@@ -17,6 +17,9 @@ export function integrationExec(
       project,
       "-f",
       "tests/compose/integration.yaml",
+      ...(service === "forgia-runner"
+        ? ["-f", "tests/compose/implementations.yaml"]
+        : []),
       "exec",
       "-T",
       service,

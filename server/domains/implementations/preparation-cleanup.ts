@@ -1,4 +1,5 @@
 import type pg from "pg";
+import { composeRunnerId } from "./placement";
 import { discardLocalResource } from "./local-preparation";
 import type { PreparationExecutor } from "./preparation-executor";
 
@@ -8,7 +9,8 @@ export async function reclaimPreparations(
   pool: pg.Pool,
   organizationId: string,
   leaseToken?: string,
-  discard: PreparationExecutor["discard"] = discardLocalResource,
+  discard: NonNullable<PreparationExecutor["discard"]> = discardLocalResource,
+  runnerId = composeRunnerId,
 ) {
   const tasks = await pool.query<{
     resource_id: string;
@@ -18,7 +20,7 @@ export async function reclaimPreparations(
     `
     WITH due AS (
       SELECT p.resource_id FROM forgia_preparation_cleanup p
-      WHERE p.next_attempt_at<=now() AND ($2::uuid IS NULL OR p.lease_token=$2)
+      WHERE coalesce(p.runner_id,$4::uuid)=$3 AND p.next_attempt_at<=now() AND ($2::uuid IS NULL OR p.lease_token=$2)
         AND NOT EXISTS (SELECT FROM public.forgia_implementation_job j WHERE j.organization_id=$1
            AND j.id=p.job_id AND j.state='running' AND j.lease_token=p.lease_token)
         AND NOT EXISTS (SELECT FROM forgia_implementation_repo r WHERE r.implementation_id=p.implementation_id
@@ -27,7 +29,7 @@ export async function reclaimPreparations(
     )
     UPDATE forgia_preparation_cleanup p SET next_attempt_at=now()+interval '10 minutes'
     FROM due WHERE p.resource_id=due.resource_id RETURNING p.resource_id,p.project_id,p.implementation_id`,
-    [organizationId, leaseToken ?? null],
+    [organizationId, leaseToken ?? null, runnerId, composeRunnerId],
   );
   for (const task of tasks.rows) {
     try {

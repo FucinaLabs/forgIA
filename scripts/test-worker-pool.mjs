@@ -161,6 +161,26 @@ try {
       const [service, ...networks] = line.split(" ");
       return { service, networks };
     });
+  const runnerId = docker([...compose, "ps", "-q", "forgia-runner"]);
+  const runner = JSON.parse(docker(["inspect", runnerId]))[0];
+  assert.equal(runner.HostConfig.ReadonlyRootfs, true);
+  assert.deepEqual(runner.HostConfig.CapDrop, ["ALL"]);
+  assert.deepEqual(Object.keys(runner.NetworkSettings.Ports), []);
+  assert.deepEqual(runner.Mounts.map((m) => m.Destination).sort(), [
+    "/var/lib/forgia/node",
+    "/var/lib/forgia/runner-bootstrap",
+  ]);
+  const runnerLinks = networkIds.find(
+    (entry) => entry.service === "forgia-runner",
+  ).networks;
+  assert.equal(runnerLinks.length, 1);
+  assert.deepEqual(
+    networkIds
+      .filter((entry) => entry.networks.includes(runnerLinks[0]))
+      .map((entry) => entry.service)
+      .sort(),
+    ["forgia", "forgia-runner"],
+  );
   const workerLinks = networkIds.find(
     (entry) => entry.service === "impl-worker",
   ).networks;
@@ -571,6 +591,9 @@ try {
   const busyA = turn({ ...input, topic: "fixture-hang" });
   const busyB = turn({ ...input, topic: "fixture-hang" });
   await until(() => workerBusy().filter(Boolean).length === 2);
+  const poolState = async () =>
+    (await fetch(base + "/metrics", { headers })).json();
+  const prior = (await poolState()).counters;
   const cancelledJobId = randomUUID();
   const cancelledQueued = turn(
     { ...input, jobId: cancelledJobId },
@@ -584,6 +607,16 @@ try {
   });
   queuedAbort.abort();
   await cancelledQueued;
+  // Fetch rejects locally before the coordinator necessarily sees the FIN.
+  // Require an actual cancellation, with both slots still busy, before admission.
+  await until(async () => {
+    const { live, counters } = await poolState();
+    assert.equal(counters.queueTimedOut, prior.queueTimedOut);
+    assert.equal(live.activeTurns, 2);
+    return (
+      live.queuedTurns === 0 && counters.turnsAborted === prior.turnsAborted + 1
+    );
+  });
   const replacementJobId = randomUUID();
   const replacement = turn({ ...input, jobId: replacementJobId });
   await until(async () => {
@@ -694,6 +727,43 @@ try {
     (await fetch(base + "/release/" + resumeKey, { method: "POST", headers }))
       .status,
     200,
+  );
+  // Restart the control plane with the original CA and database. The node
+  // must authenticate again and rotate in place without another invitation.
+  const database = docker([...compose, "ps", "-q", "database"]);
+  const registry = () =>
+    docker([
+      "exec",
+      database,
+      "psql",
+      "-U",
+      "forgia_admin",
+      "-d",
+      "forgia",
+      "-Atc",
+      "SELECT id,fingerprint FROM public.forgia_runner WHERE bootstrap AND version=1 AND revoked_at IS NULL",
+    ]);
+  const before = registry().split("|");
+  assert.ok(before[0] && before[1]);
+  command([...compose, "restart", "--timeout", "3", "forgia"]);
+  command(["kill", "--signal=HUP", runnerId]);
+  for (let i = 0; i < 60; i++) {
+    const [id, fingerprint] = registry().split("|");
+    assert.equal(id, before[0]);
+    if (fingerprint && fingerprint !== before[1]) break;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  assert.notEqual(
+    registry().split("|")[1],
+    before[1],
+    "runner did not rotate after Web restart",
+  );
+  assert.equal(
+    docker(["inspect", "--format", "{{.RestartCount}}", runnerId]),
+    "0",
+  );
+  console.log(
+    "Compose runner: isolated mounts and network, reconnect and certificate rotation passed",
   );
   env.FORGIA_AI_WORKERS = "1";
   command([...compose, "up", "-d", "--wait"]);

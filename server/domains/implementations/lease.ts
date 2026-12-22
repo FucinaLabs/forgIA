@@ -1,3 +1,4 @@
+import { timing } from "../runners/config";
 import type pg from "pg";
 import {
   assertExecutionAccess,
@@ -14,11 +15,12 @@ export interface JobLease {
   implementation_id: string;
   owner_id: string;
   lease_token: string;
+  runner_id?: string;
   signal?: AbortSignal;
   access?: ExecutionAccess;
 }
 
-export const leaseSeconds = 90;
+export const leaseSeconds = timing.lease;
 
 export class LeaseInterrupted extends Error {
   constructor(
@@ -44,11 +46,12 @@ function scope(job: JobLease) {
     job.project_id,
     job.implementation_id,
     job.owner_id,
+    job.runner_id ?? null,
   ];
 }
 
 const owned = `id=$1 AND lease_token=$2 AND organization_id=$3 AND project_id=$4
- AND implementation_id=$5 AND owner_id=$6 AND state='running'`;
+ AND implementation_id=$5 AND owner_id=$6 AND runner_id IS NOT DISTINCT FROM $7::uuid AND state='running'`;
 
 async function lockJob(db: pg.PoolClient, job: JobLease) {
   const locked = await db.query(
@@ -98,7 +101,11 @@ export async function withJobLease<T>(
       )
     ).rows[0];
     await lockJob(db, job);
-    if (!row || row.state !== (options.initial ? "queued" : "running"))
+    if (
+      !row ||
+      (row.workspace_runner_id && row.workspace_runner_id !== job.runner_id) ||
+      row.state !== (options.initial ? "queued" : "running")
+    )
       throw new LeaseInterrupted("lease-lost");
     await assertLive(db, job, timeout);
     job.signal?.throwIfAborted();
@@ -109,10 +116,10 @@ export async function withJobLease<T>(
     if (options.finish) {
       const updated = await db.query(
         `UPDATE public.forgia_implementation_job
-    SET state=$7,error_code=$8,lease_token=NULL,lease_expires_at=NULL,
+    SET state=$8,error_code=$9,lease_token=NULL,lease_expires_at=NULL,
         finished_at=clock_timestamp(),updated_at=clock_timestamp()
     WHERE ${owned} AND NOT cancel_requested AND lease_expires_at>clock_timestamp()
-      AND (deadline_at>clock_timestamp() OR $8='runtime-timeout')`,
+      AND (deadline_at>clock_timestamp() OR $9='runtime-timeout')`,
         [...scope(job), options.finish.state, options.finish.code ?? null],
       );
       if (!updated.rowCount) throw new LeaseInterrupted("lease-lost");
@@ -134,7 +141,7 @@ export async function renewLease(job: JobLease, signal: AbortSignal) {
     await assertLive(db, job);
     const result = await db.query(
       `UPDATE public.forgia_implementation_job
-     SET heartbeat_at=clock_timestamp(),lease_expires_at=clock_timestamp()+make_interval(secs=>$7),updated_at=clock_timestamp()
+     SET heartbeat_at=clock_timestamp(),lease_expires_at=clock_timestamp()+make_interval(secs=>$8),updated_at=clock_timestamp()
      WHERE ${owned} AND NOT cancel_requested AND lease_expires_at>clock_timestamp() AND deadline_at>clock_timestamp()`,
       [...scope(job), leaseSeconds],
     );

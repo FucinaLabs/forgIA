@@ -4,14 +4,21 @@
     "cycles": "error"
   },
   "entry": [
+    "runner/forgia-runner.ts",
+    "gateway/forgia-gateway.ts",
     "scripts/*.{mjs,ts}",
     "tests/fixtures/git-fixture.mjs",
+    "tests/fixtures/execution-runner.mjs",
+    "tests/runner-lab/{launcher,probe}.mjs",
     "tests/fixtures/implementation-model.mjs",
     "tests/fixtures/interview-model.mjs",
     "tests/fixtures/access-smtp.mjs",
+    "tests/integration/browser/gateway-form.ts",
     "tests/integration/api/implementations-subprocess.ts"
   ],
   "project": [
+    "runner/**/*.ts",
+    "gateway/**/*.ts",
     "app/**/*.{ts,vue,css}",
     "server/**/*.ts",
     "shared/**/*.ts",

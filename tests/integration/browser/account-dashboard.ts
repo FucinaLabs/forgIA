@@ -109,9 +109,9 @@ export async function favorites(page: Page, member: Page, data: Catalog) {
   ] as const;
   for (const [kind, item] of entries) {
     await page.goto("/" + kind + "/" + item.id);
-    await button(page, "Aggiungi " + item.name + " ai preferiti").press(
-      "Space",
-    );
+    const add = button(page, "Aggiungi " + item.name + " ai preferiti");
+    await expect(add).toBeEnabled();
+    await add.press("Space");
     await expect(
       button(page, "Rimuovi " + item.name + " dai preferiti"),
     ).toHaveAttribute("aria-pressed", "true");
@@ -133,9 +133,9 @@ export async function favorites(page: Page, member: Page, data: Catalog) {
       (url) => url.pathname === "/" + kind + "/" + item.id,
     );
     await page.goBack();
-    await button(favorites, "Rimuovi " + item.name + " dai preferiti").press(
-      "Enter",
-    );
+    const remove = button(favorites, "Rimuovi " + item.name + " dai preferiti");
+    await expect(remove).toBeEnabled();
+    await remove.press("Enter");
     await expect(link).toHaveCount(0);
     await page.reload();
     await expect(link).toHaveCount(0);

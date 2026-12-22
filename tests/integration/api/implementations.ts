@@ -57,7 +57,7 @@ async function runImplementationsSubprocess(input: {
   const workspacesDir = join(rootDir, "workspaces");
 
   try {
-    const { stderr } = await execFileAsync(
+    const { stdout, stderr } = await execFileAsync(
       process.execPath,
       [
         "--import",
@@ -77,6 +77,7 @@ async function runImplementationsSubprocess(input: {
           FORGIA_FILES_DIR: filesDir,
           FORGIA_IMPL_WORKSPACES_DIR: workspacesDir,
           FORGIA_IMPL_STEPS_DIR: workspacesDir + "-steps",
+          FORGIA_RUNNER_MODE: "self-hosted",
           FORGIA_IMPL_WORKERS: "1",
           FORGIA_IMPL_MAX_CONCURRENT_PER_USER: "2",
           FORGIA_IMPL_MAX_CONCURRENT_PER_ORG: "2",
@@ -86,6 +87,8 @@ async function runImplementationsSubprocess(input: {
         timeout: 90_000,
       },
     );
+    assert.match(stdout, /scheduler n=40 claim_p95_ms=/);
+    console.log(stdout.trim());
     assert.equal(stderr.includes("AssertionError"), false, stderr);
   } finally {
     await rm(rootDir, { recursive: true, force: true });

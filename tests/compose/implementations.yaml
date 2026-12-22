@@ -7,13 +7,22 @@ services:
       retries: 45
     environment:
       FORGIA_IMPL_COORDINATOR_URL: http://impl-coordinator:4321
+      FORGIA_RUNNER_MODE: self-hosted
       FORGIA_IMPL_PATCH_CHECK: required
     volumes:
+      - runner-ca:/var/lib/forgia/runner-ca
+      - runner-bootstrap:/var/lib/forgia/runner-bootstrap
       - impl-steps:/var/lib/forgia/impl-steps
-    networks: [default, pi-control]
+    networks: [default, pi-control, runner-control]
     depends_on:
       impl-coordinator:
         condition: service_healthy
+  forgia-runner:
+    extends:
+      file: compose.yaml
+      service: forgia-runner
+    image: forgia-runner:integration-test
+    restart: "no"
   runtime-secret:
     extends:
       file: compose.yaml
@@ -46,10 +55,15 @@ services:
     volumes:
       - ./tests/fixtures/implementation-model.mjs:/model.mjs:ro
 volumes:
+  runner-ca:
+  runner-node:
+  runner-bootstrap:
   pi-token:
   impl-steps:
   impl-sessions:
 networks:
+  runner-control:
+    internal: true
   pi-control:
     internal: true
   impl-control:

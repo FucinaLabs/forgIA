@@ -13,7 +13,7 @@ import { getSchedulerDatabase } from "../../lib/database";
 import { getConfig } from "../../lib/config";
 import { assertUuid } from "../../lib/file-storage";
 import { implementationWorkspacePath } from "../repositories/git-workspace";
-import type { JobLease } from "./lease";
+import { composeRunnerId } from "./placement";
 import { ImplRuntimeError } from "./transport";
 import type { StoredImplementationRepoRow } from "./store";
 
@@ -205,7 +205,12 @@ async function copyDirectory(
   }
 }
 
-type StepLocation = Pick<JobLease, "organization_id" | "project_id">;
+type StepLocation = { organization_id: string; project_id: string };
+type WorkLocation = StepLocation & { implementation_id: string };
+type Version = Pick<
+  StoredImplementationRepoRow,
+  "repository_id" | "workspace_generation" | "workspace_resource"
+>;
 function stepDirectory(job: StepLocation, stepId: string) {
   assertUuid(job.organization_id, "organization");
   assertUuid(job.project_id, "project");
@@ -229,9 +234,9 @@ function workspaceCopyError(error: unknown) {
 }
 
 export async function stageStep(
-  job: JobLease,
+  job: WorkLocation,
   stepId: string,
-  repos: StoredImplementationRepoRow[],
+  repos: Version[],
   repositories: Repositories,
   signal: AbortSignal,
 ) {
@@ -288,16 +293,19 @@ export async function discardStep(job: StepLocation, stepId: string) {
 export async function cleanupRetiredSteps() {
   const tasks = await getSchedulerDatabase().query<
     StepLocation & { step_id: string }
-  >(`
+  >(
+    `
   WITH due AS (
     SELECT s.step_id FROM public.forgia_implementation_step_cleanup s
-    WHERE EXISTS(SELECT 1 FROM public.forgia_serving_organization o WHERE o.id=s.organization_id) AND s.next_attempt_at<=now() AND NOT EXISTS (
+    WHERE (s.runner_id IS NULL OR s.runner_id=$1) AND EXISTS(SELECT 1 FROM public.forgia_serving_organization o WHERE o.id=s.organization_id) AND s.next_attempt_at<=now() AND NOT EXISTS (
       SELECT 1 FROM public.forgia_implementation_job j WHERE j.id=s.job_id
       AND j.state='running' AND j.attempts=s.attempt)
     ORDER BY s.next_attempt_at LIMIT 32 FOR UPDATE OF s SKIP LOCKED
   )
   UPDATE public.forgia_implementation_step_cleanup s SET next_attempt_at=now()+interval '10 minutes'
-  FROM due WHERE due.step_id=s.step_id RETURNING s.step_id,s.organization_id,s.project_id`);
+  FROM due WHERE due.step_id=s.step_id RETURNING s.step_id,s.organization_id,s.project_id`,
+    [composeRunnerId],
+  );
   let failure: unknown;
   for (const task of tasks.rows) {
     try {
@@ -312,15 +320,15 @@ export async function cleanupRetiredSteps() {
 // Only the web container mounts the destination. The database selects the
 // generation together with the accepted coder checkpoint, never by rename.
 export async function copyStepResult(
-  job: JobLease,
+  job: WorkLocation,
   stepId: string,
-  repos: StoredImplementationRepoRow[],
+  repos: Version[],
   repositories: Repositories,
   signal: AbortSignal,
 ) {
   const root = stepDirectory(job, stepId);
   const budget = new CopyBudget("import");
-  const versioned: StoredImplementationRepoRow[] = [];
+  const versioned: Version[] = [];
   try {
     await chmod(root, 0o700);
     for (const repo of repos) {
@@ -366,10 +374,7 @@ export async function copyStepResult(
   return versioned;
 }
 
-export async function discardVersions(
-  job: JobLease,
-  repos: StoredImplementationRepoRow[],
-) {
+export async function discardVersions(job: WorkLocation, repos: Version[]) {
   for (const repo of repos) {
     if (!repo.workspace_generation || !repo.repository_id) continue;
     const dir = implementationWorkspacePath(

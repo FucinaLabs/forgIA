@@ -10,13 +10,26 @@ COPY nuxt.config.ts tsconfig.json ./
 COPY runtime/package.json ./runtime/package.json
 COPY app ./app
 COPY server ./server
+COPY gateway ./gateway
 COPY shared ./shared
 COPY public ./public
 RUN npm run build
 
+FROM node:26.13.1-bookworm-slim AS forgia-runner
+WORKDIR /app
+COPY --from=build /app/node_modules/zod ./node_modules/zod
+COPY shared/schemas/runner.ts shared/schemas/execution.ts shared/schemas/implementations.ts shared/schemas/ai.ts shared/schemas/ai-errors.ts shared/schemas/ai-exclusions.ts shared/schemas/interviews.ts ./shared/schemas/
+COPY runner ./runner
+COPY gateway ./gateway
+COPY shared/schemas/connector.ts shared/schemas/gateway.ts ./shared/schemas/
+COPY --from=build /app/node_modules/jose ./node_modules/jose
+RUN install -d -o node -g node -m 0700 /var/lib/forgia/node /var/lib/forgia/runner-bootstrap /var/lib/forgia/gateway /var/lib/forgia/gateway-keys
+USER node
+ENTRYPOINT ["node","runner/forgia-runner.ts"]
+
 FROM node:26.13.1-bookworm-slim AS runtime
 
-RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends git openssl ca-certificates && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 ENV NODE_ENV=production \
@@ -24,6 +37,7 @@ ENV NODE_ENV=production \
     PORT=3000
 
 RUN mkdir -p /var/lib/forgia/repos /var/lib/forgia/files /var/lib/forgia/impl-workspaces && chown node:node /var/lib/forgia/repos /var/lib/forgia/files /var/lib/forgia/impl-workspaces
+RUN install -d -o node -g node -m 0700 /var/lib/forgia/runner-ca /var/lib/forgia/runner-bootstrap
 RUN install -d -o node -g node -m 0711 /var/lib/forgia/impl-steps
 COPY --from=build --chown=node:node /app/.output ./.output
 

@@ -1,3 +1,4 @@
+import { timing } from "../runners/config";
 import type pg from "pg";
 import {
   assertExecutionAccess,
@@ -19,7 +20,7 @@ export interface JobLease {
   access?: ExecutionAccess;
 }
 
-export const leaseSeconds = 90;
+export const leaseSeconds = timing.lease;
 
 export class LeaseInterrupted extends Error {
   constructor(

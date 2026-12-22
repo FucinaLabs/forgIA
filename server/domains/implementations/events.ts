@@ -88,7 +88,8 @@ interface StreamOptions {
   }>;
   authorize: () => Promise<boolean>;
   onBeforeStream?: () => void;
-  send: (payload: unknown) => void;
+  replay?: () => Promise<{ payload: unknown; cursor: string }[]>;
+  send: (payload: unknown, cursor?: string) => void;
   end: () => void;
   onClose?: (close: () => void) => () => void;
   keepAlive?: () => void;
@@ -160,11 +161,22 @@ export async function streamImplementationEvents(params: StreamOptions) {
     bytes = 0;
     return batch;
   }
+  async function replay() {
+    if (!params.replay) return true;
+    while (!stopped) {
+      const batch = await params.replay();
+      if (!batch.length) return true;
+      if (!(await params.authorize()) || stopped || overflow) return false;
+      for (const row of batch) params.send(row.payload, row.cursor);
+    }
+    return false;
+  }
   async function flush() {
     timer = undefined;
     const batch = take();
     try {
       if (!(await params.authorize()) || stopped || overflow) return stop();
+      if (!(await replay())) return stop();
       if (batch.length) deliver(batch);
       else params.keepAlive?.();
       schedule();
@@ -179,6 +191,7 @@ export async function streamImplementationEvents(params: StreamOptions) {
     const allowed = await params.authorize();
     if (!allowed || overflow) return stop();
     params.onBeforeStream?.();
+    if (!(await replay())) return stop();
     params.send({
       type: "state",
       state: row.state,

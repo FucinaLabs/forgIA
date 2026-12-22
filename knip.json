@@ -4,6 +4,7 @@
     "cycles": "error"
   },
   "entry": [
+    "runner/forgia-runner.ts",
     "scripts/*.{mjs,ts}",
     "tests/fixtures/git-fixture.mjs",
     "tests/fixtures/execution-runner.mjs",
@@ -14,6 +15,7 @@
     "tests/integration/api/implementations-subprocess.ts"
   ],
   "project": [
+    "runner/**/*.ts",
     "app/**/*.{ts,vue,css}",
     "server/**/*.ts",
     "shared/**/*.ts",

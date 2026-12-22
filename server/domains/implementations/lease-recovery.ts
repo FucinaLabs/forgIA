@@ -68,6 +68,10 @@ async function recoverAttempt(job: ExpiredJob) {
     WHERE id=$1`,
       [job.id, state, code],
     );
+    await db.query(
+      "UPDATE public.forgia_runner_exchange SET request_encrypted=NULL,response_encrypted=NULL,finished_at=clock_timestamp() WHERE job_id=$1 AND finished_at IS NULL",
+      [job.id],
+    );
     if (!active) return;
     const next = code === "runtime-timeout" ? "paused" : state;
     await db.query(

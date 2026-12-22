@@ -42,6 +42,12 @@ services:
       NODE_ENV: production
       NITRO_HOST: 0.0.0.0
       PORT: "3000"
+      FORGIA_RUNNER_MODE: ${FORGIA_RUNNER_MODE:-self-hosted}
+      FORGIA_RUNNER_PORT: ${FORGIA_RUNNER_PORT:-4343}
+      FORGIA_RUNNER_HOST: ${FORGIA_RUNNER_HOST:-forgia}
+      FORGIA_RUNNER_LEASE_SECONDS: ${FORGIA_RUNNER_LEASE_SECONDS:-90}
+      FORGIA_RUNNER_RENEW_SECONDS: ${FORGIA_RUNNER_RENEW_SECONDS:-20}
+      FORGIA_RUNNER_MARGIN_SECONDS: ${FORGIA_RUNNER_MARGIN_SECONDS:-10}
       FORGIA_URL: ${FORGIA_URL:-http://localhost:3000}
       FORGIA_GIT_CA_FILE: ${FORGIA_GIT_CA_FILE:-}
       FORGIA_TRUST_PROXY: ${FORGIA_TRUST_PROXY:-false}
@@ -103,10 +109,12 @@ services:
     volumes:
       - pi-token:/run/secrets:ro
       - pi-repos:/var/lib/forgia/repos
+      - runner-ca:/var/lib/forgia/runner-ca
+      - runner-bootstrap:/var/lib/forgia/runner-bootstrap
       - forgia-files:/var/lib/forgia/files
       - impl-workspaces:/var/lib/forgia/impl-workspaces
       - impl-steps:/var/lib/forgia/impl-steps
-    networks: [default, pi-control]
+    networks: [default, pi-control, runner-control]
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     pids_limit: ${FORGIA_APP_PIDS:-256}
@@ -124,6 +132,27 @@ services:
       database:
         condition: service_healthy
     stop_grace_period: 35s
+  forgia-runner:
+    build:
+      context: .
+      target: forgia-runner
+    image: forgia-runner:local
+    init: true
+    restart: unless-stopped
+    read_only: true
+    user: node
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 64
+    mem_limit: 256m
+    networks: [runner-control]
+    volumes:
+      - runner-node:/var/lib/forgia/node
+      - runner-bootstrap:/var/lib/forgia/runner-bootstrap
+    depends_on:
+      forgia:
+        condition: service_healthy
+
   ai-worker:
     build:
       context: .
@@ -380,6 +409,9 @@ services:
       retries: 12
 
 volumes:
+  runner-ca:
+  runner-node:
+  runner-bootstrap:
   database:
   pi-token:
   pi-repos:
@@ -390,6 +422,8 @@ volumes:
   forgia-files:
 
 networks:
+  runner-control:
+    internal: true
   pi-control:
     internal: true
   pi-egress:

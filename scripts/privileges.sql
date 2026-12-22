@@ -21,6 +21,11 @@ GRANT SELECT ON public.forgia_recovery_due TO forgia_scheduler;
 GRANT SELECT ON public.forgia_interview_locator TO forgia_app;
 GRANT SELECT ON public.forgia_housekeeping TO forgia_scheduler;
 GRANT SELECT,INSERT,UPDATE ON public.forgia_housekeeping TO forgia_app;
+GRANT SELECT,INSERT,UPDATE ON public.forgia_runner, public.forgia_runner_binding TO forgia_app;
+GRANT SELECT ON public.forgia_runner,public.forgia_runner_binding,public.forgia_runner_exchange TO forgia_scheduler;
+GRANT SELECT ON public.forgia_runner_binding TO forgia_tenant;
+GRANT SELECT,INSERT,UPDATE,DELETE ON public.forgia_runner_exchange,public.forgia_runner_event TO forgia_tenant;
+GRANT SELECT,UPDATE,DELETE ON public.forgia_runner_exchange TO forgia_app;
 GRANT SELECT, UPDATE ON public.forgia_implementation_job TO forgia_scheduler;
 GRANT SELECT, UPDATE, DELETE ON public.forgia_implementation_step_cleanup TO forgia_scheduler;
 
@@ -31,12 +36,12 @@ GRANT UPDATE("updatedAt") ON public."user" TO forgia_tenant;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.forgia_repository_key TO forgia_tenant;
 GRANT SELECT, INSERT, UPDATE ON public.forgia_implementation_job TO forgia_tenant;
 GRANT INSERT ON public.forgia_implementation_step_cleanup TO forgia_tenant;
-GRANT USAGE ON SEQUENCE public.forgia_implementation_step_identity TO forgia_tenant;
+GRANT USAGE ON SEQUENCE public.forgia_runner_event_sequence_seq,public.forgia_implementation_step_identity TO forgia_tenant;
 
 DO $$
 DECLARE rel text;
 BEGIN
-  FOREACH rel IN ARRAY ARRAY['forgia_organization_member','forgia_repository_key','forgia_implementation_job','forgia_implementation_step_cleanup'] LOOP
+  FOREACH rel IN ARRAY ARRAY['forgia_organization_member','forgia_repository_key','forgia_implementation_job','forgia_implementation_step_cleanup','forgia_runner_binding','forgia_runner_exchange','forgia_runner_event'] LOOP
     EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY',rel);
     EXECUTE format('DROP POLICY IF EXISTS tenant_scope ON public.%I',rel);
     EXECUTE format('CREATE POLICY tenant_scope ON public.%I TO forgia_tenant USING (organization_id = public.forgia_tenant_id()) WITH CHECK (organization_id = public.forgia_tenant_id())',rel);

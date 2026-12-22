@@ -4,7 +4,7 @@ import {
   implementationDiffStatsSchema,
   implStepInputSchema,
   implStepOutputSchema,
-} from "./implementations";
+} from "./implementations.ts";
 
 // Internal application messages. Lease tokens stay with the control plane.
 const executionScopeSchema = z.strictObject({

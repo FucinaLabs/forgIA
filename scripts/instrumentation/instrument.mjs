@@ -42,7 +42,7 @@ export function instrumentTree(stage) {
     coverageGlobalScopeFunc: false,
   });
   const files = globSync(
-    ["{app,server,shared}/**/*.{ts,vue}", "runtime/*.ts"],
+    ["{app,server,shared,runner}/**/*.{ts,vue}", "runtime/*.ts"],
     {
       cwd: stage,
       exclude: ["**/*.d.ts", "runtime/*fixture-provider.ts"],

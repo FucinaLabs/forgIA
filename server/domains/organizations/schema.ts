@@ -93,6 +93,7 @@ export function configureOrganizationMigrations(
     "073_pending_work.sql",
     "075_serving_queue.sql",
     "079_execution_assignment.sql",
+    "081_runner_protocol.sql",
   ]);
   if (
     migrations.some(

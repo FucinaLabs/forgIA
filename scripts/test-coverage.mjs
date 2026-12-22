@@ -34,6 +34,7 @@ try {
     "app",
     "server",
     "shared",
+    "runner",
     "public",
     "runtime",
     "scripts",

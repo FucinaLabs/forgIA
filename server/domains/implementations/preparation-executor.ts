@@ -28,5 +28,6 @@ export type CloneReceipt = z.infer<typeof cloneReceiptSchema>;
 export interface PreparationExecutor {
   reserve(resource: PreparationResource, signal: AbortSignal): Promise<void>;
   clone(request: CloneRequest, signal: AbortSignal): Promise<CloneReceipt>;
-  discard(resource: PreparationResource): Promise<void>;
+  // Post-lease retirement only for adapters with direct access to their own storage.
+  discard?(resource: PreparationResource): Promise<void>;
 }

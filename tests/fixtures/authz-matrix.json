@@ -84,6 +84,7 @@
   "admin/roles/index.get.ts": {
     "policy": "company-admin"
   },
+  "admin/runners.post.ts": { "policy": "company-admin" },
   "admin/roles/index.post.ts": {
     "policy": "company-admin"
   },

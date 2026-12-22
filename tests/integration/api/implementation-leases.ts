@@ -1,3 +1,4 @@
+import { verifyRunnerProtocol } from "./runner-protocol";
 import { verifyIndependentExecution } from "./execution-contract";
 import { createProjectKnowledge } from "../../../server/domains/projects/knowledge";
 import { createOrganizationKnowledge } from "../../../server/domains/organizations/knowledge";
@@ -181,6 +182,7 @@ export async function verifyLeaseFencing(
   };
   try {
     {
+      await verifyRunnerProtocol(db, create);
       const external = await create();
       // The Web has no workspace for this assignment, even during review.
       await rename(external.workspace, external.workspace + "-detached");

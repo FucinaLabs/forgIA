@@ -9,7 +9,7 @@ export async function reclaimPreparations(
   pool: pg.Pool,
   organizationId: string,
   leaseToken?: string,
-  discard: PreparationExecutor["discard"] = discardLocalResource,
+  discard: NonNullable<PreparationExecutor["discard"]> = discardLocalResource,
   runnerId = composeRunnerId,
 ) {
   const tasks = await pool.query<{

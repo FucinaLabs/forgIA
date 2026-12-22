@@ -77,6 +77,7 @@ async function runImplementationsSubprocess(input: {
           FORGIA_FILES_DIR: filesDir,
           FORGIA_IMPL_WORKSPACES_DIR: workspacesDir,
           FORGIA_IMPL_STEPS_DIR: workspacesDir + "-steps",
+          FORGIA_RUNNER_MODE: "self-hosted",
           FORGIA_IMPL_WORKERS: "1",
           FORGIA_IMPL_MAX_CONCURRENT_PER_USER: "2",
           FORGIA_IMPL_MAX_CONCURRENT_PER_ORG: "2",

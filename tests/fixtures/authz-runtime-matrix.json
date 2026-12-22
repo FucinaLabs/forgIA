@@ -1,5 +1,11 @@
 [
   {
+    "method": "POST",
+    "path": "/api/admin/runners",
+    "data": { "action": "list" },
+    "expected": { "anonymous": 401, "stale": 403, "member": 403, "admin": 200 }
+  },
+  {
     "method": "GET",
     "path": "/api/health",
     "expected": { "anonymous": 200, "stale": 200, "member": 200, "admin": 200 }

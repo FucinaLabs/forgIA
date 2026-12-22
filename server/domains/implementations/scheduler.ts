@@ -1,3 +1,5 @@
+import { remoteExecution } from "../runners/remote";
+import { timing } from "../runners/config";
 import { availableRunners, composeRunnerId } from "./placement";
 import type { RunnerCapacity } from "../../../shared/schemas/execution";
 import { settlePublication } from "./publication-state";
@@ -254,9 +256,17 @@ export async function claimNextFairJob(
          ), runner_load AS (
            SELECT runner_id, count(*)::int AS busy
            FROM public.forgia_implementation_job WHERE state='running' GROUP BY runner_id
+         ), offers AS (
+           SELECT * FROM jsonb_to_recordset($8::jsonb) AS local_offer(id uuid,organization uuid,capacity int)
+           UNION ALL
+           SELECT r.id,b.organization_id,r.implementation FROM public.forgia_runner r
+           JOIN public.forgia_runner_binding b ON r.id=b.runner_id
+           WHERE $9::boolean AND b.enabled AND b.live_until>clock_timestamp()
+           AND (r.organization_id=b.organization_id OR (r.organization_id IS NULL AND $10))
+           AND r.version=1 AND r.available AND NOT r.draining AND r.revoked_at IS NULL AND r.expires_at>clock_timestamp()
          ), slots AS MATERIALIZED (
            SELECT offer.*, coalesce(load.busy,0) AS busy
-           FROM jsonb_to_recordset($8::jsonb) AS offer(id uuid,organization uuid,capacity int)
+           FROM offers offer
            LEFT JOIN runner_load load ON load.runner_id=offer.id
            WHERE coalesce(load.busy,0)<offer.capacity
          ), candidate AS (
@@ -264,8 +274,10 @@ export async function claimNextFairJob(
            FROM public.forgia_implementation_job j
            CROSS JOIN LATERAL (
              SELECT s.id FROM slots s
-             WHERE (s.organization IS NULL OR s.organization=j.organization_id)
+             WHERE (s.organization IS NULL OR s.organization=j.organization_id) AND NOT ($9 AND NOT $10 AND s.organization IS NULL)
                AND (j.runner_id IS NULL OR s.id=j.runner_id)
+               AND (s.organization IS NOT NULL OR j.runner_id IS NOT NULL OR NOT EXISTS(
+                 SELECT 1 FROM public.forgia_runner_binding b WHERE b.organization_id=j.organization_id ))
              ORDER BY s.busy::numeric/s.capacity, hashtext(j.id::text || s.id::text), s.id LIMIT 1
            ) selected
            LEFT JOIN org_load ol ON ol.organization_id = j.organization_id
@@ -315,6 +327,8 @@ export async function claimNextFairJob(
           cfg.workers,
           cfg.maxConcurrentPerProject,
           JSON.stringify(targets),
+          offers === undefined && timing.mode !== "off",
+          timing.mode === "self-hosted",
         ],
       )
     ).rows[0];
@@ -753,7 +767,10 @@ export async function executeClaimedJob(
   const access: ExecutionAccess = { pool: orgDb };
   const watch = watchLease({ ...claim, access }, claim.deadline_at);
   const job = { ...claim, access, signal: watch.signal };
-  const executor = independent ?? localExecution(orgDb, job);
+  access.managed = !independent && job.runner_id !== composeRunnerId;
+  const executor =
+    independent ??
+    (access.managed ? remoteExecution(orgDb, job) : localExecution(orgDb, job));
   access.rules = (ref) => executor.rules(ref);
   let started = false;
   let preparing = false;
@@ -939,7 +956,7 @@ export async function executeClaimedJob(
     }
   } finally {
     watch.stop();
-    if (preparing)
+    if (preparing && executor.preparation.discard)
       await reclaimPreparations(
         orgDb,
         job.organization_id,

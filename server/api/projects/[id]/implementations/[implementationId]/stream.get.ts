@@ -1,4 +1,5 @@
-import { setHeader } from "h3";
+import { runnerEvents } from "../../../../../domains/runners/history";
+import { getHeader, setHeader } from "h3";
 import { requireMember } from "../../../../../lib/identity";
 import { projectId } from "../../../../../domains/projects/http";
 import { implementationId } from "../../../../../domains/implementations/http";
@@ -26,6 +27,13 @@ export default defineEventHandler(async (event) => {
   await streamImplementationEvents({
     organizationId,
     implementationId: id,
+    replay: runnerEvents(
+      pool,
+      organizationId,
+      id,
+      actor.id,
+      getHeader(event, "last-event-id"),
+    ),
     readSnapshot: () =>
       transaction(
         (db) => readImplementationRow(db, actor.id, project, id),
@@ -53,7 +61,11 @@ export default defineEventHandler(async (event) => {
       setHeader(event, "connection", "keep-alive");
       res.flushHeaders?.();
     },
-    send: (payload) => write(`data: ${JSON.stringify(payload)}\n\n`),
+    send: (payload, cursor) =>
+      write(
+        (cursor ? `id: ${cursor}\n` : "") +
+          `data: ${JSON.stringify(payload)}\n\n`,
+      ),
     keepAlive: () => write(": keepalive\n\n"),
     end: () => {
       if (!res.destroyed && !res.writableEnded) res.end();

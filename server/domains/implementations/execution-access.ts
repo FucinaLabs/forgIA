@@ -15,6 +15,7 @@ export class AccessRevoked extends Error {
 export interface ExecutionAccess {
   pool: pg.Pool;
   provider?: string;
+  managed?: boolean;
   rules?: ImplementationExecutor["rules"];
 }
 
@@ -71,6 +72,16 @@ export async function assertExecutionAccess(
 ) {
   if ((await currentOrganizationId(db)) !== job.organization_id)
     throw new AccessRevoked();
+  if (access.managed) {
+    const allowed = await db.query(
+      `SELECT 1 FROM public.forgia_runner_binding b JOIN public.forgia_implementation_job j
+     ON j.runner_id=b.runner_id AND j.organization_id=b.organization_id
+     WHERE j.id=$1 AND j.runner_id=$2 AND j.lease_token=$3 AND b.enabled AND b.live_until>clock_timestamp()
+     AND j.started_at>=b.authorized_at`,
+      [job.id, job.runner_id, job.lease_token],
+    );
+    if (!allowed.rowCount) throw new AccessRevoked();
+  }
   const grant = (
     await db.query<{
       current_phase: string;

@@ -91,6 +91,37 @@ test(
       );
       await enroll(api, email);
       await t.test(
+        "Compose runner enrolls once, without an implicit grant or privileged mounts",
+        async () => {
+          const list = async () =>
+            (await post("/api/admin/runners", { action: "list" })).nodes;
+          await expect.poll(async () => (await list())[0]?.version).toBe(1);
+          const nodes = await list();
+          assert.equal(nodes.length, 1);
+          assert.equal(nodes[0].enabled, false);
+          assert.equal(nodes[0].online, true);
+          assert.equal(nodes[0].available, false);
+          integrationExec("forgia-runner", [
+            "node",
+            "-e",
+            `
+          const fs=require("node:fs"),assert=require("node:assert/strict");
+          assert.notEqual(process.getuid(),0);
+          assert.equal(process.env.DATABASE_URL,undefined);
+          assert.equal(fs.statSync("/var/lib/forgia/node/identity.json").mode & 0o777,0o600);
+          for(const path of ["/var/run/docker.sock","/var/lib/forgia/runner-ca","/var/lib/forgia/runner-bootstrap/bootstrap.json","/var/lib/forgia/impl-workspaces"])assert.equal(fs.existsSync(path),false);
+          require("node:dns").lookup("database",error=>assert.ok(error));
+        `,
+          ]);
+          await post("/api/admin/runners", {
+            action: "drain",
+            runnerId: nodes[0].id,
+            draining: true,
+          });
+          assert.equal((await list())[0].draining, true);
+        },
+      );
+      await t.test(
         "implementation list pagination, filters and detail navigation",
         () => verifyImplementationsBrowser(page, base, db),
       );

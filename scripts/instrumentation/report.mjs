@@ -53,6 +53,7 @@ export function writeReports(baseline, raw, dir) {
     backend: "server/",
     runtime: "runtime/",
     shared: "shared/",
+    runner: "runner/",
   })) {
     const part = coverage.createCoverageMap({});
     for (const file of map.files())

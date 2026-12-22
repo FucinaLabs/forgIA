@@ -26,6 +26,7 @@
     "test:runtime": "npm --prefix runtime run check && npm --prefix runtime test",
     "test:integration": "node scripts/test-integration.mjs",
     "test:pool": "node scripts/test-worker-pool.mjs",
+    "test:runner-benchmark": "node --import tsx tests/operations/runner-benchmark.ts",
     "test:runner-lab": "node scripts/test-runner-lab.mjs",
     "test:restore": "node --import tsx tests/operations/restore.mjs && node --import tsx tests/operations/selective.mjs",
     "test:scale": "node --import tsx tests/operations/scale.mjs",

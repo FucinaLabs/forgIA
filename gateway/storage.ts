@@ -191,6 +191,9 @@ export function custody(path: string, owner: Owner, master: Uint8Array) {
         ),
       );
     },
+    async authenticate() {
+      await read();
+    },
     head() {
       const row = current();
       ensure(row);

@@ -23,7 +23,7 @@ COPY runner ./runner
 COPY gateway ./gateway
 COPY shared/schemas/connector.ts shared/schemas/gateway.ts ./shared/schemas/
 COPY --from=build /app/node_modules/jose ./node_modules/jose
-RUN install -d -o node -g node -m 0700 /var/lib/forgia/node /var/lib/forgia/runner-bootstrap
+RUN install -d -o node -g node -m 0700 /var/lib/forgia/node /var/lib/forgia/runner-bootstrap /var/lib/forgia/gateway /var/lib/forgia/gateway-keys
 USER node
 ENTRYPOINT ["node","runner/forgia-runner.ts"]
 

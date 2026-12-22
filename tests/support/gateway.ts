@@ -62,6 +62,7 @@ export async function provision(org: string, actor: string, canary: string) {
     execFileSync(process.execPath, [...args, "--action", action], {
       env,
       timeout: 10000,
+      stdio: "pipe",
     });
   }
   let checks = 0;
@@ -90,6 +91,7 @@ export async function provision(org: string, actor: string, canary: string) {
   }
   try {
     run("initialize");
+    assert.throws(() => run("initialize"));
     const publicKeys = (await load(join(state, "public.json"))) as Pick<
       Binding,
       "signing" | "transport"

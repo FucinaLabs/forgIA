@@ -97,10 +97,12 @@ function synthetic() {
   );
 }
 async function run() {
-  const path = join(keys, "identity.json");
+  const directory = join(keys, "private");
+  const path = join(directory, "identity.json");
   if (action === "initialize") {
     // Exclusive directory creation prevents a second bootstrap replacing keys.
-    await mkdir(keys, { mode: 0o700 });
+    await mkdir(keys, { mode: 0o700, recursive: true });
+    await mkdir(directory, { mode: 0o700 });
     await mkdir(state, { mode: 0o700, recursive: true });
     const signing = generate(),
       transport = generate();
@@ -150,7 +152,8 @@ async function run() {
       await vault.initialize();
       return;
     }
-    ensure(action === "serve" && vault.head());
+    ensure(action === "serve");
+    await vault.authenticate();
     const broker = gateway(grant, signing, vault, [synthetic()]);
     const stop = new AbortController();
     process.once("SIGTERM", () => stop.abort());

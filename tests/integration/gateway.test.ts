@@ -21,8 +21,10 @@ test(
     assert.equal(new URL(base).hostname, "127.0.0.1");
     const browser = await chromium.launch();
     t.after(() => browser.close());
-    const page = await browser.newPage({ baseURL: base });
-    const member = await browser.newPage({ baseURL: base });
+    const page = await (await browser.newContext({ baseURL: base })).newPage();
+    const member = await (
+      await browser.newContext({ baseURL: base })
+    ).newPage();
     const email = "lab@example.test",
       other = "peer@example.test";
     const api = page.request;
@@ -169,12 +171,20 @@ test(
     );
     assert.equal(failed.code, 409);
     assert.equal(lab.checks(), 1);
-    const first = await exchange(intent, secret);
-    assert.deepEqual(first.ack, {
-      connection: intent.connection,
-      revision: 1,
-      status: "active",
+    // Hold the real server reply and break the HTTP response after commit.
+    let lost: string | undefined;
+    await page.route("**/api/gateway", async (route) => {
+      if (route.request().postDataJSON().action !== "submit")
+        return route.continue();
+      const reply = await route.fetch({ maxRetries: 0 });
+      lost = (await reply.json()).response;
+      await route.abort("connectionreset");
     });
+    const first = await exchange(intent, secret);
+    await page.unroute("**/api/gateway");
+    assert.equal(first.code, 0);
+    assert.ok(lost);
+    assert.equal(first.ack, null);
     assert.equal(lab.checks(), 2);
     assert.ok(await lab.sealed());
     await post(
@@ -191,15 +201,11 @@ test(
       },
       409,
     );
-    // Simulate a caller that lost its acknowledgement and retained the envelope.
     await lab.stop();
     await expect.poll(online, { timeout: 8000 }).toBe(false);
     lab.start();
     await expect.poll(online, { timeout: 10000 }).toBe(true);
-    assert.equal(
-      (await post(api, endpoint, first.command)).response,
-      first.response,
-    );
+    assert.equal((await post(api, endpoint, first.command)).response, lost);
     assert.equal(lab.checks(), 2);
     const samples: number[] = [];
     for (let revision = 1; revision <= 8; revision++) {

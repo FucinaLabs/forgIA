@@ -27,7 +27,11 @@ export async function exchange(
     );
     field.value = "";
     const command = { action: "submit", intent: request, envelope };
-    const reply = await send(command);
+    const reply = await send(command).catch((e: unknown) => {
+      if (e instanceof TypeError)
+        return { code: 0, body: { response: undefined } };
+      throw e;
+    });
     return {
       code: reply.code,
       command,

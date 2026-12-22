@@ -13,6 +13,7 @@
     "tests/fixtures/implementation-model.mjs",
     "tests/fixtures/interview-model.mjs",
     "tests/fixtures/access-smtp.mjs",
+    "tests/integration/browser/gateway-form.ts",
     "tests/integration/api/implementations-subprocess.ts"
   ],
   "project": [

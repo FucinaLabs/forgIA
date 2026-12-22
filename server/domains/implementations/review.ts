@@ -6,12 +6,15 @@ import { inspectPatch, patchCheckAllowsPush } from "./patch-check";
 import { appendImplementationCheckpoint } from "./store";
 import type { ImplementationPatchCheck } from "../../../shared/schemas/implementations";
 import {
-  commitWorkspaceChanges,
-  verifiedWorkspaceTree,
-  implementationWorkspacePath,
-  readWorkspaceDiff,
-  workspaceExists,
-} from "../repositories/git-workspace";
+  workspaceRef,
+  scopeOf,
+  type WorkspaceExecutor,
+  type CommitExecutor,
+} from "./execution";
+import { localWorkspace, localCommit } from "./local-workspace";
+import { snapshotSchema } from "../../../shared/schemas/execution";
+import { gitObjectId } from "../../../shared/schemas/implementations";
+import { diffDigest } from "../repositories/git-diff";
 import {
   deleteEncryptedDiffArtifact,
   readEncryptedDiffArtifact,
@@ -22,6 +25,33 @@ import type {
   StoredImplementationRow,
 } from "./store";
 
+async function readSnapshot(
+  job: JobLease,
+  repo: StoredImplementationRepoRow,
+  policy: StoredImplementationRow["ai_exclusion_policy"],
+  workspace: WorkspaceExecutor,
+) {
+  const rules = policy.repositories.find(
+    (item) => item.id === repo.repository_id,
+  )?.rules;
+  if (!repo.repository_id || !rules)
+    throw new Error("review-repository-unavailable");
+  job.signal?.throwIfAborted();
+  const raw = await workspace
+    .snapshot(workspaceRef(scopeOf(job), repo), repo.base_commit, rules)
+    .catch(() => null);
+  if (raw === null) return null;
+  const snapshot = snapshotSchema.safeParse(raw).data;
+  if (
+    !snapshot ||
+    snapshot.headCommit !== repo.base_commit ||
+    snapshot.stats.diffDigest !== diffDigest(snapshot.diffText) ||
+    !!snapshot.diffText !== snapshot.stats.filesChanged > 0
+  )
+    throw new ImplRuntimeError("review-invalid");
+  return snapshot;
+}
+
 export async function captureDiffSnapshots(
   orgDb: pg.Pool,
   job: JobLease,
@@ -29,6 +59,7 @@ export async function captureDiffSnapshots(
   policy: StoredImplementationRow["ai_exclusion_policy"],
   checkpoint?: (db: pg.PoolClient) => Promise<void>,
   previous: StoredImplementationRepoRow[] = repos,
+  workspace: WorkspaceExecutor = localWorkspace,
 ): Promise<string> {
   const sources = new Map(previous.map((repo) => [repo.id, { ...repo }]));
   const summaries: string[] = [];
@@ -41,25 +72,7 @@ export async function captureDiffSnapshots(
   let committing = false;
   try {
     for (const repo of repos) {
-      const rules = policy.repositories.find(
-        (item) => item.id === repo.repository_id,
-      )?.rules;
-      if (!repo.repository_id || !rules)
-        throw new Error("review-repository-unavailable");
-      const dir = implementationWorkspacePath(
-        job.organization_id,
-        job.project_id,
-        job.implementation_id,
-        repo.repository_id,
-        repo.workspace_generation,
-        repo.workspace_resource,
-      );
-      job.signal?.throwIfAborted();
-      const snapshot = await readWorkspaceDiff(
-        dir,
-        repo.base_commit,
-        rules,
-      ).catch(() => null);
+      const snapshot = await readSnapshot(job, repo, policy, workspace);
       const version = snapshot?.diffText ? randomUUID() : null;
       if (version && snapshot)
         await writeEncryptedDiffArtifact(
@@ -176,21 +189,14 @@ async function readReview(
 export async function verifyReviewTrees(
   job: JobLease,
   repos: StoredImplementationRepoRow[],
+  workspace: WorkspaceExecutor = localWorkspace,
 ) {
   try {
     for (const repo of repos) {
       job.signal?.throwIfAborted();
       if (!repo.repository_id) throw Error("review-invalid");
-      const dir = implementationWorkspacePath(
-        job.organization_id,
-        job.project_id,
-        job.implementation_id,
-        repo.repository_id,
-        repo.workspace_generation,
-        repo.workspace_resource,
-      );
-      await verifiedWorkspaceTree(
-        dir,
+      await workspace.verify(
+        workspaceRef(scopeOf(job), repo),
         await readReview(job.organization_id, job.implementation_id, repo),
       );
     }
@@ -248,12 +254,13 @@ export async function verifyCompletion(
   orgDb: pg.Pool,
   job: JobLease,
   repos: StoredImplementationRepoRow[],
+  workspace: WorkspaceExecutor = localWorkspace,
 ) {
-  await verifyReviewTrees(job, repos);
+  await verifyReviewTrees(job, repos, workspace);
   const checks: ImplementationPatchCheck[] = [];
   for (const repo of repos) {
     job.signal?.throwIfAborted();
-    checks.push(await inspectPatch(job, repo));
+    checks.push(await inspectPatch(job, repo, workspace));
   }
   const passed = checks.every((check) => check.status === "passed");
   const skipped = checks.every((check) => check.status === "skipped");
@@ -296,27 +303,24 @@ export async function prepareReviewedPublication(
   targets: StoredImplementationRepoRow[],
   branch: string,
   message: string,
+  executor: CommitExecutor = localCommit,
 ) {
   const commits = new Map<string, string>();
   for (const repo of targets) {
     if (!repo.repository_id)
       return { repo, errorCode: "git-push-failed" } as const;
-    const dir = implementationWorkspacePath(
-      orgId,
-      projectId,
-      implementationId,
-      repo.repository_id,
-      repo.workspace_generation,
-      repo.workspace_resource,
+    const ref = workspaceRef(
+      { organizationId: orgId, projectId, implementationId },
+      repo,
     );
-    if (!(await workspaceExists(dir)))
+    if (!(await executor.exists(ref)))
       return { repo, errorCode: "workspace-missing" } as const;
     if (!patchCheckAllowsPush(repo))
       return { repo, errorCode: "patch-check-failed" } as const;
     try {
       const review = await readReview(orgId, implementationId, repo);
-      const result = await commitWorkspaceChanges(dir, branch, message, review);
-      commits.set(repo.id, result.commitSha);
+      const result = await executor.commit(ref, branch, message, review);
+      commits.set(repo.id, gitObjectId.parse(result.commitSha));
     } catch {
       return { repo, errorCode: "review-invalid" } as const;
     }

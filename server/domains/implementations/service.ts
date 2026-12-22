@@ -20,11 +20,13 @@ import { fail } from "../../lib/security";
 import { defaultAi, interviewAi } from "../ai/service";
 import { captureExclusionPolicy } from "../repositories/exclusions";
 import { diffDigest } from "../repositories/git-diff";
+import { workspaceRef } from "./execution";
 import {
-  implementationWorkspacePath,
-  switchWorkspaceBranch,
-  workspaceExists,
-} from "../repositories/git-workspace";
+  localWorkspace,
+  localMaintenance,
+  requireLocalWorkspace,
+} from "./local-workspace";
+import type { WorkspaceRef } from "../../../shared/schemas/execution";
 import { ticketingProvider } from "../ticketing/registry";
 import { ticketContext } from "../interviews/store";
 import { lockProjects, projectAudit } from "../projects/policy";
@@ -37,7 +39,7 @@ import {
   type ImplementationDetail,
 } from "../../../shared/schemas/implementations";
 import { readEncryptedDiffArtifact } from "./artifact-storage";
-import { abortImplStep } from "./transport";
+import { cancelActiveStep } from "./execution-step";
 import { emitImplementationEvent } from "./events";
 import {
   appendImplementationMessage,
@@ -51,7 +53,7 @@ import {
   resolveEffectiveSettings,
   type StoredImplementationRow,
 } from "./store";
-import { activeStepIdForLease, kickImplementationScheduler } from "./scheduler";
+import { kickImplementationScheduler } from "./scheduler";
 
 // Count both states so a retry never has to compete for admission. A running
 // cancellation owns its slot until the worker or lease recovery retires it.
@@ -105,8 +107,9 @@ async function enqueueJob(
   await pinExecutionAccess(db, params.projectId, params.implementationId);
   const queued = await db.query(
     `INSERT INTO public.forgia_implementation_job
-       (id, organization_id, project_id, implementation_id, owner_id, kind, state, deadline_at, timeout_ms, resume_from_seq,worker_id)
-     VALUES ($1, $2, $3, $4, $5, $6, 'queued', now() + interval '30 days', $7, $8, $9)
+       (id, organization_id, project_id, implementation_id, owner_id, kind, state, deadline_at, timeout_ms, resume_from_seq,worker_id,runner_id)
+     VALUES ($1, $2, $3, $4, $5, $6, 'queued', now() + interval '30 days', $7, $8, $9,
+       (SELECT workspace_runner_id FROM forgia_implementation WHERE id=$4 AND project_id=$3))
      ON CONFLICT (organization_id, implementation_id) WHERE state IN ('queued','running')
      DO NOTHING`,
     [
@@ -735,8 +738,7 @@ export async function cancelImplementation(
   }, database);
   if (res.jobId) forgetGitTokens(res.jobId);
   if (res.token) cancelLocalPreparation(res.token);
-  const stepId = res.token ? activeStepIdForLease(res.token) : undefined;
-  if (stepId) await abortImplStep(stepId);
+  if (res.token) cancelActiveStep(res.token);
   emitImplementationEvent(res.orgId, implementationId, {
     type: "state",
     state: "cancelled",
@@ -794,28 +796,25 @@ export async function updateImplementationBranch(
         [implementationId],
       )
     ).rows;
-    const renamed: { wsDir: string; previousBranch: string }[] = [];
+    requireLocalWorkspace(row);
+    const renamed: WorkspaceRef[] = [];
     try {
       for (const repo of repoIds) {
         if (!repo.repository_id) continue;
-        const wsDir = implementationWorkspacePath(
-          currentOrg,
-          projectId,
-          implementationId,
-          repo.repository_id,
-          repo.workspace_generation,
-          repo.workspace_resource,
+        const ref = workspaceRef(
+          { organizationId: currentOrg, projectId, implementationId },
+          repo,
         );
-        if (await workspaceExists(wsDir)) {
-          await switchWorkspaceBranch(wsDir, input.branchName);
-          renamed.push({ wsDir, previousBranch: row.branch_name });
+        if (await localWorkspace.exists(ref)) {
+          await localMaintenance.rename(ref, input.branchName);
+          renamed.push(ref);
         }
       }
     } catch (error) {
       for (const entry of renamed) {
-        await switchWorkspaceBranch(entry.wsDir, entry.previousBranch).catch(
-          () => undefined,
-        );
+        await localMaintenance
+          .rename(entry, row.branch_name)
+          .catch(() => undefined);
       }
       throw error;
     }
@@ -881,10 +880,7 @@ export async function deleteImplementation(
     return job;
   }, database);
   if (retired) forgetGitTokens(retired.id);
-  const stepId = retired?.lease_token
-    ? activeStepIdForLease(retired.lease_token)
-    : undefined;
-  if (stepId) await abortImplStep(stepId);
+  if (retired?.lease_token) cancelActiveStep(retired.lease_token);
   return { ok: true as const };
 }
 

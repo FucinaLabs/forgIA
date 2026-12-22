@@ -1,3 +1,4 @@
+import type { ImplementationExecutor } from "./execution";
 import { preparationAuthorized } from "./preparation-access";
 import { fail } from "../../lib/security";
 import { implementationPolicyCurrent } from "./file-policy";
@@ -14,6 +15,7 @@ export class AccessRevoked extends Error {
 export interface ExecutionAccess {
   pool: pg.Pool;
   provider?: string;
+  rules?: ImplementationExecutor["rules"];
 }
 
 // Keep only identities and revisions across the external preparation. Row
@@ -107,11 +109,15 @@ export async function assertExecutionAccess(
     return;
   }
   if (
-    !(await implementationPolicyCurrent(db, {
-      organizationId: job.organization_id,
-      projectId: job.project_id,
-      implementationId: job.implementation_id,
-    }))
+    !(await implementationPolicyCurrent(
+      db,
+      {
+        organizationId: job.organization_id,
+        projectId: job.project_id,
+        implementationId: job.implementation_id,
+      },
+      access.rules,
+    ))
   )
     throw new AccessRevoked();
   if (access.provider) {

@@ -6,9 +6,8 @@ import {
   getSchedulerDatabase,
   transaction,
 } from "../../lib/database";
-import { removeImplementationWorkspace } from "../repositories/git-workspace";
+import { localMaintenance } from "./local-workspace";
 import { deleteEncryptedImplementationArtifacts } from "./artifact-storage";
-import { releaseImplRuntimeSession } from "./transport";
 
 const PROTECTED_ARTIFACT_STATES = [
   "queued",
@@ -48,8 +47,8 @@ async function processCleanupTask(
       clean_session: boolean;
       clean_artifacts: boolean;
     }>(
-      "SELECT * FROM forgia_implementation_cleanup WHERE implementation_id=$1 AND next_attempt_at<=now() FOR UPDATE SKIP LOCKED",
-      [id],
+      "SELECT * FROM forgia_implementation_cleanup WHERE implementation_id=$1 AND (runner_id IS NULL OR runner_id=$2) AND next_attempt_at<=now() FOR UPDATE SKIP LOCKED",
+      [id, localMaintenance.runnerId],
     )
   ).rows[0];
   if (!task) return;
@@ -70,14 +69,15 @@ async function processCleanupTask(
   let workspaceOk = !cleanWorkspace;
   let sessionOk = !task.clean_session;
   let artifactsOk = !task.clean_artifacts;
+  const scope = {
+    organizationId: orgId,
+    projectId: task.project_id,
+    implementationId: task.implementation_id,
+  };
   let errorCode: string | null = null;
   try {
     if (cleanWorkspace) {
-      await removeImplementationWorkspace(
-        orgId,
-        task.project_id,
-        task.implementation_id,
-      );
+      await localMaintenance.remove(scope);
       workspaceOk = true;
     }
     if (task.clean_artifacts) {
@@ -88,7 +88,7 @@ async function processCleanupTask(
       artifactsOk = true;
     }
     if (task.clean_session) {
-      sessionOk = await releaseImplRuntimeSession(task.implementation_id);
+      sessionOk = await localMaintenance.release(scope);
       if (!sessionOk) errorCode = "session-cleanup-pending";
     }
   } catch {
@@ -158,8 +158,8 @@ async function cleanupOrganizationImplementations(org: {
   );
   await db.query(
     `INSERT INTO forgia_implementation_cleanup
-       (implementation_id, project_id, clean_workspace, clean_session, clean_artifacts, requested_at, next_attempt_at)
-     SELECT id, project_id, true, false, false, now(), now()
+       (implementation_id, project_id,runner_id, clean_workspace, clean_session, clean_artifacts, requested_at, next_attempt_at)
+     SELECT id, project_id,workspace_runner_id, true, false, false, now(), now()
      FROM forgia_implementation
      WHERE workspace_status = 'pending_cleanup'
        AND NOT (state = ANY($1::text[]))
@@ -172,7 +172,7 @@ async function cleanupOrganizationImplementations(org: {
     `WITH expired AS (
        UPDATE forgia_implementation SET artifacts_expire_at=NULL
        WHERE artifacts_expire_at<=now() AND NOT (state = ANY($1::text[]))
-       RETURNING id,project_id
+       RETURNING id,project_id,workspace_runner_id
      ), retired AS (
        UPDATE forgia_implementation_repo r
        SET has_diff_artifact=false, diff_artifact_id=NULL,
@@ -180,15 +180,16 @@ async function cleanupOrganizationImplementations(org: {
        FROM expired WHERE r.implementation_id=expired.id AND r.has_diff_artifact
      )
      INSERT INTO forgia_implementation_cleanup
-       (implementation_id,project_id,clean_session,clean_artifacts)
-     SELECT id,project_id,true,true FROM expired
+       (implementation_id,project_id,runner_id,clean_session,clean_artifacts)
+     SELECT id,project_id,workspace_runner_id,true,true FROM expired
      ON CONFLICT (implementation_id) DO UPDATE SET clean_session=true,clean_artifacts=true`,
     [PROTECTED_ARTIFACT_STATES],
   );
   const tasks = (
     await db.query<{ implementation_id: string }>(
       `SELECT implementation_id FROM forgia_implementation_cleanup
-       WHERE next_attempt_at<=now() ORDER BY next_attempt_at LIMIT 50`,
+       WHERE (runner_id IS NULL OR runner_id=$1) AND next_attempt_at<=now() ORDER BY next_attempt_at LIMIT 50`,
+      [localMaintenance.runnerId],
     )
   ).rows;
   for (const task of tasks) {

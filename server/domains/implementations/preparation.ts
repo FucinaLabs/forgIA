@@ -4,7 +4,11 @@ import { emitImplementationEvent } from "./events";
 import { AccessRevoked } from "./execution-access";
 import { captureImplementationPolicy } from "./file-policy";
 import { LeaseInterrupted, withJobLease, type JobLease } from "./lease";
-import type { CloneReceipt, PreparationExecutor } from "./preparation-executor";
+import {
+  cloneReceiptSchema,
+  type CloneReceipt,
+  type PreparationExecutor,
+} from "./preparation-executor";
 import {
   appendImplementationCheckpoint,
   type StoredImplementationRepoRow,
@@ -56,8 +60,14 @@ export async function prepareRepositories(
         const resource = (
           await db.query<{ resource_id: string }>(
             `INSERT INTO forgia_preparation_cleanup
-        (project_id,implementation_id,job_id,lease_token) VALUES($1,$2,$3,$4) RETURNING resource_id`,
-            [job.project_id, row.id, job.id, job.lease_token],
+        (project_id,implementation_id,job_id,lease_token,runner_id) VALUES($1,$2,$3,$4,$5) RETURNING resource_id`,
+            [
+              job.project_id,
+              row.id,
+              job.id,
+              job.lease_token,
+              job.runner_id ?? null,
+            ],
           )
         ).rows[0]!;
         return {
@@ -86,7 +96,11 @@ export async function prepareRepositories(
         signal,
       );
       signal.throwIfAborted();
-      results.push({ ...result, id: target.id, repositoryId });
+      results.push({
+        ...cloneReceiptSchema.parse(result),
+        id: target.id,
+        repositoryId,
+      });
       if (results.length < targets.length) {
         await withJobLease(pool, job, async (db) => {
           await db.query(

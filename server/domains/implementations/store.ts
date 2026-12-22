@@ -52,6 +52,7 @@ export interface StoredImplementationRow {
   branch_name: string;
   state: ImplementationDetail["state"];
   revision: number;
+  workspace_runner_id: string | null;
   prepared_repositories: number;
   current_phase: ImplementationDetail["currentPhase"];
   cycle_count: number;

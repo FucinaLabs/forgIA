@@ -3,17 +3,15 @@ import {
   interviewExclusionPolicySchema,
   type InterviewExclusionPolicy,
 } from "../../../shared/schemas/ai-exclusions";
-import {
-  captureExclusionPolicy,
-  exclusionFileRules,
-} from "../repositories/exclusions";
-import { implementationWorkspacePath } from "../repositories/git-workspace";
+import { captureExclusionPolicy } from "../repositories/exclusions";
+import type {
+  ExecutionScope,
+  WorkspaceRef,
+} from "../../../shared/schemas/execution";
+import { localMaintenance } from "./local-workspace";
+import { workspaceRef } from "./execution";
 
-type Location = {
-  organizationId: string;
-  projectId: string;
-  implementationId: string;
-};
+type ReadRules = (ref: WorkspaceRef) => Promise<string[]>;
 type Source = {
   id: string;
   resource?: string | null;
@@ -24,8 +22,9 @@ type Source = {
 // A more restrictive rule in either one wins.
 async function currentRules(
   db: pg.PoolClient,
-  location: Location,
+  location: ExecutionScope,
   sources: Source[],
+  rules: ReadRules,
 ) {
   const current = await captureExclusionPolicy(
     db,
@@ -36,17 +35,12 @@ async function currentRules(
     throw Error("implementation-repository-unavailable");
   for (const repo of current.repositories) {
     const source = sources.find((s) => s.id === repo.id)!;
-    const dir = implementationWorkspacePath(
-      location.organizationId,
-      location.projectId,
-      location.implementationId,
-      repo.id,
-      source.generation,
-      source.resource,
-    );
-    repo.rules = [
-      ...new Set([...repo.rules, ...(await exclusionFileRules(dir))]),
-    ];
+    const ref = workspaceRef(location, {
+      repository_id: repo.id,
+      workspace_generation: source.generation,
+      workspace_resource: source.resource ?? null,
+    });
+    repo.rules = [...new Set([...repo.rules, ...(await rules(ref))])];
   }
   return current;
 }
@@ -78,7 +72,8 @@ export async function captureImplementationPolicy(
 // revoke content already present in prior messages, plans and diff artifacts.
 export async function implementationPolicyCurrent(
   db: pg.PoolClient,
-  location: Location,
+  location: ExecutionScope,
+  rules: ReadRules = localMaintenance.rules,
 ) {
   const scoped = (
     await db.query<{ links: Source[]; policy: InterviewExclusionPolicy }>(
@@ -93,7 +88,7 @@ export async function implementationPolicyCurrent(
   ).rows[0];
   if (!scoped?.policy || scoped.links.some((link) => !link.id)) return false;
   const { policy, links } = scoped;
-  const current = await currentRules(db, location, links);
+  const current = await currentRules(db, location, links, rules);
   return current.repositories.every((repo) => {
     const saved = policy.repositories.find((item) => item.id === repo.id);
     return !!saved && repo.rules.every((rule) => saved.rules.includes(rule));

@@ -69,7 +69,7 @@ function getAppVersion(): string {
   } catch {
     /* Running inside bundled .output or test without cwd package.json. */
   }
-  cachedAppVersion = process.env.npm_package_version || "0.1.0";
+  cachedAppVersion = process.env.npm_package_version || "0.2.0-dev.0";
   return cachedAppVersion;
 }
 

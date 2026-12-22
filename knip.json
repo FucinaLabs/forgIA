@@ -6,6 +6,7 @@
   "entry": [
     "scripts/*.{mjs,ts}",
     "tests/fixtures/git-fixture.mjs",
+    "tests/runner-lab/{launcher,probe}.mjs",
     "tests/fixtures/implementation-model.mjs",
     "tests/fixtures/interview-model.mjs",
     "tests/fixtures/access-smtp.mjs",

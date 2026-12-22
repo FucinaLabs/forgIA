@@ -86,24 +86,38 @@ export function identityReplica(action: "join" | "kill" | "recover") {
     kill: ["kill", "-s", "SIGKILL", "forgia"],
     recover: ["start", "forgia"],
   };
-  execFileSync(
-    "docker",
-    [
-      "compose",
-      "--project-directory",
-      ".",
-      "--env-file",
-      "/dev/null",
-      "-p",
-      isolatedProject(),
-      "-f",
-      "tests/compose/integration.yaml",
-      "-f",
-      "tests/compose/identity.yaml",
-      "--profile",
-      "failover",
-      ...commands[action],
-    ],
-    { stdio: "pipe", timeout: 30000 },
-  );
+  const compose = (...args: string[]) =>
+    execFileSync(
+      "docker",
+      [
+        "compose",
+        "--project-directory",
+        ".",
+        "--env-file",
+        "/dev/null",
+        "-p",
+        isolatedProject(),
+        "-f",
+        "tests/compose/integration.yaml",
+        "-f",
+        "tests/compose/identity.yaml",
+        "--profile",
+        "failover",
+        ...args,
+      ],
+      { stdio: "pipe", timeout: 30000 },
+    );
+  compose(...commands[action]);
+  if (action === "join") {
+    // The second replica needs the same test trust store and runtime token.
+    // An empty bind created by the daemon can also break non-root cleanup.
+    compose(
+      "exec",
+      "-T",
+      "successor",
+      "sh",
+      "-ec",
+      "test -s /git-test/ca.pem && test -s /git-test/pi-runtime-token",
+    );
+  }
 }

@@ -16,7 +16,14 @@ services:
     cpus: 1
     mem_limit: 768m
     ports: !override []
-    volumes:
+    # Resolve relative to the project root, not the file used by extends.
+    volumes: !override
+      - type: bind
+        source: ./.data/git-test
+        target: /git-test
+        read_only: true
+        bind:
+          create_host_path: false
       - identity-files:/var/lib/forgia/files
       - identity-repos:/var/lib/forgia/repos
       - identity-work:/var/lib/forgia/impl-workspaces

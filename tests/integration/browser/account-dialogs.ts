@@ -13,9 +13,32 @@ export async function rowActions(page: Page) {
   await page.keyboard.press("Escape");
   await expect(modal).toHaveCount(0);
   await expect(roles).toBeFocused();
+  function actions(target: Page) {
+    const studio = target.getByRole("row").filter({ hasText: "Studio 01" });
+    return {
+      count: studio.getByRole("button", { name: /^Progetti · Studio 01/ }),
+      favorite: button(studio, "Aggiungi Studio 01 ai preferiti"),
+    };
+  }
+  const ssr = await page
+    .context()
+    .browser()!
+    .newPage({
+      javaScriptEnabled: false,
+      storageState: await page.context().storageState(),
+      viewport: page.viewportSize(),
+    });
+  try {
+    await ssr.goto(new URL("/clients", page.url()).href);
+    await expect(actions(ssr).count).toBeDisabled();
+    await expect(actions(ssr).favorite).toBeDisabled();
+  } finally {
+    await ssr.close();
+  }
   await page.goto("/clients");
-  const studio = page.getByRole("row").filter({ hasText: "Studio 01" });
-  const count = studio.getByRole("button", { name: /^Progetti · Studio 01/ });
+  const { count, favorite } = actions(page);
+  await expect(count).toBeEnabled();
+  await expect(favorite).toBeEnabled();
   await count.press("Space");
   const projects = dialog(page, "Progetti");
   await expect(projects).toBeVisible();

@@ -23,6 +23,7 @@ onServerPrefetch(async () => {
   await suspense().catch(() => undefined);
 });
 
+const hydrationReady = useHydrationReady();
 const active = computed(() => isFavorite(props.type, props.id));
 
 const label = computed(() => {
@@ -42,7 +43,7 @@ const label = computed(() => {
     variant="ghost"
     :size="size"
     square
-    :disabled="busy"
+    :disabled="!hydrationReady || busy"
     :aria-pressed="active"
     :aria-label="label"
     :title="label"

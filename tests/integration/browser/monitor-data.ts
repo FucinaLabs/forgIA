@@ -158,12 +158,22 @@ export async function verifyMonitor(
       const search = page.getByLabel("Cerca nel registro");
       await search.fill("audit-fixture");
       await search.press("Enter");
+      // The unfiltered first page has the same 10 rows. Observe the router
+      // commit independently from the table before paging or reloading.
+      const auditPage = (number: number) => (url: URL) =>
+        url.pathname === "/monitor" &&
+        url.searchParams.get("q") === "audit-fixture" &&
+        url.searchParams.get("pageSize") === "10" &&
+        Number(url.searchParams.get("page") ?? "1") === number;
+      await expect(page).toHaveURL(auditPage(1));
       const log = table("Log");
       await expect(log).toContainText("audit-fixture-23");
       await expect(log.locator("tbody tr")).toHaveCount(10);
       await page.getByLabel(/^(Pagina seguente|Next page)$/).click();
       await expect(log).toContainText("audit-fixture-13");
+      await expect(page).toHaveURL(auditPage(2));
       await page.reload();
+      await expect(page).toHaveURL(auditPage(2));
       await expect(search).toHaveValue("audit-fixture");
       await expect(log).toContainText("audit-fixture-13");
       await choose(page, "Ambito del registro", "Installazione");

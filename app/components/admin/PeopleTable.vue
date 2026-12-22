@@ -19,6 +19,7 @@ defineEmits<{
   remove: [id: string];
 }>();
 const { identity } = useIdentity();
+const hydrationReady = useHydrationReady();
 function roleNames(person: Person) {
   const labels =
     props.access.people.find((item) => item.id === person.id)?.roleLabels ?? [];
@@ -120,11 +121,13 @@ const columns: TableColumn<Person>[] = [
         </div>
         <div class="flex flex-wrap items-center ds-gap-related">
           <AppIconAction
+            :disabled="!hydrationReady"
             icon="i-lucide-key-round"
             @click="$emit('permissions', person.id)"
             >{{ tx("Ruoli") }}</AppIconAction
           >
           <AppIconAction
+            :disabled="!hydrationReady"
             v-if="
               person.id !== viewerId &&
               (!person.isInstallationAdmin ||
@@ -135,6 +138,7 @@ const columns: TableColumn<Person>[] = [
             >{{ tx("Impersona") }}</AppIconAction
           >
           <AppIconAction
+            :disabled="!hydrationReady"
             v-if="
               person.id !== viewerId &&
               (!person.isInstallationAdmin ||
@@ -145,6 +149,7 @@ const columns: TableColumn<Person>[] = [
             >{{ tx("Recupero accesso") }}</AppIconAction
           >
           <AppIconAction
+            :disabled="!hydrationReady"
             v-if="
               person.id !== viewerId &&
               (!person.isInstallationAdmin ||
@@ -209,11 +214,13 @@ const columns: TableColumn<Person>[] = [
       <template #actions-cell="{ row }"
         ><div class="flex items-center ds-gap-related">
           <AppIconAction
+            :disabled="!hydrationReady"
             icon="i-lucide-key-round"
             @click="$emit('permissions', row.original.id)"
             >{{ tx("Ruoli") }}</AppIconAction
           >
           <AppIconAction
+            :disabled="!hydrationReady"
             v-if="
               row.original.id !== viewerId &&
               (!row.original.isInstallationAdmin ||
@@ -224,6 +231,7 @@ const columns: TableColumn<Person>[] = [
             >{{ tx("Impersona") }}</AppIconAction
           >
           <AppIconAction
+            :disabled="!hydrationReady"
             v-if="
               row.original.id !== viewerId &&
               (!row.original.isInstallationAdmin ||
@@ -234,6 +242,7 @@ const columns: TableColumn<Person>[] = [
             >{{ tx("Recupero accesso") }}</AppIconAction
           >
           <AppIconAction
+            :disabled="!hydrationReady"
             v-if="
               row.original.id !== viewerId &&
               (!row.original.isInstallationAdmin ||

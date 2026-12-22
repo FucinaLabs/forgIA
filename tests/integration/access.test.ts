@@ -822,6 +822,12 @@ test(
           const preview = await ssr.newPage();
           await preview.goto("/users");
           await expect(preview.getByLabel("Cerca utenti")).toBeDisabled();
+          await expect(
+            preview
+              .getByRole("row")
+              .getByRole("button", { name: "Ruoli", exact: true })
+              .first(),
+          ).toBeDisabled();
         } finally {
           await ssr.close();
         }

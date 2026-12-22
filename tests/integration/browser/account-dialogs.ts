@@ -6,6 +6,7 @@ export async function rowActions(page: Page) {
   await page.goto("/users");
   const row = page.getByRole("row").filter({ hasText: "mia@example.test" });
   const roles = button(row, "Ruoli");
+  await expect(roles).toBeEnabled();
   await roles.press("Enter");
   const modal = dialog(page, "Ruoli di Mia");
   await expect(modal).toBeVisible();

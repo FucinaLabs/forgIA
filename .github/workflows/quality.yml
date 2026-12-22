@@ -74,6 +74,7 @@ jobs:
       - run: npm run test:pool
         env:
           COMPOSE_PROGRESS: plain
+      - run: npm run test:runner-lab
 
   coverage:
     name: Code coverage

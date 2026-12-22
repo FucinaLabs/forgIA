@@ -1,3 +1,4 @@
+import { verifyIndependentExecution } from "./execution-contract";
 import { createProjectKnowledge } from "../../../server/domains/projects/knowledge";
 import { createOrganizationKnowledge } from "../../../server/domains/organizations/knowledge";
 import { pinExecutionAccess } from "../../../server/domains/implementations/execution-access";
@@ -179,6 +180,12 @@ export async function verifyLeaseFencing(
     );
   };
   try {
+    {
+      const external = await create();
+      // The Web has no workspace for this assignment, even during review.
+      await rename(external.workspace, external.workspace + "-detached");
+      await verifyIndependentExecution(db, external.job);
+    }
     {
       const fixture = await create();
       await writeFile(join(fixture.workspace, "a.txt"), "changed\n");

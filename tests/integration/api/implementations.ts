@@ -57,7 +57,7 @@ async function runImplementationsSubprocess(input: {
   const workspacesDir = join(rootDir, "workspaces");
 
   try {
-    const { stderr } = await execFileAsync(
+    const { stdout, stderr } = await execFileAsync(
       process.execPath,
       [
         "--import",
@@ -86,6 +86,8 @@ async function runImplementationsSubprocess(input: {
         timeout: 90_000,
       },
     );
+    assert.match(stdout, /scheduler n=40 claim_p95_ms=/);
+    console.log(stdout.trim());
     assert.equal(stderr.includes("AssertionError"), false, stderr);
   } finally {
     await rm(rootDir, { recursive: true, force: true });

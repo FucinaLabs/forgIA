@@ -9,6 +9,34 @@ import {
   recoverExpiredLeases,
 } from "../../../server/domains/implementations/scheduler";
 
+// Drop the acknowledgement only after PostgreSQL committed the selection.
+// The original pool and its client remain untouched for the replay.
+function loseAcceptanceAck(pool: pg.Pool) {
+  return new Proxy(pool, {
+    get(target, key) {
+      if (key !== "connect") return Reflect.get(target, key);
+      return async () => {
+        const client = await target.connect();
+        let selecting = false;
+        return new Proxy(client, {
+          get(connection, property) {
+            if (property === "release")
+              return connection.release.bind(connection);
+            if (property !== "query") return Reflect.get(connection, property);
+            return async (sql: string, params?: unknown[]) => {
+              const result = await connection.query(sql, params);
+              if (sql.includes("DELETE FROM forgia_preparation_cleanup"))
+                selecting = true;
+              if (sql === "COMMIT" && selecting) throw Error("ack-lost");
+              return result;
+            };
+          },
+        });
+      };
+    },
+  });
+}
+
 // Hold a receipt outside PostgreSQL while the lease changes hands. This
 // executor deliberately has no filesystem, Git URL, credentials or code.
 export async function verifyPreparationRecovery(
@@ -138,7 +166,16 @@ export async function verifyPreparationRecovery(
     [first.id],
   );
   const successor = await begin();
-  await prepareRepositories(db, successor, executor);
+  await assert.rejects(
+    prepareRepositories(loseAcceptanceAck(db), successor, executor),
+    /ack-lost/,
+  );
+  const acknowledged = await snapshot();
+  await assert.rejects(
+    prepareRepositories(db, successor, executor),
+    LeaseInterrupted,
+  );
+  assert.deepEqual(await snapshot(), acknowledged);
   late.resolve();
   await assert.rejects(old, LeaseInterrupted);
   const discarded: string[] = [];

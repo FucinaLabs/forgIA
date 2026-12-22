@@ -2,6 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { invoke } from "../../gateway/connector";
 import { registrar } from "../../gateway/registrar";
 import { makeKey, sign, resolveBinding } from "../../gateway/proofs";
@@ -87,14 +90,28 @@ test("independent directory requires MFA, one-time possession, continuity or exp
   };
   const privileged = { ...approval, allowReplacement: true };
   assert.throws(() => service.begin(privileged, "replace", replacement));
+  const recycled = service.begin(privileged, "replace", {
+    ...replacement,
+    organization: grant.organization,
+  });
+  await assert.rejects(
+    service.approve(
+      privileged,
+      recycled,
+      await sign(person.key, "forgia-registration", recycled),
+    ),
+  );
+  await assert.rejects(resolveBinding(service.directory(), grant.domain));
+  const fresh = await makeKey();
   const replace = service.begin(privileged, "replace", {
     ...replacement,
+    signing: fresh.public,
     organization: grant.organization,
   });
   await service.approve(
     privileged,
     replace,
-    await sign(person.key, "forgia-registration", replace),
+    await sign(fresh.key, "forgia-registration", replace),
   );
   assert.equal(
     (await resolveBinding(service.directory(), grant.domain)).epoch,
@@ -378,4 +395,49 @@ test("custody binds the complete request, rejects stale writes and replays only 
   await assert.rejects(stale.restore(snapshot.archive, recovery, vault.head()));
   assert.equal(await broker.validateStored({ ...intent, revision: 2 }), false);
   assert.equal(await broker.handle(command), "rejected");
+});
+
+test("file custody survives rekey and rejects previous keys, another domain and rollback", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "custody-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const file = join(root, "store.db");
+  const owner = { organization: id(), domain: id() };
+  const original = randomBytes(32),
+    next = randomBytes(32),
+    recovery = randomBytes(32);
+  const first = custody(file, owner, original);
+  await first.initialize();
+  const stale = await first.backup(recovery);
+  const current = await first.rotate(next);
+  first.close();
+  for (const [scope, key] of [
+    [owner, original],
+    [{ ...owner, domain: id() }, next],
+    [{ ...owner, organization: id() }, next],
+  ] as const) {
+    const denied = custody(file, scope, key);
+    try {
+      await assert.rejects(denied.authenticate());
+    } finally {
+      denied.close();
+    }
+  }
+  const second = custody(file, owner, next);
+  await second.authenticate();
+  const backup = await second.backup(recovery);
+  second.close();
+  const target = join(root, "replacement.db"),
+    replacement = randomBytes(32);
+  const restore = custody(target, owner, replacement);
+  await assert.rejects(restore.restore(stale.archive, recovery, current));
+  const head = await restore.restore(backup.archive, recovery, current);
+  await assert.rejects(restore.restore(backup.archive, recovery, current));
+  restore.close();
+  const reopened = custody(target, owner, replacement);
+  try {
+    await reopened.authenticate();
+    assert.equal(reopened.head(), head);
+  } finally {
+    reopened.close();
+  }
 });

@@ -373,7 +373,7 @@ For standalone runtime tests or an explicitly custom launcher, the code also acc
 
 ## Gateway configuration laboratory
 
-Use `node scripts/test-integration.mjs --gateway` in a disposable checkout with Node from .nvmrc, Chromium, Docker and test dependencies. Only synthetic sensor credentials are accepted. Existing application connections continue to use their existing storage. The production Compose deployment does not enable this experiment.
+Use `node scripts/test-integration.mjs --gateway` in a disposable checkout with Node from .nvmrc, Chromium, Docker and test dependencies. For a second run with Traefik TCP passthrough, make the traefik:v3.8 image available locally and set `FORGIA_TEST_EDGE=1`. The test publishes only random loopback ports. Only synthetic sensor credentials are accepted. Existing application connections continue to use their existing storage. The production Compose deployment does not enable this experiment.
 
 The Web service may read `FORGIA_GATEWAY_DIRECTORY`, a read-only JSON file containing the public registration root and current signed grants. Keep the registrar, node identity files, custody database and recovery keys outside Web. Distribute the pinned public directory to the trusted browser bundle independently. A missing grant disables the domain. The test uses a single Web replica and in-memory delivery with an eight-second deadline.
 

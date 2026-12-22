@@ -2,7 +2,7 @@
 // exported to the operational service. The administrator authenticates before
 // issuing a single-use challenge for the exact keys and custody domain.
 import { DatabaseSync } from "node:sqlite";
-import { randomUUID } from "node:crypto";
+import { createPublicKey, randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
   application,
@@ -37,6 +37,7 @@ function authorize(approval: Approval, domain: string, organization: string) {
 export function registrar(file: string, key: CryptoKey, root: PublicKey) {
   const db = new DatabaseSync(file);
   db.exec(`CREATE TABLE IF NOT EXISTS directory (domain TEXT PRIMARY KEY,organization TEXT NOT NULL,epoch INTEGER NOT NULL,record TEXT,signature TEXT);
+ CREATE TABLE IF NOT EXISTS used_keys(public_der BLOB PRIMARY KEY NOT NULL);
  CREATE TABLE IF NOT EXISTS pending(domain TEXT PRIMARY KEY, request TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS audit(domain TEXT, epoch INTEGER,actor TEXT,action TEXT,at INTEGER);`);
   function current(domain: string) {
@@ -67,6 +68,19 @@ export function registrar(file: string, key: CryptoKey, root: PublicKey) {
         .run(domain, JSON.stringify(request) ?? "");
       if (request) ensure(pending.changes === 1 && request.until > Date.now());
       db.prepare("DELETE FROM pending WHERE domain=?").run(domain);
+      // Keep public key history even after replacement and revocation. A
+      // second domain or role must never inherit an existing private key.
+      if (request) {
+        const claim = db.prepare("INSERT INTO used_keys VALUES(?)");
+        for (const key of [request.grant.signing, request.grant.transport]) {
+          claim.run(
+            createPublicKey({ key, format: "jwk" }).export({
+              format: "der",
+              type: "spki",
+            }),
+          );
+        }
+      }
       db.prepare("INSERT OR REPLACE INTO directory VALUES(?,?,?,?,?)").run(
         domain,
         request?.grant.organization ?? String(current(domain).organization),

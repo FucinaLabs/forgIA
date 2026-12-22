@@ -936,6 +936,36 @@ test(
           );
         });
       }
+      await t.test(
+        "runner authorization is explicit and revocation survives an offline node",
+        async () => {
+          const path = "/api/admin/runners";
+          const invite = { action: "invite", name: "offline" };
+          assert.equal(
+            (await member.post(path, { data: invite })).status(),
+            403,
+          );
+          assert.equal((await api.post(path, { data: invite })).status(), 403);
+          const response = await api.post(path, { headers, data: invite });
+          const registration = await json(response);
+          assert.equal(response.headers()["cache-control"], "no-store");
+          assert.ok(registration.token && registration.ca);
+          const { runnerId } = registration;
+          const read = async () => {
+            const { nodes } = await post(path, { action: "list" });
+            assert.ok(!JSON.stringify(nodes).includes(registration.token));
+            return nodes.find((row: { id: string }) => row.id === runnerId);
+          };
+          assert.equal((await read()).enabled, false);
+          const authorize = { action: "authorize", runnerId, enabled: true };
+          await post(path, authorize);
+          assert.equal((await read()).enabled, true);
+          await post(path, { action: "revoke", runnerId });
+          const revoked = await read();
+          assert.ok(revoked.revoked_at && !revoked.enabled && !revoked.online);
+          await post(path, authorize, 404);
+        },
+      );
       await diagnostics.assertClean();
     } finally {
       await member.dispose();

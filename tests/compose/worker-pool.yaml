@@ -1,5 +1,7 @@
 # Isolated test of the production stack with synthetic AI and fresh database.
 services:
+  forgia-runner:
+    image: forgia-runner:pool-test
   migrator:
     image: forgia:pool-test
   database:

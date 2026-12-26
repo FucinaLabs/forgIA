@@ -13,7 +13,7 @@
   "dependencies": {
     "@earendil-works/pi-coding-agent": "1.10.0",
     "@earendil-works/pi-ai": "1.10.0",
-    "typebox": "1.4.9",
+    "typebox": "1.4.10",
     "zod": "4.6.7"
   },
   "devDependencies": {
